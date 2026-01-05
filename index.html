@@ -1,0 +1,89 @@
+
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>NIUX.com - Claim Your Digital Identity</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    
+    <!-- Google Fonts: Inter & Material Symbols -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+    
+    <!-- Tailwind Configuration -->
+    <script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ["Inter", "sans-serif"]
+                    },
+                    colors: {
+                        primary: "rgb(var(--color-primary) / <alpha-value>)",
+                        background: "rgb(var(--color-background) / <alpha-value>)",
+                        surface: "rgb(var(--color-surface) / <alpha-value>)",
+                        border: "rgb(var(--color-border) / <alpha-value>)",
+                        "text-main": "rgb(var(--color-text-main) / <alpha-value>)",
+                        "text-muted": "rgb(var(--color-text-muted) / <alpha-value>)",
+                    }
+                },
+            },
+        }
+    </script>
+    <style>
+      :root {
+        --color-primary: 19 127 236; 
+        --color-background: 246 247 248;
+        --color-surface: 255 255 255;    
+        --color-text-main: 17 20 24;     
+        --color-text-muted: 107 114 128; 
+        --color-border: 229 231 235;     
+      }
+
+      .dark {
+        --color-primary: 19 127 236;
+        --color-background: 17 20 24;    
+        --color-surface: 28 33 39;       
+        --color-text-main: 255 255 255;  
+        --color-text-muted: 156 163 175; 
+        --color-border: 40 48 57;        
+      }
+
+      body {
+        background-color: rgb(var(--color-background));
+        color: rgb(var(--color-text-main));
+      }
+
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      
+      .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+      .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+      .custom-scrollbar::-webkit-scrollbar-thumb { background: rgb(var(--color-border)); border-radius: 10px; }
+      .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgb(var(--color-text-muted)); }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.2.0",
+    "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime",
+    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+    "react-dom": "https://esm.sh/react-dom@18.2.0",
+    "@logto/react": "https://esm.sh/@logto/react@3.0.0?external=react,react-dom",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+</body>
+</html>

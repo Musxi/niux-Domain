@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 
+  Design Tokens 
+  Values are in RGB format to allow Tailwind opacity modifiers (e.g. bg-primary/50)
+*/
+:root {
+  /* Brand - Blue (#137fec) */
+  --color-primary: 19 127 236; 
+
+  /* Backgrounds */
+  --color-background: 246 247 248; /* #f6f7f8 */
+  --color-surface: 255 255 255;    /* #ffffff */
+  
+  /* Text */
+  --color-text-main: 17 20 24;     /* #111418 */
+  --color-text-muted: 107 114 128; /* gray-500 */
+  
+  /* Borders */
+  --color-border: 229 231 235;     /* gray-200 */
+}
+
+.dark {
+  /* Brand - Keep same or slightly lighter for dark mode */
+  --color-primary: 19 127 236;
+
+  /* Backgrounds */
+  --color-background: 17 20 24;    /* #111418 */
+  --color-surface: 28 33 39;       /* #1c2127 */
+  
+  /* Text */
+  --color-text-main: 255 255 255;  /* #ffffff */
+  --color-text-muted: 156 163 175; /* gray-400 */
+  
+  /* Borders */
+  --color-border: 40 48 57;        /* #283039 */
+}
+
+/* Base Styles */
+body {
+  background-color: rgb(var(--color-background));
+  color: rgb(var(--color-text-main));
+}
