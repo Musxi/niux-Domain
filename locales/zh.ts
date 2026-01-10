@@ -9,7 +9,10 @@ export const zh = {
     logout: "退出",
     logoutConfirm: "您确定要退出登录吗？",
     buyNow: "立即购买",
+    marketplace: "交易市场",
+    viewDetails: "查看详情",
     price: "价格",
+    pricingNav: "价格方案",
     negotiable: "价格商议",
     inquire: "咨询报价",
     viewAll: "查看全部",
@@ -200,5 +203,33 @@ export const zh = {
     whoisTitle: "WHOIS 查询信息",
     whoisDesc: "以下是关于该子域名的公开注册信息。",
     searchAgain: "查询其他域名"
+  },
+  pricing: {
+    title: "简单、透明的定价",
+    subtitle: "选择最适合您数字身份需求的方案。随时取消。",
+    monthly: "/ 月",
+    forever: "永久免费",
+    free: {
+      name: "免费版 (Free)",
+      desc: "适合个人初学者",
+      action: "当前方案",
+      loginAction: "注册免费账户"
+    },
+    pro: {
+      name: "专业版 (Pro)",
+      desc: "适合极客与开发者",
+      action: "升级到 Pro",
+      currentAction: "当前方案",
+      badge: "推荐"
+    },
+    features: {
+      domains: "域名持有量",
+      domainsUnlimited: "无限量",
+      redirect: "URL 跳转服务",
+      dns: "高级 DNS 控制 (A, CNAME, MX...)",
+      support: "客户支持",
+      supportBasic: "社区支持",
+      supportPriority: "优先支持"
+    }
   }
 };

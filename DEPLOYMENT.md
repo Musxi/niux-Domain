@@ -1,11 +1,11 @@
 
 # NIUX - Zero-Dependency Deployment Guide
 
-**特别注意：本方案无需运行 `npm install`，适用于极简部署环境。**
+**核心结论：本项目推荐使用 Cloudflare Pages 进行部署。**
 
-## 核心原理
-1.  **Frontend**: 依赖通过 CDN (`esm.sh`) 在浏览器运行时加载。
-2.  **Backend (Functions)**: 移除了第三方库依赖，改用原生 `fetch` 进行在线 Token 验证。
+> **关于 Workers 的说明**：
+> Cloudflare Pages 的后端功能（即 `functions/` 目录下的代码）**本质上就是 Cloudflare Workers**。
+> 使用 Pages 部署可以让你在一个项目中同时管理 "React 前端" 和 "Worker 后端"，并自动解决跨域（CORS）问题。
 
 ## 第一步：准备数据库 (Cloudflare D1)
 
@@ -17,33 +17,60 @@
 ## 第二步：初始化数据库 (本地一次性操作)
 
 ```bash
-npx wrangler d1 execute <YOUR_DATABASE_ID> --remote --file=./db/schema.sql
+# 登录 Cloudflare
+npx wrangler login
+
+# 创建数据库 (如果未创建)
+npx wrangler d1 create niux-db
+
+# 初始化表结构
+npx wrangler d1 execute niux-db --remote --file=./db/schema.sql
 ```
 
-## 第三步：部署到 Pages
+## 第三步：部署应用 (Deploy)
 
-1.  将代码推送到 GitHub。
-2.  在 Cloudflare Pages 创建项目。
-3.  **Build Settings (非常重要)**:
-    *   如果你是直接上传文件或使用简单的静态服务器，不需要 Build Command。
-    *   如果你使用 Cloudflare 默认构建器，但不想安装依赖，请确保根目录没有 `package.json` 或者构建命令留空（这取决于你的具体构建环境）。
-    *   *推荐*: 如果你可以运行简单构建，保留 `npm run build`，但确保你的 `package.json` (如果存在) 只有 `react-scripts` 等开发依赖，而不要在此处依赖 `jose` 或后端库。
+### 方式一：使用 Git 自动部署 (推荐)
+1.  将代码推送到 GitHub/GitLab。
+2.  在 Cloudflare Dashboard -> **Workers & Pages** -> **Create Application** -> **Pages** -> **Connect to Git**。
+3.  **Build Settings**:
+    *   **Framework preset**: Vite / Create React App
+    *   **Build command**: `npm run build`
+    *   **Output directory**: `dist`
+4.  **绑定数据库 (关键)**:
+    *   部署完成后，进入项目 **Settings** -> **Functions** -> **D1 Database Bindings**。
+    *   Variable name: `DB` (必须是大写)。
+    *   Value: 选择 `niux-db`。
+    *   **重新部署 (Redeploy)** 以使绑定生效。
 
-## 第四步：环境变量配置 (Environment Variables)
+### 方式二：使用命令行部署 (手动)
 
-为了让后端能验证 Logto Token，必须设置以下环境变量：
+如果你习惯使用 CLI，请使用 `wrangler pages` 命令，而不是普通的 `wrangler deploy`：
 
-1.  在 Pages 项目设置 -> **Settings** -> **Environment variables**。
+```bash
+# 1. 构建前端
+npm run build
+
+# 2. 部署到 Cloudflare Pages
+# 注意：这里会同时上传 dist (前端) 和 functions (后端 Worker)
+npx wrangler pages deploy dist --project-name=niux
+```
+
+部属完成后，你需要去 Cloudflare 后台手动绑定 D1 数据库（参考方式一的第4步）。
+
+## 第四步：环境变量配置 (Logto)
+
+为了启用登录功能，必须配置以下环境变量：
+
+1.  在项目设置 -> **Settings** -> **Environment variables**。
 2.  添加变量：
-    *   `LOGTO_ENDPOINT`: 你的 Logto 租户地址 (例如 `https://x1y2z3.logto.app`)。**末尾不要带斜杠**。
+    *   `LOGTO_ENDPOINT`: 你的 Logto 租户地址 (例如 `https://xxx.logto.app`)。
 
-## 第五步：绑定数据库
+## 第五步：高级 - 纯 Workers 模式 (不推荐)
 
-1.  **Settings** -> **Functions** -> **D1 Database Bindings**。
-2.  变量名: `DB`。
-3.  选择你的 `niux-db`。
-4.  **重新部署**。
+如果你**坚持**只把 API 部署为纯 Cloudflare Worker，而把前端放在别处（如 Vercel）：
 
-## 故障排查
-*   如果登录后提示 "Auth Fetch Error"，请检查 `LOGTO_ENDPOINT` 环境变量是否设置正确。
-*   如果前端白屏，检查浏览器控制台网络请求，确保 `esm.sh` 的资源加载成功。
+1.  你需要重构 `functions/` 目录，移除文件路由，改用 `Hono` 或 `Itty-Router` 编写单一入口 `worker.ts`。
+2.  你需要修改前端 `constants.ts` 或 `ConfigContext`，将 `apiBaseUrl` 指向你的 Worker 地址。
+3.  你需要手动处理复杂的 CORS 问题。
+
+**因此，直接用 Pages 是最简单的 "全栈 Workers" 方案。**

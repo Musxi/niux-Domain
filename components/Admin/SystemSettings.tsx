@@ -4,6 +4,7 @@ import { useConfig } from '../../contexts/ConfigContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useUI } from '../../contexts/UIContext';
 import { UserService } from '../../services/userService';
+import { SystemService } from '../../services/systemService';
 import { Card } from '../UI/Card';
 import { Button } from '../UI/Button';
 import { Input } from '../UI/Input';
@@ -11,27 +12,42 @@ import { Input } from '../UI/Input';
 export const SystemSettings: React.FC = () => {
   const { t } = useLanguage();
   const { config, updateConfig } = useConfig();
-  const { showToast } = useUI();
+  const { showToast, setLoading } = useUI();
   
-  // Local state for forms to avoid frequent context updates during typing
+  // Local state for forms
   const [logtoValues, setLogtoValues] = useState(config.logto);
   const [d1Values, setD1Values] = useState(config.d1);
   const [isTestingLogto, setIsTestingLogto] = useState(false);
   const [isTestingD1, setIsTestingD1] = useState(false);
 
-  // Sync on mount or external config change
   useEffect(() => {
     setLogtoValues(config.logto);
     setD1Values(config.d1);
   }, [config.logto, config.d1]);
 
-  const handleSaveAll = () => {
-    updateConfig({
+  const handleSaveAll = async () => {
+    setLoading(true);
+    const newConfig = {
         ...config,
         logto: logtoValues,
         d1: d1Values
-    });
-    showToast(t.common.saved, 'success');
+    };
+
+    // 1. Update Local State immediately
+    updateConfig(newConfig);
+
+    // 2. Persist to D1
+    if (config.dataProvider === 'd1') {
+        const success = await SystemService.saveConfig(newConfig);
+        if (success) {
+            showToast(t.common.saved, 'success');
+        } else {
+            showToast("Saved locally, but failed to sync to Database.", 'warning');
+        }
+    } else {
+        showToast("Saved locally (Mock Mode). Connect D1 to persist.", 'info');
+    }
+    setLoading(false);
   };
 
   const handleTestLogto = async () => {

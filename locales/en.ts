@@ -9,7 +9,10 @@ export const en = {
     logout: "Logout",
     logoutConfirm: "Are you sure you want to logout?",
     buyNow: "Buy Now",
+    marketplace: "Marketplace",
+    viewDetails: "View Details",
     price: "Price",
+    pricingNav: "Pricing",
     negotiable: "Negotiable",
     inquire: "Inquire",
     viewAll: "View All",
@@ -200,5 +203,33 @@ export const en = {
     whoisTitle: "WHOIS Lookup",
     whoisDesc: "Public registration information for this subdomain.",
     searchAgain: "Search Another"
+  },
+  pricing: {
+    title: "Simple, Transparent Pricing",
+    subtitle: "Choose the plan that fits your identity needs. Cancel anytime.",
+    monthly: "/ mo",
+    forever: "Forever Free",
+    free: {
+      name: "Free",
+      desc: "For personal starter sites",
+      action: "Current Plan",
+      loginAction: "Sign Up Free"
+    },
+    pro: {
+      name: "Pro",
+      desc: "For geeks & developers",
+      action: "Upgrade to Pro",
+      currentAction: "Current Plan",
+      badge: "Recommended"
+    },
+    features: {
+      domains: "Domains Owned",
+      domainsUnlimited: "Unlimited",
+      redirect: "URL Redirection",
+      dns: "Full DNS Control (A, CNAME...)",
+      support: "Support",
+      supportBasic: "Community",
+      supportPriority: "Priority Email"
+    }
   }
 };

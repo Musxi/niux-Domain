@@ -8,6 +8,7 @@ import { UserDashboard } from './pages/UserDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { DomainSettings } from './pages/DomainSettings';
 import { DomainDetails } from './pages/DomainDetails';
+import { Pricing } from './pages/Pricing';
 import { ViewType } from './types';
 import { useLanguage } from './contexts/LanguageContext';
 import { useAuth } from './contexts/AuthContext';
@@ -61,6 +62,10 @@ const AppContent: React.FC = () => {
 
         {currentView === 'domain-details' && (
           <DomainDetails queryName={searchQuery} onNavigate={navigateTo} />
+        )}
+
+        {currentView === 'pricing' && (
+          <Pricing />
         )}
 
         {currentView === 'user-dashboard' && (

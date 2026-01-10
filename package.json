@@ -11,7 +11,11 @@
   "dependencies": {
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "@logto/react": "3.0.0"
+    "@logto/react": "^4.0.11",
+    "vite": "^7.3.0",
+    "@vitejs/plugin-react": "^5.1.2",
+    "path": "^0.12.7",
+    "url": "^0.11.4"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

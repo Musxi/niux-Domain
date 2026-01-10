@@ -1,3 +1,4 @@
+
 import React, { useEffect } from 'react';
 import { ToastMessage } from '../../types';
 
@@ -18,6 +19,7 @@ export const Toast: React.FC<ToastProps> = ({ toast, onClose }) => {
     success: { icon: 'check_circle', bg: 'bg-green-500', text: 'text-white' },
     error: { icon: 'error', bg: 'bg-red-500', text: 'text-white' },
     info: { icon: 'info', bg: 'bg-primary', text: 'text-white' },
+    warning: { icon: 'warning', bg: 'bg-orange-500', text: 'text-white' },
   };
 
   const style = variants[toast.type];

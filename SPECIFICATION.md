@@ -6,12 +6,14 @@ This application follows a **Headless / Service-Oriented Architecture** designed
 
 ### The Stack
 - **Frontend (UI):** React 18 + TypeScript (Deployed on **Cloudflare Pages**).
-- **API Layer (Middleware):** **Cloudflare Workers** (or Pages Functions). **CRITICAL:** The frontend CANNOT access D1 directly. It must request data via this Worker API.
+- **API Layer (Middleware):** **Cloudflare Pages Functions** (Powered by **Workers**). 
+    *   *Note:* `functions/` directory maps automatically to Workers logic.
+    *   **CRITICAL:** The frontend CANNOT access D1 directly. It must request data via this Worker API.
 - **Database:** **Cloudflare D1** (SQLite at the Edge). Accessed only by the Worker.
 - **State Management:** React Context (Auth, Language, Config, UI).
 - **Routing:** Client-side State Routing (ViewType).
 
-> **See `DEPLOYMENT.md` for a detailed explanation of the "Pages vs Workers" deployment strategy.**
+> **Deployment Note:** We use **Cloudflare Pages** as the deployment vehicle. It hosts the static React assets AND compiles the `functions/` directory into a Worker automatically. This is the modern "Full Stack on Edge" pattern.
 
 ## 2. Directory Structure & File Placement
 **Root Strategy:** The project root is the source root. **Do NOT create a nested `src/` directory.**
@@ -24,6 +26,8 @@ This application follows a **Headless / Service-Oriented Architecture** designed
 *   `./types.ts`: Global TypeScript interfaces.
 *   `./constants.ts`: Mock data and static configs.
 *   `./functions/`: Backend API (Cloudflare Pages Functions).
+    *   `./functions/api/`: API Endpoints (mapped to `/api/*`).
+    *   `./functions/_middleware.ts`: Global error handling & CORS.
 
 ## 3. Security Architecture (NEW)
 
@@ -50,12 +54,11 @@ This application follows a **Headless / Service-Oriented Architecture** designed
 - App uses data from `constants.ts`.
 - No network requests are made.
 
-### Production Mode (D1 via Worker)
+### Production Mode (D1 via Pages Functions)
 - `config.dataProvider = 'd1'`
-- **Step 1:** Deploy a Cloudflare Worker that binds to your D1 database.
-- **Step 2:** Copy the Worker's URL (e.g., `https://api.niux.com`).
-- **Step 3:** Enter this URL into the Admin Dashboard -> System Config -> D1 Settings -> `apiBaseUrl`.
-- **Flow:** `Frontend` -> `fetch(apiBaseUrl + '/endpoint')` -> `Worker` -> `env.DB.prepare()...` -> `D1`.
+- **Deployment:** `npx wrangler pages deploy dist`
+- **Flow:** `Frontend` -> `fetch('/api/endpoint')` -> `Pages Function (Worker)` -> `env.DB.prepare()...` -> `D1`.
+- **Note:** Because Pages hosts both Frontend and API on the same domain, `apiBaseUrl` can be left empty in the config.
 
 ## 5. Internationalization (i18n)
 - **Default:** Chinese (zh).

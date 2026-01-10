@@ -18,7 +18,8 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
   const { config } = useConfig();
 
   const navItems = [
-    ...(config.modules.marketplace ? [{ label: t.common.marketplace, view: 'marketplace' as ViewType }] : []),
+    ...(config.modules.marketplace ? [{ label: t.common.buyNow, view: 'marketplace' as ViewType }] : []),
+    { label: t.common.pricingNav, view: 'pricing' as ViewType },
   ];
 
   const handleAuthAction = () => {

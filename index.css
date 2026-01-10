@@ -1,0 +1,27 @@
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: 19 127 236; 
+  --color-background: 246 247 248;
+  --color-surface: 255 255 255;    
+  --color-text-main: 17 20 24;     
+  --color-text-muted: 107 114 128; 
+  --color-border: 229 231 235;     
+}
+
+.dark {
+  --color-primary: 19 127 236;
+  --color-background: 17 20 24;    
+  --color-surface: 28 33 39;       
+  --color-text-main: 255 255 255;  
+  --color-text-muted: 156 163 175; 
+  --color-border: 40 48 57;        
+}
+
+body {
+  background-color: rgb(var(--color-background));
+  color: rgb(var(--color-text-main));
+}
