@@ -4,7 +4,10 @@
 @tailwind utilities;
 
 :root {
-  --color-primary: 19 127 236; 
+  /* Design Tokens */
+  --color-primary: 19 127 236; /* #137fec */
+  
+  /* Light Theme */
   --color-background: 246 247 248;
   --color-surface: 255 255 255;    
   --color-text-main: 17 20 24;     
@@ -13,6 +16,7 @@
 }
 
 .dark {
+  /* Dark Theme */
   --color-primary: 19 127 236;
   --color-background: 17 20 24;    
   --color-surface: 28 33 39;       
@@ -24,4 +28,5 @@
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
+  font-family: 'Inter', sans-serif;
 }
