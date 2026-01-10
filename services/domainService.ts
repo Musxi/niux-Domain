@@ -1,3 +1,4 @@
+
 import { DomainListing, MarketStats, TickerItem, DomainConfig, SystemConfig, DnsVerificationStatus } from "../types";
 import { MOCK_PREMIUM_DOMAINS, MOCK_ALL_DOMAINS, MOCK_STATS, MOCK_TICKER } from "../constants";
 
@@ -144,15 +145,26 @@ export const DomainService = {
 
   /**
    * ADMIN: Verify if the domain is properly pointed to our server via Cloudflare
+   * [Real Implementation] Uses backend API to query DNS over HTTPS
    */
   verifyDomainDns: async (domain: string, config?: SystemConfig): Promise<DnsVerificationStatus> => {
-     await new Promise(resolve => setTimeout(resolve, 1500));
+     try {
+       // Use backend proxy to avoid CORS issues and encapsulate logic
+       // Even if config.dataProvider is local, we try to hit the relative API path
+       // assuming Functions are available in the dev environment.
+       const apiUrl = getApiUrl(config, `/domains/verify?domain=${encodeURIComponent(domain)}`);
+       
+       const res = await fetch(apiUrl);
+       if (res.ok) {
+         const data = await res.json();
+         return data.status as DnsVerificationStatus;
+       }
+     } catch (e) {
+       console.error("DNS Verify API failed:", e);
+     }
      
-     // Mock Verification Logic
-     // In prod: await fetch('/api/verify-dns', { domain })
-     
-     if (domain.includes("error")) return 'failed';
-     if (domain.includes("pending")) return 'pending';
-     return 'verified';
+     // Fallback for purely static export or network failure
+     console.warn("DNS Verification failed to reach backend. Returning 'pending'.");
+     return 'pending';
   }
 };

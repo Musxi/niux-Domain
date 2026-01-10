@@ -1,5 +1,6 @@
+
 import React, { useEffect, useState } from 'react';
-import { ProductCard } from '../components/UI/ProductCard';
+import { ProductCard, ProductCardSkeleton } from '../components/UI/ProductCard';
 import { DomainService } from '../services/domainService';
 import { DomainListing } from '../types';
 import { CATEGORIES } from '../constants';
@@ -19,20 +20,17 @@ export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '' }) =
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
   useEffect(() => {
-    // Update local state if prop changes (e.g. searching from Header/Hero)
     setSearchQuery(initialQuery);
   }, [initialQuery]);
 
   useEffect(() => {
     const fetchDomains = async () => {
       setLoading(true);
-      // Pass config to support D1 search
       const results = await DomainService.searchDomains(searchQuery, selectedCategory, config);
       setDomains(results);
       setLoading(false);
     };
 
-    // Debounce slightly for better UX
     const timer = setTimeout(fetchDomains, 300);
     return () => clearTimeout(timer);
   }, [searchQuery, selectedCategory, config]);
@@ -79,11 +77,11 @@ export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '' }) =
 
       {/* Main Content */}
       <div className="flex-1 p-4 md:p-8 overflow-y-auto">
-        {/* Search Bar within Marketplace */}
+        {/* Search Bar */}
         <div className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
              <h1 className="text-2xl font-bold text-text-main">Domain Marketplace</h1>
-             <p className="text-text-muted text-sm mt-1">Found {domains.length} premium identities</p>
+             <p className="text-text-muted text-sm mt-1">Found {loading ? '...' : domains.length} premium identities</p>
           </div>
           
           <div className="relative w-full md:w-80">
@@ -100,10 +98,12 @@ export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '' }) =
           </div>
         </div>
 
-        {/* Results Grid */}
+        {/* Results Grid with Skeleton */}
         {loading ? (
-          <div className="flex justify-center items-center h-64">
-             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+             {Array.from({ length: 8 }).map((_, i) => (
+                <ProductCardSkeleton key={i} />
+             ))}
           </div>
         ) : domains.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">

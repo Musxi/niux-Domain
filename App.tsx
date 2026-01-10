@@ -74,16 +74,6 @@ const AppContent: React.FC = () => {
         {currentView === 'admin-dashboard' && (
            <AdminDashboard />
         )}
-
-        {currentView === 'pricing' && (
-           <div className="flex-1 flex items-center justify-center text-center p-10">
-             <div>
-               <h1 className="text-3xl font-bold mb-4">{t.common.price}</h1>
-               <p className="text-text-muted">Feature coming soon.</p>
-               <button onClick={() => navigateTo('home')} className="mt-4 text-primary hover:underline">{t.common.backToHome}</button>
-             </div>
-           </div>
-        )}
       </main>
       
       <Footer />

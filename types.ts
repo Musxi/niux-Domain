@@ -157,4 +157,4 @@ export interface ToastMessage {
   message: string;
 }
 
-export type ViewType = 'home' | 'marketplace' | 'pricing' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details';
+export type ViewType = 'home' | 'marketplace' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details';

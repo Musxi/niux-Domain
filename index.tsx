@@ -6,8 +6,10 @@ import { LanguageProvider } from './contexts/LanguageContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { ConfigProvider } from './contexts/ConfigContext';
 import { UIProvider } from './contexts/UIContext';
-// FIX: Ensure strict relative path is used
 import { LogtoWrapper } from './components/Auth/LogtoWrapper';
+
+// CRITICAL: Import global styles (from root)
+import './index.css';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -17,16 +19,16 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <ConfigProvider>
-      <LanguageProvider>
-        <UIProvider>
+    <LanguageProvider>
+      <UIProvider>
+        <ConfigProvider>
           <LogtoWrapper>
             <AuthProvider>
               <App />
             </AuthProvider>
           </LogtoWrapper>
-        </UIProvider>
-      </LanguageProvider>
-    </ConfigProvider>
+        </ConfigProvider>
+      </UIProvider>
+    </LanguageProvider>
   </React.StrictMode>
 );

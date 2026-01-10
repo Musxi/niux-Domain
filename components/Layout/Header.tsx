@@ -18,8 +18,7 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
   const { config } = useConfig();
 
   const navItems = [
-    ...(config.modules.marketplace ? [{ label: t.common.buyNow, view: 'marketplace' as ViewType }] : []),
-    { label: t.common.price, view: 'pricing' as ViewType },
+    ...(config.modules.marketplace ? [{ label: t.common.marketplace, view: 'marketplace' as ViewType }] : []),
   ];
 
   const handleAuthAction = () => {
@@ -41,16 +40,10 @@ export const Header: React.FC<HeaderProps> = ({ currentView, onNavigate }) => {
         className="flex items-center gap-4 text-text-main cursor-pointer group"
         onClick={() => onNavigate('home')}
       >
-        {config.branding.logoUrl ? (
-          <img src={config.branding.logoUrl} alt="Logo" className="h-8 w-auto object-contain" />
-        ) : (
-          <div className="size-8 flex items-center justify-center bg-primary rounded-lg text-white group-hover:scale-105 transition-transform">
-            <span className="material-symbols-outlined text-xl">dns</span>
-          </div>
-        )}
-        <h2 className="text-lg font-bold leading-tight tracking-[-0.015em]">
-          {config.branding.siteName}
-        </h2>
+        <div className="size-8 flex items-center justify-center bg-primary rounded-lg text-white group-hover:scale-105 transition-transform">
+          <span className="material-symbols-outlined text-xl">dns</span>
+        </div>
+        <h2 className="text-lg font-bold leading-tight tracking-[-0.015em]">{config.branding.siteName}</h2>
       </div>
       
       <div className="flex flex-1 justify-end gap-4 md:gap-8 items-center">

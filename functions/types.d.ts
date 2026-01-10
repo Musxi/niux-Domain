@@ -1,3 +1,4 @@
+
 // Cloudflare Pages Functions Types
 
 // D1 Types
@@ -25,6 +26,10 @@ interface D1Database {
 
 interface Env {
   DB: D1Database;
+  LOGTO_ENDPOINT?: string;
+  // Cloudflare DNS API Config
+  CF_API_TOKEN?: string;
+  CF_ZONE_ID?: string;
 }
 
 type PluginData = Record<string, unknown>;

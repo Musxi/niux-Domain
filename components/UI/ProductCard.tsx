@@ -2,6 +2,7 @@
 import React from 'react';
 import { DomainListing } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { Skeleton } from './Skeleton';
 
 interface ProductCardProps {
   product: DomainListing;
@@ -10,11 +11,9 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { t } = useLanguage();
   
-  // Only show if listed in marketplace
   if (!product.isMarketplaceListed) return null;
 
   const isNegotiable = product.listingType === 'negotiate';
-  // Use salePrice or fallback to old price field
   const displayPrice = product.salePrice ?? product.price ?? 0;
 
   return (
@@ -46,9 +45,47 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                {isNegotiable ? t.common.negotiable : `$${displayPrice.toLocaleString()}`}
             </span>
           </div>
-          <button className={`${isNegotiable ? 'bg-gray-100 text-text-main hover:bg-gray-200' : 'bg-primary/10 text-primary hover:bg-primary hover:text-white'} px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors`}>
-            {isNegotiable ? t.common.inquire : t.common.buyNow}
+          <button 
+            className={`px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+              isNegotiable 
+                ? 'bg-gray-100 text-gray-900 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-100 dark:hover:bg-gray-700' 
+                : 'bg-primary/10 text-primary hover:bg-primary hover:text-white'
+            }`}
+          >
+            {isNegotiable ? t.common.inquire : t.common.viewDetails}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ProductCardSkeleton: React.FC = () => {
+  return (
+    <div className="flex flex-col rounded-xl overflow-hidden border border-border bg-surface h-[260px]">
+      {/* Banner Skeleton */}
+      <Skeleton className="h-24 w-full rounded-none" />
+      
+      <div className="px-5 pt-0 pb-5 flex-1 flex flex-col">
+        {/* Logo Skeleton */}
+        <div className="size-14 -mt-7 mb-3 z-10 p-1 bg-surface rounded-xl">
+           <Skeleton variant="rectangular" className="size-full rounded-lg" />
+        </div>
+        
+        {/* Text Skeleton */}
+        <div className="mb-4 space-y-2">
+          <Skeleton variant="text" className="w-3/4 h-6" />
+          <Skeleton variant="text" className="w-full h-3" />
+          <Skeleton variant="text" className="w-1/2 h-3" />
+        </div>
+        
+        {/* Footer Skeleton */}
+        <div className="mt-auto pt-4 flex items-center justify-between border-t border-border">
+          <div className="flex flex-col gap-1 w-20">
+            <Skeleton variant="text" className="w-8 h-2" />
+            <Skeleton variant="text" className="w-16 h-4" />
+          </div>
+          <Skeleton variant="rectangular" width={80} height={32} />
         </div>
       </div>
     </div>
