@@ -53,11 +53,11 @@ const AppContent: React.FC = () => {
       
       <main className="flex-1 flex flex-col">
         {currentView === 'home' && (
-          <Home onSearch={handleSearch} onNavigate={(view) => navigateTo(view)} />
+          <Home onSearch={handleSearch} onNavigate={(view, id) => navigateTo(view, id)} />
         )}
         
         {currentView === 'marketplace' && (
-          <Marketplace initialQuery="" />
+          <Marketplace initialQuery="" onNavigate={(view, id) => navigateTo(view, id)} />
         )}
 
         {currentView === 'domain-details' && (

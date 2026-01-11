@@ -6,102 +6,19 @@
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
     <title>NIUX.com - Claim Your Digital Identity</title>
     
-    <!-- Tailwind CSS (CDN Mode) -->
-    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-    
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"/>
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
-    
-    <!-- Tailwind Configuration: Strict mapping to CSS Variables -->
-    <script>
-        tailwind.config = {
-            darkMode: "class",
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ["Inter", "sans-serif"]
-                    },
-                    colors: {
-                        // Using <alpha-value> allows generic opacity utilities like bg-primary/50
-                        primary: "rgb(var(--color-primary) / <alpha-value>)",
-                        background: "rgb(var(--color-background) / <alpha-value>)",
-                        surface: "rgb(var(--color-surface) / <alpha-value>)",
-                        border: "rgb(var(--color-border) / <alpha-value>)",
-                        "text-main": "rgb(var(--color-text-main) / <alpha-value>)",
-                        "text-muted": "rgb(var(--color-text-muted) / <alpha-value>)",
-                    },
-                    animation: {
-                        'fade-in': 'fadeIn 0.5s ease-out',
-                        'slide-up': 'slideUp 0.5s ease-out',
-                    },
-                    keyframes: {
-                        fadeIn: {
-                            '0%': { opacity: '0' },
-                            '100%': { opacity: '1' },
-                        },
-                        slideUp: {
-                            '0%': { transform: 'translateY(10px)', opacity: '0' },
-                            '100%': { transform: 'translateY(0)', opacity: '1' },
-                        }
-                    }
-                },
-            },
-        }
-    </script>
-    <style>
-      :root {
-        /* Brand - Blue (#137fec) Converted to RGB for Tailwind Opacity */
-        --color-primary: 19 127 236; 
-
-        /* Light Mode Tokens */
-        --color-background: 246 247 248;
-        --color-surface: 255 255 255;    
-        --color-text-main: 17 20 24;     
-        --color-text-muted: 107 114 128; 
-        --color-border: 229 231 235;     
-      }
-
-      .dark {
-        /* Dark Mode Tokens */
-        --color-primary: 19 127 236;
-        --color-background: 10 10 12;   /* Deep Black */ 
-        --color-surface: 22 22 26;      /* Slightly lighter black */
-        --color-text-main: 255 255 255;  
-        --color-text-muted: 148 163 184; 
-        --color-border: 39 39 42;        
-      }
-
-      body {
-        background-color: rgb(var(--color-background));
-        color: rgb(var(--color-text-main));
-      }
-
-      /* Utilities */
-      .no-scrollbar::-webkit-scrollbar { display: none; }
-      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-      
-      .glass-panel {
-        background: rgba(var(--color-surface), 0.7);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        border: 1px solid rgba(var(--color-border), 0.5);
-      }
-    </style>
-    
-    <!-- Importmap strictly for React ecosystem -->
-    <script type="importmap">
+<script type="importmap">
 {
   "imports": {
-    "react": "https://esm.sh/react@18.2.0",
-    "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime",
-    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
-    "react-dom": "https://esm.sh/react-dom@18.2.0",
-    "@logto/react": "https://esm.sh/@logto/react@3.0.0?external=react,react-dom",
+    "react": "https://esm.sh/react@^19.2.3",
     "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
     "react/": "https://esm.sh/react@^19.2.3/",
+    "@logto/react": "https://esm.sh/@logto/react@^4.0.11",
+    "react-dom": "https://esm.sh/react-dom@^19.2.3",
     "vite": "https://esm.sh/vite@^7.3.0",
     "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.2",
     "path": "https://esm.sh/path@^0.12.7",

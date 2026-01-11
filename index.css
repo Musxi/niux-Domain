@@ -3,10 +3,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 
-  Design Tokens 
-  Values are in RGB format to allow Tailwind opacity modifiers (e.g. bg-primary/50)
-*/
+/* Design Tokens - CSS Variables */
 :root {
   /* Brand - Blue (#137fec) */
   --color-primary: 19 127 236; 
@@ -24,23 +21,48 @@
 }
 
 .dark {
-  /* Brand - Keep same or slightly lighter for dark mode */
+  /* Brand */
   --color-primary: 19 127 236;
 
   /* Backgrounds */
-  --color-background: 17 20 24;    /* #111418 */
-  --color-surface: 28 33 39;       /* #1c2127 */
+  --color-background: 10 10 12;    /* Deep Black */
+  --color-surface: 22 22 26;       /* Slightly lighter */
   
   /* Text */
-  --color-text-main: 255 255 255;  /* #ffffff */
-  --color-text-muted: 156 163 175; /* gray-400 */
+  --color-text-main: 255 255 255;
+  --color-text-muted: 148 163 184;
   
   /* Borders */
-  --color-border: 40 48 57;        /* #283039 */
+  --color-border: 39 39 42;
 }
 
-/* Base Styles */
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
+
+/* Utilities */
+.glass-panel {
+  background: rgba(var(--color-surface), 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(var(--color-border), 0.5);
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.5);
+  border-radius: 3px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.8);
+}
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }

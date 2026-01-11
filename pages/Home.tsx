@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState } from 'react';
 import { Hero } from '../components/Home/Hero';
 import { Ticker } from '../components/Home/Ticker';
@@ -12,7 +13,7 @@ import { useConfig } from '../contexts/ConfigContext';
 
 interface HomeProps {
   onSearch: (query: string) => void;
-  onNavigate: (view: ViewType) => void;
+  onNavigate: (view: ViewType, domainId?: string) => void;
 }
 
 export const Home: React.FC<HomeProps> = ({ onSearch, onNavigate }) => {
@@ -94,7 +95,7 @@ export const Home: React.FC<HomeProps> = ({ onSearch, onNavigate }) => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               {premiumDomains.map(domain => (
-                <ProductCard key={domain.id} product={domain} />
+                <ProductCard key={domain.id} product={domain} onNavigate={onNavigate} />
               ))}
             </div>
 

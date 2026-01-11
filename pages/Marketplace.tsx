@@ -2,16 +2,17 @@
 import React, { useEffect, useState } from 'react';
 import { ProductCard, ProductCardSkeleton } from '../components/UI/ProductCard';
 import { DomainService } from '../services/domainService';
-import { DomainListing } from '../types';
+import { DomainListing, ViewType } from '../types';
 import { CATEGORIES } from '../constants';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useConfig } from '../contexts/ConfigContext';
 
 interface MarketplaceProps {
   initialQuery?: string;
+  onNavigate: (view: ViewType, domainId?: string) => void;
 }
 
-export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '' }) => {
+export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '', onNavigate }) => {
   const { t } = useLanguage();
   const { config } = useConfig();
   const [domains, setDomains] = useState<DomainListing[]>([]);
@@ -143,7 +144,7 @@ export const Marketplace: React.FC<MarketplaceProps> = ({ initialQuery = '' }) =
         ) : domains.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-4 gap-6 animate-slide-up">
             {domains.map(domain => (
-              <ProductCard key={domain.id} product={domain} />
+              <ProductCard key={domain.id} product={domain} onNavigate={onNavigate} />
             ))}
           </div>
         ) : (

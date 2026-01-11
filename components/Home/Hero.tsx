@@ -25,7 +25,7 @@ export const Hero: React.FC<HeroProps> = ({ onSearch }) => {
     <div className="relative w-full overflow-hidden border-b border-border/50">
       {/* Abstract Background Glows */}
       <div className="absolute top-[-20%] left-1/2 -translate-x-1/2 w-[120%] h-[600px] bg-primary/10 blur-[120px] rounded-full pointer-events-none z-0"></div>
-      <div className="absolute top-[20%] left-[10%] w-[300px] h-[300px] bg-purple-500/10 blur-[100px] rounded-full pointer-events-none z-0 animate-pulse"></div>
+      <div className="absolute top-[20%] left-[10%] w-[300px] h-[300px] bg-purple-500/10 blur-[100px] rounded-full pointer-events-none z-0 animate-pulse-slow"></div>
 
       <div className="relative z-10 px-4 md:px-10 lg:px-40 flex flex-col items-center justify-center pt-24 pb-20">
         <div className="flex flex-col gap-8 text-center max-w-[900px]">

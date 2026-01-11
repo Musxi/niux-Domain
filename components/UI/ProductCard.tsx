@@ -1,14 +1,15 @@
 
 import React from 'react';
-import { DomainListing } from '../../types';
+import { DomainListing, ViewType } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { Skeleton } from './Skeleton';
 
 interface ProductCardProps {
   product: DomainListing;
+  onNavigate: (view: ViewType, domainId?: string) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({ product, onNavigate }) => {
   const { t } = useLanguage();
   
   if (!product.isMarketplaceListed) return null;
@@ -17,7 +18,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const displayPrice = product.salePrice ?? product.price ?? 0;
 
   return (
-    <div className="group relative flex flex-col rounded-2xl overflow-hidden bg-surface border border-border hover:border-primary/50 transition-all duration-300 hover:shadow-2xl hover:shadow-primary/5 hover:-translate-y-1">
+    <div 
+      onClick={() => onNavigate('domain-details', product.id)}
+      className="group relative flex flex-col rounded-2xl overflow-hidden bg-surface border border-border hover:border-primary/50 transition-all duration-300 hover:shadow-2xl hover:shadow-primary/5 hover:-translate-y-1 cursor-pointer"
+    >
       
       {/* Visual Header */}
       <div className={`h-32 bg-gradient-to-br ${product.gradientClass} relative overflow-hidden`}>
@@ -71,14 +75,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </div>
           
           <button 
-            className={`
-                h-9 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap shadow-sm
-                ${isNegotiable 
-                    ? 'bg-surface border border-border text-text-main hover:bg-background' 
-                    : 'bg-primary text-white hover:bg-blue-600 hover:shadow-blue-500/20 border border-transparent'}
-            `}
+            className="h-9 px-4 rounded-lg text-sm font-bold transition-all whitespace-nowrap shadow-sm bg-surface border border-border text-text-main hover:bg-background group-hover:border-primary/30 group-hover:text-primary"
           >
-            {isNegotiable ? t.common.inquire : t.common.buyNow}
+            {t.common.viewDetails}
           </button>
         </div>
       </div>
