@@ -3,30 +3,44 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 
+  Design Tokens 
+  Values are in RGB format to allow Tailwind opacity modifiers (e.g. bg-primary/50)
+*/
 :root {
-  /* Design Tokens */
-  --color-primary: 19 127 236; /* #137fec */
+  /* Brand - Blue (#137fec) */
+  --color-primary: 19 127 236; 
+
+  /* Backgrounds */
+  --color-background: 246 247 248; /* #f6f7f8 */
+  --color-surface: 255 255 255;    /* #ffffff */
   
-  /* Light Theme */
-  --color-background: 246 247 248;
-  --color-surface: 255 255 255;    
-  --color-text-main: 17 20 24;     
-  --color-text-muted: 107 114 128; 
-  --color-border: 229 231 235;     
+  /* Text */
+  --color-text-main: 17 20 24;     /* #111418 */
+  --color-text-muted: 107 114 128; /* gray-500 */
+  
+  /* Borders */
+  --color-border: 229 231 235;     /* gray-200 */
 }
 
 .dark {
-  /* Dark Theme */
+  /* Brand - Keep same or slightly lighter for dark mode */
   --color-primary: 19 127 236;
-  --color-background: 17 20 24;    
-  --color-surface: 28 33 39;       
-  --color-text-main: 255 255 255;  
-  --color-text-muted: 156 163 175; 
-  --color-border: 40 48 57;        
+
+  /* Backgrounds */
+  --color-background: 17 20 24;    /* #111418 */
+  --color-surface: 28 33 39;       /* #1c2127 */
+  
+  /* Text */
+  --color-text-main: 255 255 255;  /* #ffffff */
+  --color-text-muted: 156 163 175; /* gray-400 */
+  
+  /* Borders */
+  --color-border: 40 48 57;        /* #283039 */
 }
 
+/* Base Styles */
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
-  font-family: 'Inter', sans-serif;
 }

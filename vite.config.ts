@@ -1,4 +1,3 @@
-
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
@@ -10,11 +9,11 @@ const __dirname = path.dirname(__filename)
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
-  root: '.', 
+  root: '.', // Ensure root is current directory
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './'),
-      // Redirect any legacy src/ imports to root to fix broken links
+      '@': path.resolve(__dirname, './'), // Map @ to root
+      // Fallback aliases in case some imports use src/
       'src': path.resolve(__dirname, './') 
     }
   },

@@ -1,6 +1,5 @@
-
 {
-  "name": "niux",
+  "name": "牛科思-(niux)",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,18 +9,18 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "@logto/react": "^4.0.0"
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "@logto/react": "3.0.0",
+    "vite": "^7.3.0",
+    "@vitejs/plugin-react": "^5.1.2",
+    "path": "^0.12.7",
+    "url": "^0.11.4"
   },
   "devDependencies": {
-    "@types/react": "^18.2.66",
-    "@types/react-dom": "^18.2.22",
-    "@vitejs/plugin-react": "^4.2.1",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.4.38",
-    "tailwindcss": "^3.4.3",
-    "typescript": "^5.2.2",
-    "vite": "^5.2.0"
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0"
   }
 }
