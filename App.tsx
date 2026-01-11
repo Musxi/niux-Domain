@@ -16,7 +16,16 @@ import { useConfig } from './contexts/ConfigContext';
 
 // Logic Container
 const AppContent: React.FC = () => {
-  const [currentView, setCurrentView] = useState<ViewType>('home');
+  // FIX: Initialize state from sessionStorage to persist view across Auth Provider swaps (Remounts)
+  const [currentView, setCurrentView] = useState<ViewType>(() => {
+    try {
+      const saved = sessionStorage.getItem('niux_current_view');
+      return (saved as ViewType) || 'home';
+    } catch {
+      return 'home';
+    }
+  });
+
   const [selectedDomainId, setSelectedDomainId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const { t } = useLanguage();
@@ -27,6 +36,11 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     document.title = `${config.branding.siteName} - ${config.branding.slogan}`;
   }, [config.branding]);
+
+  // Persist View State
+  useEffect(() => {
+    sessionStorage.setItem('niux_current_view', currentView);
+  }, [currentView]);
 
   const navigateTo = (view: ViewType, domainId?: string) => {
     // Basic protection

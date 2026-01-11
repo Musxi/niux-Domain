@@ -1,7 +1,7 @@
 
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { useLogto } from '@logto/react';
-import { User, Role } from '../types';
+import { User, Role, UserPlan } from '../types';
 import { useUI } from './UIContext';
 import { useConfig } from './ConfigContext';
 
@@ -10,7 +10,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   role: Role;
-  signIn: (targetRole?: Role) => void; 
+  signIn: (email?: string) => void; 
   signOut: () => void;
   upgradeToPro: () => void;
   switchIdentity: () => void;
@@ -22,6 +22,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const { config } = useConfig();
   const [user, setUser] = useState<User | null>(null);
   const [localLoading, setLocalLoading] = useState<boolean>(false);
+  const [isHandlingCallback, setIsHandlingCallback] = useState(false);
   
   let logto: any = {};
   try {
@@ -36,6 +37,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     signOut: logtoSignOut, 
     isAuthenticated: isLogtoAuthenticated, 
     fetchUserInfo,
+    handleSignInCallback,
     isLoading: isLogtoLoading 
   } = logto;
 
@@ -46,18 +48,45 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     showToast = ui.showToast;
   } catch (e) {}
 
+  // 1. Handle Logto Callback
+  useEffect(() => {
+    if (config.authProvider === 'logto' && handleSignInCallback) {
+      const isCallback = window.location.pathname === '/callback';
+      if (isCallback) {
+        const process = async () => {
+          setIsHandlingCallback(true);
+          try {
+            await handleSignInCallback(window.location.href);
+            window.history.replaceState({}, document.title, '/');
+            showToast("Login successful", "success");
+          } catch (e) {
+            console.error("Logto callback error:", e);
+            showToast("Login failed. Please try again.", "error");
+          } finally {
+            setIsHandlingCallback(false);
+          }
+        };
+        process();
+      }
+    }
+  }, [config.authProvider, handleSignInCallback]);
+
+  // 2. Initialize User State
   useEffect(() => {
     const initAuth = async () => {
+      if (isHandlingCallback) return;
+
       if (config.authProvider === 'logto' && isLogtoAuthenticated) {
         try {
           const userInfo = await fetchUserInfo();
+          // Real backend would sync this user to DB here
           setUser({
             id: userInfo.sub,
             name: userInfo.name || userInfo.username || 'Logto User',
             email: userInfo.email || '',
             avatar: userInfo.picture,
-            role: 'user', 
-            plan: 'free' 
+            role: 'user', // Default, should be fetched from API
+            plan: 'free' // Default
           });
         } catch (e) {
           console.error("Failed to fetch Logto user info", e);
@@ -72,9 +101,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     };
     initAuth();
-  }, [config.authProvider, isLogtoAuthenticated, fetchUserInfo]);
+  }, [config.authProvider, isLogtoAuthenticated, fetchUserInfo, isHandlingCallback]);
 
-  const signIn = async (targetRole: Role = 'user') => {
+  // --- Logic Refactor: Identity Judgment ---
+  const signIn = async (email?: string) => {
     if (config.authProvider === 'logto') {
       if (logtoSignIn) {
          logtoSignIn(config.logto.redirectUri);
@@ -82,14 +112,28 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
          showToast("Logto configuration error or not initialized", "error");
       }
     } else {
+      // Local Mock Login Logic
       setLocalLoading(true);
       setTimeout(() => {
-        const mockUser = generateMockUser(targetRole, targetRole === 'admin' ? 'pro' : 'free');
+        // Backend Logic Simulation: Determine identity based on credentials
+        const targetEmail = email || 'user@niux.com';
+        let role: Role = 'user';
+        let plan: UserPlan = 'free';
+
+        if (targetEmail.includes('admin')) {
+            role = 'admin';
+            plan = 'pro';
+        } else if (targetEmail.includes('pro')) {
+            role = 'user';
+            plan = 'pro';
+        }
+
+        const mockUser = generateMockUser(targetEmail, role, plan);
         setUser(mockUser);
         localStorage.setItem('niux_mock_user', JSON.stringify(mockUser));
         setLocalLoading(false);
         showToast(`Welcome back, ${mockUser.name}`, 'success');
-      }, 600);
+      }, 800);
     }
   };
 
@@ -123,47 +167,28 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       showToast("Identity switching is disabled in Logto mode", "info");
       return;
     }
-    if (!user) return;
-    
-    setLocalLoading(true);
-    let nextRole: Role = 'user';
-    let nextPlan: 'free' | 'pro' = 'free';
-
-    if (user.role === 'user' && user.plan === 'free') {
-        nextRole = 'user'; nextPlan = 'pro';
-    } else if (user.role === 'user' && user.plan === 'pro') {
-        nextRole = 'admin'; nextPlan = 'pro';
-    } else {
-        nextRole = 'user'; nextPlan = 'free';
+    // Simple toggle for quick dev testing
+    if (user) {
+        signIn(user.role === 'admin' ? 'user@niux.com' : (user.plan === 'free' ? 'pro@niux.com' : 'admin@niux.com'));
     }
-
-    setTimeout(() => {
-        const newUser = generateMockUser(nextRole, nextPlan);
-        setUser(newUser);
-        localStorage.setItem('niux_mock_user', JSON.stringify(newUser));
-        setLocalLoading(false);
-        const label = nextRole === 'admin' ? 'Admin' : (nextPlan === 'pro' ? 'Pro User' : 'Free User');
-        showToast(`Switched identity to: ${label}`, 'success');
-    }, 300);
   };
 
-  const generateMockUser = (role: Role, plan: 'free' | 'pro') => {
+  const generateMockUser = (email: string, role: Role, plan: UserPlan) => {
+    const name = email.split('@')[0];
+    const capitalizedName = name.charAt(0).toUpperCase() + name.slice(1);
+    
     return {
-      id: role === 'admin' ? 'sub_admin_999' : 'sub_logto_123',
-      name: role === 'admin' ? 'Admin User' : (plan === 'pro' ? 'Pro User' : 'Demo User'),
-      email: role === 'admin' ? 'admin@niux.com' : (plan === 'pro' ? 'pro@niux.com' : 'user@niux.com'),
-      avatar: role === 'admin' 
-        ? 'https://ui-avatars.com/api/?name=Admin+User&background=000&color=fff' 
-        : (plan === 'pro' 
-            ? 'https://ui-avatars.com/api/?name=Pro+User&background=8b5cf6&color=fff'
-            : 'https://ui-avatars.com/api/?name=Demo+User&background=137fec&color=fff'),
+      id: `mock_${Math.random().toString(36).substr(2, 9)}`,
+      name: `${capitalizedName} User`,
+      email: email,
+      avatar: `https://ui-avatars.com/api/?name=${name}&background=${role === 'admin' ? '000' : 'random'}&color=fff`,
       role: role, 
       plan: plan,
       walletAddress: '0x123...abc'
     };
   };
 
-  const isLoading = config.authProvider === 'logto' ? isLogtoLoading : localLoading;
+  const isLoading = config.authProvider === 'logto' ? (isLogtoLoading || isHandlingCallback) : localLoading;
   const role = user ? user.role : 'guest';
 
   return (
@@ -177,6 +202,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       upgradeToPro,
       switchIdentity 
     }}>
+      {isHandlingCallback && (
+        <div className="fixed inset-0 z-[999] bg-surface flex flex-col items-center justify-center">
+            <div className="size-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+            <p className="mt-4 text-text-muted font-bold">Verifying Secure Login...</p>
+        </div>
+      )}
       {children}
     </AuthContext.Provider>
   );
