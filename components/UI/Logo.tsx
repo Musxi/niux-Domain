@@ -31,7 +31,7 @@ export const Logo: React.FC<LogoProps> = ({ className = '', showText = true, siz
               <img 
                 src={logoUrl} 
                 alt={siteName} 
-                className={`${size === 'sm' ? 'h-6' : size === 'lg' ? 'h-12' : size === 'xl' ? 'h-20' : 'h-8'} w-auto rounded-lg object-contain`} 
+                className={`${s.box} rounded-full object-cover border-2 border-surface shadow-sm`} 
               />
               {showText && (
                 <span className={`font-black text-text-main tracking-tight ${s.text}`}>
@@ -47,110 +47,77 @@ export const Logo: React.FC<LogoProps> = ({ className = '', showText = true, siz
   return (
     <div className={`flex items-center gap-3 select-none group ${className}`}>
       
-      {/* 3D Icon Container */}
-      {/* Added filter drop-shadow for extra pop off the page */}
-      <div className={`relative ${s.box} flex-shrink-0 filter drop-shadow-xl transition-transform duration-500 ease-out group-hover:scale-110 group-hover:-rotate-3`}>
-         <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-full overflow-visible">
-            <defs>
-                {/* --- LIGHTING PRESETS --- */}
+      {/* 
+          Logo Icon: Circular Token Style 
+          Refined SVG for better visibility of "X" and 3D effect
+      */}
+      <div className={`
+        relative ${s.box} flex-shrink-0 
+        rounded-full 
+        bg-gradient-to-br from-[#137fec] to-[#a855f7] 
+        shadow-lg shadow-primary/20 
+        flex items-center justify-center 
+        overflow-hidden
+        transition-transform duration-500 ease-out group-hover:scale-110 group-hover:rotate-3
+      `}>
+         
+         {/* Inner Ring/Glow for depth */}
+         <div className="absolute inset-[2px] rounded-full border border-white/20 opacity-50"></div>
+         
+         {/* Deep background X hint (The 'X' cuts through the token) */}
+         <div className="absolute inset-0 flex items-center justify-center opacity-30 mix-blend-overlay">
+            <div className="w-[120%] h-[15%] bg-black rotate-45 absolute blur-sm"></div>
+            <div className="w-[120%] h-[15%] bg-black -rotate-45 absolute blur-sm"></div>
+         </div>
+
+         <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.4),transparent)]"></div>
+
+         {/* The Glyph - Scaled down slightly to fit comfortably in the circle */}
+         <div className="w-[65%] h-[65%] relative z-10 drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)]">
+             <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-full h-full overflow-visible">
+                <defs>
+                    <linearGradient id="white-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#ffffff" />
+                        <stop offset="100%" stopColor="#cbd5e1" />
+                    </linearGradient>
+                    <filter id="inset-shadow">
+                        <feOffset dx="0" dy="1" />
+                        <feGaussianBlur stdDeviation="1" result="offset-blur" />
+                        <feComposite operator="out" in="SourceGraphic" in2="offset-blur" result="inverse" />
+                        <feFlood floodColor="black" floodOpacity="0.5" result="color" />
+                        <feComposite operator="in" in="color" in2="inverse" result="shadow" />
+                        <feComposite operator="over" in="shadow" in2="SourceGraphic" /> 
+                    </filter>
+                </defs>
                 
-                {/* 1. TOP FACES (Highlight - Direct Light from Top-Right) */}
-                <linearGradient id="blue-top" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#bfdbfe" /> {/* Blue-200 */}
-                    <stop offset="100%" stopColor="#60a5fa" /> {/* Blue-400 */}
-                </linearGradient>
-                <linearGradient id="purple-top" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#e9d5ff" /> {/* Purple-200 */}
-                    <stop offset="100%" stopColor="#c084fc" /> {/* Purple-400 */}
-                </linearGradient>
+                {/* 
+                   Constructing the "N" which implies an "X" in the negative space or structure.
+                   Enhanced geometry for 3D pop.
+                */}
+                <g transform="translate(0, 2)">
+                    {/* Left Pillar */}
+                    <path d="M 8 12 L 20 4 L 20 48 L 8 56 Z" fill="url(#white-grad)" stroke="rgba(255,255,255,0.5)" strokeWidth="0.5" />
+                    <path d="M 20 4 L 28 4 L 28 48 L 20 48 Z" fill="#94a3b8" /> {/* Side Shadow */}
 
-                {/* 2. FRONT FACES (Main Body Color) */}
-                <linearGradient id="blue-front" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#3b82f6" /> {/* Blue-500 */}
-                    <stop offset="100%" stopColor="#2563eb" /> {/* Blue-600 */}
-                </linearGradient>
-                <linearGradient id="purple-front" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#a855f7" /> {/* Purple-500 */}
-                    <stop offset="100%" stopColor="#9333ea" /> {/* Purple-600 */}
-                </linearGradient>
+                    {/* Right Pillar */}
+                    <path d="M 44 12 L 56 4 L 56 48 L 44 56 Z" fill="url(#white-grad)" stroke="rgba(255,255,255,0.5)" strokeWidth="0.5" />
+                    <path d="M 56 4 L 64 4 L 64 48 L 56 48 Z" fill="#94a3b8" /> {/* Side Shadow */}
 
-                {/* 3. SIDE/DEPTH FACES (Shadow - Darkest) */}
-                <linearGradient id="blue-side" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#1e40af" /> {/* Blue-800 */}
-                    <stop offset="100%" stopColor="#1e3a8a" /> {/* Blue-900 */}
-                </linearGradient>
-                <linearGradient id="purple-side" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#6b21a8" /> {/* Purple-800 */}
-                    <stop offset="100%" stopColor="#581c87" /> {/* Purple-900 */}
-                </linearGradient>
-            </defs>
-
-            {/* 
-                GEOMETRY:
-                - Base Grid: 64x64
-                - Perspective Vector: (10, -8) -> Very strong 45deg-ish extrusion to top-right
-            */}
-            
-            <g transform="translate(0, 4)"> {/* Shift down slightly to fit the tall perspective */}
-                
-                {/* === LAYER 1: The 'X' Cross Beam (Purple) - BACKGROUND === */}
-                {/* Goes from Bottom-Left (12, 48) to Top-Right (44, 16) */}
-                
-                {/* X-Beam: Depth Face (Top/Right Thickness) */}
-                {/* Top Face of X */}
-                <path d="M 44 16 L 54 8 L 54 16 L 44 24 Z" fill="url(#purple-top)" />
-                {/* Right Face of X */}
-                <path d="M 44 24 L 54 16 L 54 24 L 44 32 Z" fill="url(#purple-side)" opacity="0.9" />
-                
-                {/* X-Beam: Front Face */}
-                <path d="M 12 48 L 44 16 L 44 24 L 12 56 Z" fill="url(#purple-front)" />
-
-
-                {/* === LAYER 2: Right Column (Blue) - MIDDLE === */}
-                
-                {/* Right Col: Depth (Top) */}
-                <path d="M 40 16 L 50 8 L 62 8 L 52 16 Z" fill="url(#blue-top)" />
-                {/* Right Col: Depth (Right Side) */}
-                <path d="M 52 16 L 62 8 L 62 48 L 52 56 Z" fill="url(#blue-side)" />
-                {/* Right Col: Front Face */}
-                <path d="M 40 16 L 52 16 L 52 56 L 40 56 Z" fill="url(#blue-front)" />
-
-
-                {/* === LAYER 3: Left Column (Blue) - FRONT === */}
-                
-                {/* Left Col: Depth (Top) */}
-                <path d="M 4 16 L 14 8 L 26 8 L 16 16 Z" fill="url(#blue-top)" />
-                {/* Left Col: Depth (Right Side - Only visible at top) */}
-                <path d="M 16 16 L 26 8 L 26 24 L 16 32 Z" fill="url(#blue-side)" />
-                {/* Left Col: Front Face */}
-                <path d="M 4 16 L 16 16 L 16 56 L 4 56 Z" fill="url(#blue-front)" />
-
-
-                {/* === LAYER 4: The 'N' Diagonal (Blue) - FOREGROUND CONNECT === */}
-                {/* Connects Left-Top-Inner (16, 16) to Right-Bottom-Inner (40, 56) */}
-                
-                {/* N-Beam: Depth (Top/Side) - Makes it look thick */}
-                <path d="M 16 16 L 26 8 L 50 48 L 40 56 Z" fill="url(#blue-side)" opacity="0.6" />
-                
-                {/* N-Beam: Front Face */}
-                <path d="M 16 16 L 28 16 L 40 56 L 28 56 Z" fill="url(#blue-front)" />
-                
-                {/* Highlighting the edges for sharper 3D look */}
-                <path d="M 16 16 L 28 16" stroke="rgba(255,255,255,0.4)" strokeWidth="1" />
-                <path d="M 4 16 L 16 16" stroke="rgba(255,255,255,0.4)" strokeWidth="1" />
-                <path d="M 40 16 L 52 16" stroke="rgba(255,255,255,0.4)" strokeWidth="1" />
-
-            </g>
-         </svg>
+                    {/* Diagonal Connector (The Cross) */}
+                    <path d="M 20 4 L 44 48 L 56 48 L 32 4 Z" fill="#f8fafc" />
+                    <path d="M 32 4 L 32 48" stroke="rgba(0,0,0,0.1)" strokeWidth="1" /> {/* Fold line hint */}
+                </g>
+             </svg>
+         </div>
       </div>
       
-      {/* The Text - With improved gradient matching the logo */}
+      {/* Text */}
       {showText && (
         <div className={`font-black text-text-main ${s.text} flex items-center leading-none group-hover:text-primary transition-colors duration-300`}>
           {isNiux ? (
              <div className="flex items-center tracking-tighter">
                <span>Niu</span>
-               <span className="text-transparent bg-clip-text bg-gradient-to-br from-[#3b82f6] to-[#d946ef] relative inline-block ml-px filter drop-shadow-sm transform group-hover:skew-x-[-10deg] transition-transform duration-300">
+               <span className="text-transparent bg-clip-text bg-gradient-to-br from-[#137fec] to-[#a855f7] relative inline-block ml-px">
                  X
                </span>
              </div>

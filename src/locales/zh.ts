@@ -335,7 +335,7 @@ export const zh = {
       dataLocalTitle: "本地 Mock JSON",
       dataLocalDesc: "内存静态数据。",
       dataD1Title: "Cloudflare D1",
-      dataD1Desc: "边缘数据库。",
+      dataD1Desc: "边缘真实数据库。",
       systemDesc: "配置全局设置、功能开关和外观。"
     },
     overview: {

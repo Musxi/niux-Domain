@@ -1,9 +1,11 @@
 
 import React from 'react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { useConfig } from '../../contexts/ConfigContext';
 import { StatCard } from '../UI/StatCard';
 import { Card } from '../UI/Card';
 import { Button } from '../UI/Button';
+import { Badge } from '../UI/Badge';
 import { AdminTab } from './AdminSidebar';
 
 interface AdminOverviewProps {
@@ -12,6 +14,9 @@ interface AdminOverviewProps {
 
 export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigate }) => {
     const { t } = useLanguage();
+    const { config } = useConfig();
+
+    const isD1Active = config.dataProvider === 'd1';
 
     return (
         <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-300">
@@ -127,30 +132,41 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigate }) => {
                                 </div>
                             </div>
                             
-                            <div>
-                                <div className="flex justify-between text-sm mb-1">
-                                    <span className="text-text-muted">D1 Database</span>
-                                    <span className="text-green-500 font-bold">Connected</span>
+                            {/* D1 Connection Status - Dynamic */}
+                            <div className="bg-background rounded-lg border border-border p-4">
+                                <div className="flex justify-between items-center mb-2">
+                                    <span className="text-sm font-bold text-text-muted">Data Source</span>
+                                    {isD1Active ? (
+                                        <Badge label="Cloudflare D1 (Live)" variant="success" icon="cloud_done" />
+                                    ) : (
+                                        <Badge label="Local Mock (Memory)" variant="neutral" icon="memory" />
+                                    )}
                                 </div>
-                                <div className="h-2 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
-                                    <div className="h-full bg-green-500 w-full"></div>
-                                </div>
+                                <p className="text-xs text-text-muted">
+                                    {isD1Active 
+                                        ? "Connected to Edge database. Changes are persistent." 
+                                        : "Using simulation data. Changes will reset on reload."}
+                                </p>
                             </div>
 
                             <div>
                                 <div className="flex justify-between text-sm mb-1">
                                     <span className="text-text-muted">Auth Service (Logto)</span>
-                                    <span className="text-primary font-bold">Stable</span>
+                                    {config.authProvider === 'logto' ? (
+                                        <span className="text-green-500 font-bold">Connected</span>
+                                    ) : (
+                                        <span className="text-text-muted font-bold">Local</span>
+                                    )}
                                 </div>
                                 <div className="h-2 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
-                                    <div className="h-full bg-primary w-[98%]"></div>
+                                    <div className={`h-full w-full ${config.authProvider === 'logto' ? 'bg-green-500' : 'bg-gray-400'}`}></div>
                                 </div>
                             </div>
 
                             <div className="pt-6 border-t border-border mt-auto">
                                 <div className="bg-surface border border-border rounded p-3 text-xs font-mono text-text-muted">
-                                    <div className="flex justify-between"><span>Version:</span> <span>v2.2.0</span></div>
-                                    <div className="flex justify-between mt-1"><span>Build:</span> <span>#20231215</span></div>
+                                    <div className="flex justify-between"><span>Version:</span> <span>v2.2.1</span></div>
+                                    <div className="flex justify-between mt-1"><span>Build:</span> <span>#20240101</span></div>
                                     <div className="flex justify-between mt-1"><span>Region:</span> <span>Auto (Edge)</span></div>
                                 </div>
                             </div>
