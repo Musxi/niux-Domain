@@ -1,20 +1,28 @@
 
 import React, { useEffect, useState } from 'react';
 import { UserService } from '../../services/userService';
-import { User } from '../../types';
+import { User, Role, UserPlan } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useUI } from '../../contexts/UIContext';
+import { useConfig } from '../../contexts/ConfigContext';
 import { Card } from '../UI/Card';
 import { Badge } from '../UI/Badge';
 import { Button } from '../UI/Button';
 import { Input } from '../UI/Input';
+import { Modal } from '../UI/Modal';
 
 export const UserManagement: React.FC = () => {
   const { t } = useLanguage();
+  const { config } = useConfig();
   const { showToast, confirm } = useUI();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+
+  // Edit State
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<Partial<User>>({});
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     loadUsers();
@@ -40,6 +48,31 @@ export const UserManagement: React.FC = () => {
       setUsers(prev => prev.filter(user => user.id !== u.id));
       showToast('User deleted successfully', 'success');
     }
+  };
+
+  const handleEditUser = (u: User) => {
+      setEditingUser({ ...u });
+      setIsModalOpen(true);
+  };
+
+  const handleSaveUser = async () => {
+      if (!editingUser.id) return;
+      setIsSaving(true);
+      
+      try {
+          // Calling service to update D1
+          await UserService.updateUser(editingUser.id, editingUser);
+          
+          // Optimistic update
+          setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, ...editingUser } as User : u));
+          
+          showToast("User profile updated", "success");
+          setIsModalOpen(false);
+      } catch (e) {
+          showToast("Failed to update user", "error");
+      } finally {
+          setIsSaving(false);
+      }
   };
 
   const filteredUsers = users.filter(u => 
@@ -93,8 +126,8 @@ export const UserManagement: React.FC = () => {
                    <tr key={u.id} className="hover:bg-surface/50 transition-colors">
                      <td className="px-6 py-4 font-medium">
                         <div className="flex items-center gap-3">
-                           <div className="size-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-bold">
-                              {u.avatar ? <img src={u.avatar} className="size-full rounded-full" alt="" /> : u.name.charAt(0)}
+                           <div className="size-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-bold overflow-hidden">
+                              {u.avatar ? <img src={u.avatar} className="size-full object-cover" alt="" /> : u.name.charAt(0)}
                            </div>
                            <div>
                               <div className="font-bold text-text-main">{u.name}</div>
@@ -116,14 +149,23 @@ export const UserManagement: React.FC = () => {
                         />
                      </td>
                      <td className="px-6 py-4 text-right">
-                       <Button 
-                         variant="ghost" 
-                         size="sm"
-                         onClick={() => handleDeleteUser(u)}
-                         className="text-text-muted hover:text-red-500 hover:bg-red-50"
-                         title={t.dashboard.delete}
-                         icon="delete"
-                       />
+                       <div className="flex items-center justify-end gap-2">
+                           <Button 
+                             variant="ghost" 
+                             size="sm"
+                             onClick={() => handleEditUser(u)}
+                             icon="edit"
+                             title="Edit"
+                           />
+                           <Button 
+                             variant="ghost" 
+                             size="sm"
+                             onClick={() => handleDeleteUser(u)}
+                             className="text-text-muted hover:text-red-500 hover:bg-red-50"
+                             title={t.dashboard.delete}
+                             icon="delete"
+                           />
+                       </div>
                      </td>
                    </tr>
                  ))
@@ -137,6 +179,98 @@ export const UserManagement: React.FC = () => {
             <span>Showing: {filteredUsers.length}</span>
          </div>
       </Card>
+
+      {/* Edit Modal */}
+      <Modal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title="Edit User Profile"
+        size="md"
+        footer={
+            <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setIsModalOpen(false)}>{t.common.cancel}</Button>
+                <Button onClick={handleSaveUser} isLoading={isSaving}>{t.common.save}</Button>
+            </div>
+        }
+      >
+          <div className="space-y-6">
+              {/* Identity Section - Logto Managed */}
+              <div className="bg-blue-50 dark:bg-blue-900/10 border border-blue-100 dark:border-blue-900 rounded-lg p-4">
+                  <h4 className="text-xs font-bold text-blue-800 dark:text-blue-300 uppercase tracking-wider mb-3 flex items-center gap-2">
+                      <span className="material-symbols-outlined text-sm">badge</span>
+                      Identity (Logto Managed)
+                  </h4>
+                  <div className="space-y-4">
+                      <div>
+                          <label className="text-xs font-bold text-text-muted mb-1 block">Email</label>
+                          <input 
+                            disabled 
+                            value={editingUser.email || ''} 
+                            className="w-full bg-black/5 dark:bg-white/5 border border-transparent rounded px-3 py-2 text-sm text-text-muted cursor-not-allowed"
+                          />
+                      </div>
+                      <Input 
+                        label="Display Name (App Override)"
+                        value={editingUser.name || ''}
+                        onChange={e => setEditingUser({...editingUser, name: e.target.value})}
+                        placeholder="Enter display name"
+                      />
+                  </div>
+              </div>
+
+              {/* Business Section - D1 Managed */}
+              <div>
+                  <h4 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-3 flex items-center gap-2">
+                      <span className="material-symbols-outlined text-sm">settings_account_box</span>
+                      Permissions & Plan
+                  </h4>
+                  <div className="grid grid-cols-2 gap-4 mb-4">
+                      <div>
+                          <label className="text-sm font-bold text-text-main mb-1.5 block">Role</label>
+                          <div className="flex flex-col gap-2">
+                              {(['user', 'admin'] as Role[]).map(r => (
+                                  <label key={r} className={`flex items-center gap-2 p-2 rounded border cursor-pointer transition-all ${editingUser.role === r ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                                      <input 
+                                        type="radio" 
+                                        name="role"
+                                        checked={editingUser.role === r}
+                                        onChange={() => setEditingUser({...editingUser, role: r})}
+                                        className="text-primary focus:ring-primary"
+                                      />
+                                      <span className="text-sm font-medium capitalize">{r}</span>
+                                  </label>
+                              ))}
+                          </div>
+                      </div>
+                      <div>
+                          <label className="text-sm font-bold text-text-main mb-1.5 block">Plan</label>
+                          <div className="flex flex-col gap-2">
+                              {(['free', 'pro'] as UserPlan[]).map(p => (
+                                  <label key={p} className={`flex items-center gap-2 p-2 rounded border cursor-pointer transition-all ${editingUser.plan === p ? 'border-purple-500 bg-purple-50 dark:bg-purple-900/10' : 'border-border'}`}>
+                                      <input 
+                                        type="radio" 
+                                        name="plan"
+                                        checked={editingUser.plan === p}
+                                        onChange={() => setEditingUser({...editingUser, plan: p})}
+                                        className="text-purple-600 focus:ring-purple-600"
+                                      />
+                                      <span className="text-sm font-medium capitalize">{p}</span>
+                                  </label>
+                              ))}
+                          </div>
+                      </div>
+                  </div>
+
+                  <Input 
+                    label="Wallet Address"
+                    value={editingUser.walletAddress || ''}
+                    onChange={e => setEditingUser({...editingUser, walletAddress: e.target.value})}
+                    placeholder="0x..."
+                    className="font-mono"
+                  />
+              </div>
+          </div>
+      </Modal>
     </div>
   );
 };

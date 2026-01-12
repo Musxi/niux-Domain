@@ -63,17 +63,20 @@ const DEFAULT_CONFIG: SystemConfig = {
     logoUrl: "", // 支持 URL 或留空使用默认图标
     slogan: "这是你见过最牛叉的域名",
     subSlogan: "立即锁定你的专属子域名。加入Web3顶级去中心化身份交易市场。",
-    copyright: "© 2024 Niux Inc. All rights reserved."
+    copyright: "© 2024 Niux Inc. All rights reserved.",
+    defaultTheme: 'dark' // 默认深色模式
   },
 
   // [功能模块开关]
   modules: {
     domainSearch: true,
     marketplace: true, 
+    showcase: true, // NEW: Enable Showcase
+    community: true, // NEW: Community Module Enabled by Default
     stats: {
       totalRegistered: true,
-      volumeTraded: true,
-      avgPrice: true
+      totalUsers: true,
+      registrationsToday: true
     }
   }
 };

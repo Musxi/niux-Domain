@@ -22,9 +22,12 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
   const { user, upgradeToPro } = useAuth();
   const { config } = useConfig();
   const { showToast, confirm, setLoading } = useUI();
+  
   const [domain, setDomain] = useState<DomainListing | null>(null);
   const [configData, setConfigData] = useState<DomainConfig | null>(null);
+  const [originalConfig, setOriginalConfig] = useState<DomainConfig | null>(null);
   const [error, setError] = useState<string>('');
+  const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -33,11 +36,22 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
       const cfg = await DomainService.getDomainConfig(domainId, config);
       
       if (domainData) setDomain(domainData);
-      if (cfg) setConfigData(cfg);
+      if (cfg) {
+          setConfigData(cfg);
+          setOriginalConfig(JSON.parse(JSON.stringify(cfg))); // Deep copy
+      }
       setLoading(false);
     };
     loadData();
   }, [domainId, setLoading, config]);
+
+  // Check for dirty state
+  useEffect(() => {
+      if (configData && originalConfig) {
+          const isChanged = JSON.stringify(configData) !== JSON.stringify(originalConfig);
+          setIsDirty(isChanged);
+      }
+  }, [configData, originalConfig]);
 
   // Real-time validation
   useEffect(() => {
@@ -97,12 +111,46 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
     setLoading(true);
     try {
       await DomainService.updateDomainConfig(configData, config);
+      setOriginalConfig(JSON.parse(JSON.stringify(configData))); // Update original to current
+      setIsDirty(false);
       showToast(t.common.saved, 'success');
     } catch (e) {
       showToast("Failed to save configuration", 'error');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCancel = async () => {
+      if (isDirty) {
+          const confirmed = await confirm({
+              title: t.common.unsavedChangesTitle,
+              message: t.common.unsavedChangesMsg,
+              confirmText: t.common.discard,
+              cancelText: t.common.keepEditing,
+              isDanger: true
+          });
+          if (!confirmed) return;
+          
+          // Reset to original
+          if (originalConfig) {
+              setConfigData(JSON.parse(JSON.stringify(originalConfig)));
+          }
+      }
+  };
+
+  const handleBack = async () => {
+      if (isDirty) {
+          const confirmed = await confirm({
+              title: t.common.unsavedChangesTitle,
+              message: t.common.unsavedChangesMsg,
+              confirmText: t.common.discard,
+              cancelText: t.common.keepEditing,
+              isDanger: true
+          });
+          if (!confirmed) return;
+      }
+      onNavigate('user-dashboard');
   };
 
   const getPlaceholder = (type: RecordType) => {
@@ -131,7 +179,7 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
     <div className="px-4 md:px-10 lg:px-40 py-10 animate-in fade-in duration-300">
       <Button 
         variant="ghost" 
-        onClick={() => onNavigate('user-dashboard')}
+        onClick={handleBack}
         icon="arrow_back"
         className="mb-6 pl-0 hover:bg-transparent hover:text-primary"
       >
@@ -179,13 +227,18 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
         <div className="lg:col-span-2">
            <Card padding="p-8">
               <div className="mb-6">
-                 <h1 className="text-2xl font-bold text-text-main flex items-center gap-2">
-                   <span className="material-symbols-outlined text-primary">dns</span>
-                   {t.domainSettings.title}
-                 </h1>
-                 <p className="text-text-muted mt-2">
-                   {t.domainSettings.subtitle}
-                 </p>
+                 <div className="flex justify-between items-start">
+                    <div>
+                        <h1 className="text-2xl font-bold text-text-main flex items-center gap-2">
+                            <span className="material-symbols-outlined text-primary">dns</span>
+                            {t.domainSettings.title}
+                        </h1>
+                        <p className="text-text-muted mt-2">
+                            {t.domainSettings.subtitle}
+                        </p>
+                    </div>
+                    {isDirty && <Badge label="Unsaved Changes" variant="warning" />}
+                 </div>
               </div>
 
               <div className="space-y-6">
@@ -296,14 +349,15 @@ export const DomainSettings: React.FC<DomainSettingsProps> = ({ domainId, onNavi
                 <div className="pt-6 border-t border-border flex justify-end gap-3">
                    <Button 
                      variant="outline" 
-                     onClick={() => onNavigate('user-dashboard')}
+                     onClick={handleCancel}
+                     disabled={!isDirty}
                    >
-                     {t.common.cancel}
+                     {isDirty ? t.common.reset : t.common.cancel}
                    </Button>
                    <Button 
                      variant="primary"
                      onClick={handleSave}
-                     disabled={!!error || !configData.value}
+                     disabled={!!error || !configData.value || !isDirty}
                    >
                      {t.common.save}
                    </Button>

@@ -1,6 +1,7 @@
+
 import React from 'react';
 
-type BadgeVariant = 'success' | 'warning' | 'info' | 'neutral';
+type BadgeVariant = 'success' | 'warning' | 'info' | 'neutral' | 'error';
 
 interface BadgeProps {
   label: string;
@@ -10,10 +11,11 @@ interface BadgeProps {
 
 export const Badge: React.FC<BadgeProps> = ({ label, variant = 'neutral', icon }) => {
   const variants = {
-    success: "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400",
-    warning: "bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400",
-    info: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400",
-    neutral: "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400",
+    success: "bg-success/10 text-success border border-success/20",
+    warning: "bg-warning/10 text-warning border border-warning/20",
+    info: "bg-info/10 text-info border border-info/20",
+    error: "bg-error/10 text-error border border-error/20",
+    neutral: "bg-background text-text-muted border border-border",
   };
 
   return (

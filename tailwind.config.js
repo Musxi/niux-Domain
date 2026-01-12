@@ -9,6 +9,7 @@ export default {
     "./components/**/*.{js,ts,jsx,tsx}",
     "./functions/**/*.{js,ts}"
   ],
+  darkMode: ['class', '[data-theme="dark"]'], // Support both for legacy
   theme: {
     extend: {
       colors: {
@@ -16,6 +17,13 @@ export default {
         background: 'rgb(var(--color-background) / <alpha-value>)',
         surface: 'rgb(var(--color-surface) / <alpha-value>)',
         border: 'rgb(var(--color-border) / <alpha-value>)',
+        
+        // Semantic Colors (New)
+        success: 'rgb(var(--color-success) / <alpha-value>)',
+        warning: 'rgb(var(--color-warning) / <alpha-value>)',
+        error: 'rgb(var(--color-error) / <alpha-value>)',
+        info: 'rgb(var(--color-info) / <alpha-value>)',
+
         'text-main': 'rgb(var(--color-text-main) / <alpha-value>)',
         'text-muted': 'rgb(var(--color-text-muted) / <alpha-value>)',
       },

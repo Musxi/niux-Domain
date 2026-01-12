@@ -1,7 +1,7 @@
 
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { useLogto } from '@logto/react';
-import { User, Role, UserPlan } from '../types';
+import { User, Role, UserPlan } from '../../types';
 import { useUI } from './UIContext';
 import { useConfig } from './ConfigContext';
 
@@ -14,6 +14,7 @@ interface AuthContextType {
   signOut: () => void;
   upgradeToPro: () => void;
   switchIdentity: () => void;
+  canSwitchIdentity: boolean; // Exposed for UI to decide whether to show the button
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -21,6 +22,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { config } = useConfig();
   const [user, setUser] = useState<User | null>(null);
+  // Tracks if the ORIGINAL login session was an admin (Dev Mode only)
+  const [isDevAdmin, setIsDevAdmin] = useState<boolean>(false);
   const [localLoading, setLocalLoading] = useState<boolean>(false);
   const [isHandlingCallback, setIsHandlingCallback] = useState(false);
   
@@ -79,23 +82,36 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (config.authProvider === 'logto' && isLogtoAuthenticated) {
         try {
           const userInfo = await fetchUserInfo();
-          // Real backend would sync this user to DB here
+          
+          let detectedRole: Role = 'user';
+          if (userInfo.roles && Array.isArray(userInfo.roles) && userInfo.roles.includes('admin')) {
+            detectedRole = 'admin';
+          }
+          if (userInfo.email && userInfo.email.includes('admin')) {
+            detectedRole = 'admin';
+          }
+
           setUser({
             id: userInfo.sub,
             name: userInfo.name || userInfo.username || 'Logto User',
             email: userInfo.email || '',
             avatar: userInfo.picture,
-            role: 'user', // Default, should be fetched from API
-            plan: 'free' // Default
+            role: detectedRole, 
+            plan: 'free'
           });
+          // Logto doesn't support "Switch Identity" in this context, strict RBAC
+          setIsDevAdmin(false); 
+
         } catch (e) {
           console.error("Failed to fetch Logto user info", e);
         }
       } else if (config.authProvider === 'local') {
         const storedUser = localStorage.getItem('niux_mock_user');
+        const storedIsAdmin = localStorage.getItem('niux_is_dev_admin');
         if (storedUser) {
           try {
             setUser(JSON.parse(storedUser));
+            setIsDevAdmin(storedIsAdmin === 'true');
           } catch (e) {}
         }
       }
@@ -103,7 +119,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     initAuth();
   }, [config.authProvider, isLogtoAuthenticated, fetchUserInfo, isHandlingCallback]);
 
-  // --- Logic Refactor: Identity Judgment ---
   const signIn = async (email?: string) => {
     if (config.authProvider === 'logto') {
       if (logtoSignIn) {
@@ -115,17 +130,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       // Local Mock Login Logic
       setLocalLoading(true);
       setTimeout(() => {
-        // Backend Logic Simulation: Determine identity based on credentials
         const targetEmail = email || 'user@niux.com';
         let role: Role = 'user';
         let plan: UserPlan = 'free';
 
+        // Determine permissions based on EMAIL (Initial Login)
         if (targetEmail.includes('admin')) {
             role = 'admin';
             plan = 'pro';
-        } else if (targetEmail.includes('pro')) {
-            role = 'user';
-            plan = 'pro';
+            setIsDevAdmin(true); // Grant Super Power
+            localStorage.setItem('niux_is_dev_admin', 'true');
+        } else {
+            if (targetEmail.includes('pro')) plan = 'pro';
+            setIsDevAdmin(false); // Regular user, no switching allowed
+            localStorage.setItem('niux_is_dev_admin', 'false');
         }
 
         const mockUser = generateMockUser(targetEmail, role, plan);
@@ -144,7 +162,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setLocalLoading(true);
       setTimeout(() => {
         setUser(null);
+        setIsDevAdmin(false);
         localStorage.removeItem('niux_mock_user');
+        localStorage.removeItem('niux_is_dev_admin');
         setLocalLoading(false);
         showToast('Signed out successfully', 'info');
       }, 500);
@@ -163,14 +183,50 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const switchIdentity = () => {
-    if (config.authProvider === 'logto') {
-      showToast("Identity switching is disabled in Logto mode", "info");
+    // Only available if AuthProvider is local AND the original session was Admin
+    if (config.authProvider === 'logto' || !isDevAdmin) {
+      showToast("Access Denied: You do not have permission to switch identities.", "error");
       return;
     }
-    // Simple toggle for quick dev testing
-    if (user) {
-        signIn(user.role === 'admin' ? 'user@niux.com' : (user.plan === 'free' ? 'pro@niux.com' : 'admin@niux.com'));
+
+    if (!user) return;
+    
+    setLocalLoading(true);
+
+    // Toggle Logic: Admin -> User (Free) -> User (Pro) -> Admin
+    // This allows the Admin to cycle through views
+    
+    let nextRole: Role = 'user';
+    let nextPlan: UserPlan = 'free';
+    let nextEmail = 'user@niux.com';
+
+    if (user.role === 'admin') {
+        // Switch to Free User
+        nextRole = 'user';
+        nextPlan = 'free';
+        nextEmail = 'user@niux.com';
+    } else if (user.role === 'user' && user.plan === 'free') {
+        // Switch to Pro User
+        nextRole = 'user';
+        nextPlan = 'pro';
+        nextEmail = 'pro@niux.com';
+    } else {
+        // Switch back to Admin
+        nextRole = 'admin';
+        nextPlan = 'pro';
+        nextEmail = 'admin@niux.com';
     }
+
+    setTimeout(() => {
+        const newUser = generateMockUser(nextEmail, nextRole, nextPlan);
+        setUser(newUser);
+        // Note: We DO NOT update 'niux_is_dev_admin' here, preserving the ability to switch again.
+        localStorage.setItem('niux_mock_user', JSON.stringify(newUser));
+        setLocalLoading(false);
+        
+        const label = nextRole === 'admin' ? 'Admin' : (nextPlan === 'pro' ? 'Pro User' : 'Free User');
+        showToast(`Switched view to: ${label}`, 'info');
+    }, 500);
   };
 
   const generateMockUser = (email: string, role: Role, plan: UserPlan) => {
@@ -178,7 +234,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const capitalizedName = name.charAt(0).toUpperCase() + name.slice(1);
     
     return {
-      id: `mock_${Math.random().toString(36).substr(2, 9)}`,
+      id: role === 'admin' ? 'u_admin_999' : 'u_mock_123',
       name: `${capitalizedName} User`,
       email: email,
       avatar: `https://ui-avatars.com/api/?name=${name}&background=${role === 'admin' ? '000' : 'random'}&color=fff`,
@@ -191,6 +247,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const isLoading = config.authProvider === 'logto' ? (isLogtoLoading || isHandlingCallback) : localLoading;
   const role = user ? user.role : 'guest';
 
+  // Computed property for UI
+  const canSwitchIdentity = config.authProvider === 'local' && isDevAdmin;
+
   return (
     <AuthContext.Provider value={{ 
       user, 
@@ -200,7 +259,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       signIn, 
       signOut, 
       upgradeToPro,
-      switchIdentity 
+      switchIdentity,
+      canSwitchIdentity 
     }}>
       {isHandlingCallback && (
         <div className="fixed inset-0 z-[999] bg-surface flex flex-col items-center justify-center">

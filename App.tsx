@@ -8,7 +8,9 @@ import { UserDashboard } from './pages/UserDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { DomainSettings } from './pages/DomainSettings';
 import { DomainDetails } from './pages/DomainDetails';
+import { DomainRegistration } from './pages/DomainRegistration';
 import { Pricing } from './pages/Pricing';
+import { Community } from './pages/Community';
 import { ViewType } from './types';
 import { useLanguage } from './contexts/LanguageContext';
 import { useAuth } from './contexts/AuthContext';
@@ -26,8 +28,24 @@ const AppContent: React.FC = () => {
     }
   });
 
-  const [selectedDomainId, setSelectedDomainId] = useState<string>('');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  // Stores ID for Dashboard/Settings AND full name for Registration
+  const [selectedDomainId, setSelectedDomainId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('niux_selected_id') || '';
+    } catch {
+      return '';
+    }
+  });
+  
+  // FIX: Persist search query so user stays on DomainDetails after login reload
+  const [searchQuery, setSearchQuery] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('niux_search_query') || '';
+    } catch {
+      return '';
+    }
+  });
+
   const { t } = useLanguage();
   const { role } = useAuth();
   const { config } = useConfig();
@@ -42,15 +60,27 @@ const AppContent: React.FC = () => {
     sessionStorage.setItem('niux_current_view', currentView);
   }, [currentView]);
 
-  const navigateTo = (view: ViewType, domainId?: string) => {
+  // Persist Selection State
+  useEffect(() => {
+    sessionStorage.setItem('niux_selected_id', selectedDomainId);
+  }, [selectedDomainId]);
+
+  // Persist Search State
+  useEffect(() => {
+    sessionStorage.setItem('niux_search_query', searchQuery);
+  }, [searchQuery]);
+
+  const navigateTo = (view: ViewType, domainIdOrName?: string) => {
     // Basic protection
     if (view === 'admin-dashboard' && role !== 'admin') return;
     if (view === 'user-dashboard' && role === 'guest') return;
-    if (view === 'domain-settings' && !domainId) return; // Must provide ID
-    
-    if (domainId) setSelectedDomainId(domainId);
+    if (view === 'domain-settings' && !domainIdOrName) return; // Must provide ID
+    if (view === 'community' && !config.modules.community) return; // Prevent navigation if module disabled
+
+    if (domainIdOrName) setSelectedDomainId(domainIdOrName);
     setCurrentView(view);
     
+    // Clear search only if explicitly going to home, otherwise keep it for history/back nav
     if (view === 'home') setSearchQuery('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -74,8 +104,17 @@ const AppContent: React.FC = () => {
           <Marketplace initialQuery="" onNavigate={(view, id) => navigateTo(view, id)} />
         )}
 
+        {/* Conditionally Render Community Page */}
+        {currentView === 'community' && config.modules.community && (
+          <Community />
+        )}
+
         {currentView === 'domain-details' && (
           <DomainDetails queryName={searchQuery} onNavigate={navigateTo} />
+        )}
+
+        {currentView === 'domain-registration' && (
+          <DomainRegistration domainName={selectedDomainId} onNavigate={navigateTo} />
         )}
 
         {currentView === 'pricing' && (

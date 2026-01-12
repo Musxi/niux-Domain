@@ -25,6 +25,18 @@ export const UserService = {
   },
 
   /**
+   * ADMIN ONLY: Update a user profile
+   * This updates the business logic layer (D1), not necessarily the Logto Identity
+   */
+  updateUser: async (userId: string, data: Partial<User>): Promise<boolean> => {
+      console.log(`[UserService] Updating user ${userId}:`, data);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      // In real implementation: 
+      // await fetch(`/api/users/${userId}`, { method: 'PUT', body: JSON.stringify(data) })
+      return true;
+  },
+
+  /**
    * ADMIN ONLY: Delete a user
    */
   deleteUser: async (userId: string): Promise<boolean> => {

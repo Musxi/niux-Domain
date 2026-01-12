@@ -1,24 +1,58 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { useUI } from '../../contexts/UIContext';
 import { Card } from '../UI/Card';
 import { Button } from '../UI/Button';
 import { Input } from '../UI/Input';
+import { Badge } from '../UI/Badge';
 import { PlanRights, RecordType, SystemConfig } from '../../types';
 
 export const PlanPermissionManager: React.FC = () => {
   const { t } = useLanguage();
   const { config, updateConfig } = useConfig();
-  const { showToast } = useUI();
+  const { showToast, confirm } = useUI();
   
   // Local state for editing
   const [plans, setPlans] = useState(config.plans);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
 
-  const handleSave = () => {
+  useEffect(() => {
+    setPlans(config.plans);
+    setIsDirty(false);
+  }, [config.plans]);
+
+  useEffect(() => {
+    const isChanged = JSON.stringify(plans) !== JSON.stringify(config.plans);
+    setIsDirty(isChanged);
+  }, [plans, config.plans]);
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    await new Promise(r => setTimeout(r, 400));
     updateConfig({ ...config, plans });
     showToast(t.common.saved, 'success');
+    setIsSaving(false);
+    setIsDirty(false);
+  };
+
+  const handleCancel = async () => {
+    if (isDirty) {
+        const confirmed = await confirm({
+            title: t.common.unsavedChangesTitle,
+            message: t.common.unsavedChangesMsg,
+            confirmText: t.common.discard,
+            cancelText: t.common.keepEditing,
+            isDanger: true
+        });
+        
+        if (confirmed) {
+            setPlans(config.plans); // Revert
+            setIsDirty(false);
+        }
+    }
   };
 
   const updatePlan = (plan: 'free' | 'pro', field: keyof PlanRights, value: any) => {
@@ -103,15 +137,32 @@ export const PlanPermissionManager: React.FC = () => {
     <Card>
       <div className="flex justify-between items-center mb-6">
         <div>
-           <h3 className="font-bold text-lg flex items-center gap-2">
-             <span className="material-symbols-outlined text-primary">verified_user</span>
-             {t.plans.title}
-           </h3>
+           <div className="flex items-center gap-3">
+             <h3 className="font-bold text-lg flex items-center gap-2">
+               <span className="material-symbols-outlined text-primary">verified_user</span>
+               {t.plans.title}
+             </h3>
+             {isDirty && <Badge label="Unsaved" variant="warning" />}
+           </div>
            <p className="text-sm text-text-muted mt-1">{t.plans.desc}</p>
         </div>
-        <Button onClick={handleSave} icon="save">
-          {t.common.save}
-        </Button>
+        <div className="flex gap-2">
+            <Button 
+                variant="outline" 
+                onClick={handleCancel}
+                disabled={!isDirty}
+            >
+                {t.common.cancel}
+            </Button>
+            <Button 
+                onClick={handleSave} 
+                icon="save" 
+                isLoading={isSaving}
+                disabled={!isDirty}
+            >
+                {t.common.save}
+            </Button>
+        </div>
       </div>
 
       <div className="flex flex-col md:flex-row gap-6">

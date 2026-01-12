@@ -1,46 +1,103 @@
 
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 /* 
-  NOTE: @tailwind directives removed because we are using Tailwind CDN.
-  The CDN injects base styles automatically.
+  Design Tokens - CSS Variables 
+  Refactored for Multi-Theme Support
 */
 
-/* Design Tokens - CSS Variables */
 :root {
-  /* Brand - Blue (#137fec) */
-  --color-primary: 19 127 236; 
+  /* --- Base Theme (Light) --- */
+  --color-primary: 19 127 236;    /* Blue #137fec */
+  --color-success: 34 197 94;     /* Green-500 */
+  --color-warning: 249 115 22;    /* Orange-500 */
+  --color-error: 239 68 68;       /* Red-500 */
+  --color-info: 59 130 246;       /* Blue-500 */
 
-  /* Backgrounds */
   --color-background: 246 247 248; /* #f6f7f8 */
   --color-surface: 255 255 255;    /* #ffffff */
   
-  /* Text */
   --color-text-main: 17 20 24;     /* #111418 */
   --color-text-muted: 107 114 128; /* gray-500 */
   
-  /* Borders */
   --color-border: 229 231 235;     /* gray-200 */
 }
 
-.dark {
-  /* Brand */
-  --color-primary: 19 127 236;
+/* --- Theme: Dark (Default) --- */
+[data-theme="dark"] {
+  --color-primary: 56 189 248;     /* Sky-400 (Lighter for dark mode) */
+  --color-success: 74 222 128;     /* Green-400 */
+  --color-warning: 251 146 60;     /* Orange-400 */
+  --color-error: 248 113 113;      /* Red-400 */
+  --color-info: 96 165 250;        /* Blue-400 */
 
-  /* Backgrounds */
   --color-background: 10 10 12;    /* Deep Black */
   --color-surface: 22 22 26;       /* Slightly lighter */
   
-  /* Text */
   --color-text-main: 255 255 255;
-  --color-text-muted: 148 163 184;
+  --color-text-muted: 148 163 184; /* Slate-400 */
   
-  /* Borders */
-  --color-border: 39 39 42;
+  --color-border: 39 39 42;        /* Zinc-800 */
+}
+
+/* --- Theme: Midnight (Deep Purple/Blue) --- */
+[data-theme="midnight"] {
+  --color-primary: 139 92 246;     /* Violet-500 */
+  --color-success: 52 211 153;     /* Emerald-400 */
+  --color-warning: 251 191 36;     /* Amber-400 */
+  --color-error: 248 113 113;      
+  --color-info: 167 139 250;       
+
+  --color-background: 15 23 42;    /* Slate-900 */
+  --color-surface: 30 41 59;       /* Slate-800 */
+  
+  --color-text-main: 248 250 252;  /* Slate-50 */
+  --color-text-muted: 148 163 184; /* Slate-400 */
+  
+  --color-border: 51 65 85;        /* Slate-700 */
+}
+
+/* --- Theme: Forest (Nature Green) --- */
+[data-theme="forest"] {
+  --color-primary: 16 185 129;     /* Emerald-500 */
+  --color-success: 16 185 129;
+  --color-warning: 245 158 11;
+  --color-error: 239 68 68;
+  --color-info: 59 130 246;
+
+  --color-background: 2 44 34;     /* Teal-950/Green-950 blend */
+  --color-surface: 6 78 59;        /* Emerald-900 */
+  
+  --color-text-main: 236 253 245;  /* Emerald-50 */
+  --color-text-muted: 167 243 208; /* Emerald-200 */
+  
+  --color-border: 4 120 87;        /* Emerald-700 */
+}
+
+/* --- Theme: Ocean (Light Teal) --- */
+[data-theme="ocean"] {
+  --color-primary: 6 182 212;      /* Cyan-500 */
+  --color-success: 34 197 94;
+  --color-warning: 249 115 22;
+  --color-error: 239 68 68;
+  --color-info: 14 165 233;
+
+  --color-background: 236 254 255; /* Cyan-50 */
+  --color-surface: 255 255 255;
+  
+  --color-text-main: 21 94 117;    /* Cyan-900 */
+  --color-text-muted: 8 145 178;   /* Cyan-600 */
+  
+  --color-border: 165 243 252;     /* Cyan-200 */
 }
 
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 /* Utilities */
@@ -67,3 +124,19 @@ body {
 }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Marquee Animation */
+@keyframes scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.animate-scroll {
+  display: flex;
+  width: max-content; /* Ensure container fits all children */
+  animation: scroll 40s linear infinite;
+}
+
+.animate-scroll:hover {
+  animation-play-state: paused;
+}

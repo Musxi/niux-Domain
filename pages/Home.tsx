@@ -2,6 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { Hero } from '../components/Home/Hero';
 import { Ticker } from '../components/Home/Ticker';
+import { ShowcaseSection } from '../components/Home/ShowcaseSection';
+import { CommunityFeed } from '../components/Home/CommunityFeed';
 import { StatCard } from '../components/UI/StatCard';
 import { ProductCard } from '../components/UI/ProductCard';
 import { DomainService } from '../services/domainService';
@@ -53,22 +55,22 @@ export const Home: React.FC<HomeProps> = ({ onSearch, onNavigate }) => {
                     trend="up"
                   />
                 )}
-                {config.modules.stats.volumeTraded && (
+                {config.modules.stats.totalUsers && (
                   <StatCard 
-                    label={t.stats.volumeTraded}
-                    value={stats.volumeTraded} 
-                    change={`+${stats.volumeChange}% ${t.stats.thisWeek}`}
-                    icon="bar_chart" 
+                    label={t.stats.totalUsers}
+                    value={stats.totalUsers.toLocaleString()} 
+                    change={`+${stats.usersChange}% ${t.stats.thisWeek}`}
+                    icon="groups" 
                     trend="up"
                   />
                 )}
-                {config.modules.stats.avgPrice && (
+                {config.modules.stats.registrationsToday && (
                   <StatCard 
-                    label={t.stats.avgPrice} 
-                    value={`$${stats.avgSalePrice}`} 
-                    change="Stable"
-                    icon="payments" 
-                    trend="stable"
+                    label={t.stats.registrationsToday} 
+                    value={`+${stats.registrationsToday}`} 
+                    change="High Activity"
+                    icon="trending_up" 
+                    trend="up"
                   />
                 )}
               </>
@@ -77,9 +79,15 @@ export const Home: React.FC<HomeProps> = ({ onSearch, onNavigate }) => {
         </div>
       </div>
 
+      {/* Showcase Section (New) */}
+      {config.modules.showcase && <ShowcaseSection />}
+
+      {/* Community Feed Section (New) */}
+      {config.modules.community && <CommunityFeed onNavigate={onNavigate} />}
+
       {/* Premium Listings & Categories (Controlled by Marketplace module switch) */}
       {config.modules.marketplace && (
-        <div className="px-4 md:px-10 lg:px-40 pb-20">
+        <div className="px-4 md:px-10 lg:px-40 py-20 bg-surface/50">
           <div className="max-w-[1200px] mx-auto">
             <div className="flex items-center justify-between mb-8">
               <h2 className="text-gray-900 dark:text-white text-2xl font-bold leading-tight flex items-center gap-2">
@@ -93,7 +101,7 @@ export const Home: React.FC<HomeProps> = ({ onSearch, onNavigate }) => {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
               {premiumDomains.map(domain => (
                 <ProductCard key={domain.id} product={domain} onNavigate={onNavigate} />
               ))}

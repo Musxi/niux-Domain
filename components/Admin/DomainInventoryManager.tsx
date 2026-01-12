@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useUI } from '../../contexts/UIContext';
 import { DomainService } from '../../services/domainService';
@@ -32,18 +32,21 @@ const INITIAL_INVENTORY: DomainListing[] = [
 
 export const DomainInventoryManager: React.FC = () => {
   const { t } = useLanguage();
-  const { showToast } = useUI();
+  const { showToast, confirm } = useUI();
   const [inventory, setInventory] = useState<DomainListing[]>(INITIAL_INVENTORY);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDomain, setEditingDomain] = useState<Partial<DomainListing>>({});
+  const [originalEditingDomain, setOriginalEditingDomain] = useState<Partial<DomainListing>>({});
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   const handleEdit = (domain?: DomainListing) => {
+    let initialData: Partial<DomainListing>;
+    
     if (domain) {
-      setEditingDomain(domain);
+      initialData = { ...domain };
     } else {
       // New Domain Default
-      setEditingDomain({
+      initialData = {
         id: `new_${Date.now()}`,
         rootDomain: 'niux.com',
         zonePrefix: '',
@@ -55,9 +58,46 @@ export const DomainInventoryManager: React.FC = () => {
         isMarketplaceListed: false,
         allowRegistration: false,
         registrationQuota: 5
-      });
+      };
     }
+    
+    setEditingDomain(initialData);
+    setOriginalEditingDomain(JSON.parse(JSON.stringify(initialData)));
     setIsModalOpen(true);
+  };
+
+  const handleCloseModal = async () => {
+      // Check if dirty
+      const isDirty = JSON.stringify(editingDomain) !== JSON.stringify(originalEditingDomain);
+      
+      if (isDirty) {
+          const confirmed = await confirm({
+              title: t.common.unsavedChangesTitle,
+              message: t.common.unsavedChangesMsg,
+              confirmText: t.common.discard,
+              cancelText: t.common.keepEditing,
+              isDanger: true
+          });
+          
+          if (!confirmed) return;
+      }
+      
+      setIsModalOpen(false);
+  };
+
+  const handleDelete = async (domain: DomainListing) => {
+    const isConfirmed = await confirm({
+        title: "Delete Zone?",
+        message: `Are you sure you want to delete ${domain.fullAddress}? This will also remove all subdomains under this zone.`,
+        confirmText: "Delete",
+        isDanger: true
+    });
+
+    if (isConfirmed) {
+        // Optimistic update
+        setInventory(prev => prev.filter(d => d.id !== domain.id));
+        showToast(`${domain.fullAddress} has been deleted.`, 'success');
+    }
   };
 
   const getFullZone = (root: string = '', prefix: string = '') => {
@@ -187,13 +227,24 @@ export const DomainInventoryManager: React.FC = () => {
                         )}
                     </div>
                 </td>
-                <td className="px-4 py-3 text-right">
-                  <button onClick={() => handleEdit(domain)} className="text-text-muted hover:text-primary mr-3">
-                     <span className="material-symbols-outlined text-lg">edit</span>
-                  </button>
-                  <button className="text-text-muted hover:text-red-500">
-                     <span className="material-symbols-outlined text-lg">delete</span>
-                  </button>
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                   <div className="flex items-center justify-end gap-2">
+                      <Button 
+                        variant="ghost" 
+                        size="sm"
+                        icon="edit" 
+                        onClick={() => handleEdit(domain)} 
+                        title="Edit"
+                      />
+                      <Button 
+                        variant="ghost" 
+                        size="sm"
+                        icon="delete" 
+                        onClick={() => handleDelete(domain)} 
+                        className="text-text-muted hover:text-red-500 hover:bg-red-50"
+                        title="Delete"
+                      />
+                   </div>
                 </td>
               </tr>
             ))}
@@ -204,12 +255,12 @@ export const DomainInventoryManager: React.FC = () => {
       {/* Add/Edit Modal */}
       <Modal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={handleCloseModal}
         title={t.inventory.editTitle}
         size="lg"
         footer={
             <div className="flex gap-2">
-                <Button variant="outline" onClick={() => setIsModalOpen(false)}>{t.common.cancel}</Button>
+                <Button variant="outline" onClick={handleCloseModal}>{t.common.cancel}</Button>
                 <Button onClick={handleSave}>{t.common.save}</Button>
             </div>
         }

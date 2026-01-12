@@ -6,13 +6,17 @@ import { DomainInventoryManager } from '../components/Admin/DomainInventoryManag
 import { PlanPermissionManager } from '../components/Admin/PlanPermissionManager';
 import { UserManagement } from '../components/Admin/UserManagement';
 import { SystemSettings } from '../components/Admin/SystemSettings';
-import { BrandingSettings } from '../components/Admin/BrandingSettings';
+import { ShowcaseManagement } from '../components/Admin/ShowcaseManagement';
+import { CommunityManagement } from '../components/Admin/CommunityManagement';
+import { RegistrationManager } from '../components/Admin/RegistrationManager'; // Imported
 import { AdminSidebar, AdminTab } from '../components/Admin/AdminSidebar';
+import { AdminOverview } from '../components/Admin/AdminOverview';
 
 export const AdminDashboard: React.FC = () => {
   const { role } = useAuth();
   const { t } = useLanguage();
-  const [activeTab, setActiveTab] = useState<AdminTab>('inventory');
+  // Set default to 'overview' instead of 'inventory' for better UX
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
 
   if (role !== 'admin') {
       return (
@@ -26,12 +30,15 @@ export const AdminDashboard: React.FC = () => {
 
   const renderContent = () => {
       switch(activeTab) {
+          case 'overview': return <AdminOverview onNavigate={setActiveTab} />;
           case 'inventory': return <DomainInventoryManager />;
+          case 'registrations': return <RegistrationManager />; // Added
           case 'users': return <UserManagement />;
           case 'plans': return <PlanPermissionManager />;
-          case 'branding': return <BrandingSettings />;
           case 'system': return <SystemSettings />;
-          default: return <DomainInventoryManager />;
+          case 'showcase': return <ShowcaseManagement />;
+          case 'community': return <CommunityManagement />;
+          default: return <AdminOverview onNavigate={setActiveTab} />;
       }
   };
 
@@ -41,8 +48,8 @@ export const AdminDashboard: React.FC = () => {
       <AdminSidebar activeTab={activeTab} onTabChange={setActiveTab} />
       
       {/* Main Content Area */}
-      <div className="flex-1 p-4 md:p-8 lg:p-12 overflow-y-auto">
-         <div className="max-w-7xl mx-auto">
+      <div className="flex-1 p-4 md:p-8 lg:p-12 overflow-y-auto max-h-[calc(100vh-64px)] custom-scrollbar">
+         <div className="max-w-7xl mx-auto pb-10">
              {renderContent()}
          </div>
       </div>

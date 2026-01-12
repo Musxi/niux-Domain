@@ -1,5 +1,5 @@
 
-import { DomainListing, MarketStats, TickerItem, DomainConfig, SystemConfig, DnsVerificationStatus } from "../types";
+import { DomainListing, MarketStats, TickerItem, DomainConfig, SystemConfig, DnsVerificationStatus, DomainRegistrationData } from "../types";
 import { MOCK_PREMIUM_DOMAINS, MOCK_ALL_DOMAINS, MOCK_STATS, MOCK_TICKER } from "../constants";
 
 /**
@@ -19,6 +19,9 @@ const getApiUrl = (config?: SystemConfig, path: string = '') => {
   const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base;
   return `${cleanBase}/api${path}`;
 };
+
+// Internal mock storage for registrations (Reset on reload in local mode)
+let _mockRegistrations: DomainRegistrationData[] = [];
 
 export const DomainService = {
   getPremiumListings: async (config?: SystemConfig): Promise<DomainListing[]> => {
@@ -110,7 +113,7 @@ export const DomainService = {
       tld: '.niux.com',
       fullAddress: `${cleanName}.niux.com`,
       description: 'Available for immediate registration',
-      price: 199,
+      price: 199, // Base price, could be 0 for free
       salePrice: 199,
       listingType: 'buy_now',
       currency: 'USD',
@@ -120,8 +123,8 @@ export const DomainService = {
       isPremium: false,
       status: 'available',
       isMarketplaceListed: true,
-      allowRegistration: false,
-      registrationQuota: 0
+      allowRegistration: true, // Allow for public registration
+      registrationQuota: 1
     };
   },
 
@@ -145,15 +148,10 @@ export const DomainService = {
 
   /**
    * ADMIN: Verify if the domain is properly pointed to our server via Cloudflare
-   * [Real Implementation] Uses backend API to query DNS over HTTPS
    */
   verifyDomainDns: async (domain: string, config?: SystemConfig): Promise<DnsVerificationStatus> => {
      try {
-       // Use backend proxy to avoid CORS issues and encapsulate logic
-       // Even if config.dataProvider is local, we try to hit the relative API path
-       // assuming Functions are available in the dev environment.
        const apiUrl = getApiUrl(config, `/domains/verify?domain=${encodeURIComponent(domain)}`);
-       
        const res = await fetch(apiUrl);
        if (res.ok) {
          const data = await res.json();
@@ -162,9 +160,56 @@ export const DomainService = {
      } catch (e) {
        console.error("DNS Verify API failed:", e);
      }
-     
-     // Fallback for purely static export or network failure
-     console.warn("DNS Verification failed to reach backend. Returning 'pending'.");
      return 'pending';
+  },
+
+  /**
+   * PUBLIC: Register a new domain (Simulated)
+   */
+  registerDomain: async (data: Partial<DomainRegistrationData>, config?: SystemConfig): Promise<boolean> => {
+      console.log("Processing Registration:", data);
+      await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate transaction delay
+      
+      const newReg: DomainRegistrationData = {
+          id: `reg_${Date.now()}`,
+          domainName: data.domainName || 'unknown.niux.com',
+          ownerId: data.ownerId || 'unknown',
+          registeredAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 31536000000).toISOString(), // +1 Year
+          registrantName: data.registrantName || '',
+          registrantEmail: data.registrantEmail || '',
+          registrantOrganization: data.registrantOrganization,
+          registrantPhone: data.registrantPhone,
+          registrantAddress: data.registrantAddress,
+          initialRecordType: data.initialRecordType || 'REDIRECT',
+          initialRecordValue: data.initialRecordValue || '',
+          status: 'active',
+          isPaid: !!data.isPaid,
+          paymentAmount: data.paymentAmount || 0
+      };
+      
+      _mockRegistrations.push(newReg);
+      return true;
+  },
+
+  /**
+   * ADMIN: Get all registrations
+   */
+  getAllRegistrations: async (config?: SystemConfig): Promise<DomainRegistrationData[]> => {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      return [..._mockRegistrations];
+  },
+
+  /**
+   * ADMIN: Update registration details (e.g. Contact Info)
+   */
+  updateRegistration: async (id: string, updates: Partial<DomainRegistrationData>, config?: SystemConfig): Promise<boolean> => {
+      await new Promise(resolve => setTimeout(resolve, 600));
+      const idx = _mockRegistrations.findIndex(r => r.id === id);
+      if (idx !== -1) {
+          _mockRegistrations[idx] = { ..._mockRegistrations[idx], ...updates };
+          return true;
+      }
+      return false;
   }
 };

@@ -3,6 +3,17 @@ export type Role = 'guest' | 'user' | 'admin';
 export type Language = 'zh' | 'en';
 export type UserPlan = 'free' | 'pro';
 
+// Updated Theme Types
+export type ThemeMode = 'system' | 'light' | 'dark' | 'midnight' | 'forest' | 'ocean';
+
+export interface ThemeDefinition {
+  id: ThemeMode;
+  label: string;
+  type: 'light' | 'dark' | 'auto';
+  primaryColor: string; // Hex for preview
+  bgColor: string; // Hex for preview
+}
+
 // Aligned with OIDC Standard Claims
 export interface User {
   id: string; // sub
@@ -28,6 +39,30 @@ export interface DomainConfig {
 
 export type DnsVerificationStatus = 'verified' | 'pending' | 'failed';
 export type ListingType = 'buy_now' | 'negotiate';
+
+// Standard WHOIS-like Registration Data
+export interface DomainRegistrationData {
+  id: string;
+  domainName: string; // Immutable
+  ownerId: string;    // Immutable
+  registeredAt: string; // Immutable
+  expiresAt: string;    // Immutable
+  
+  // Editable Contact Info
+  registrantName: string;
+  registrantEmail: string;
+  registrantOrganization?: string;
+  registrantPhone?: string;
+  registrantAddress?: string;
+  
+  // Initial Configuration
+  initialRecordType: RecordType;
+  initialRecordValue: string;
+  
+  status: 'active' | 'suspended' | 'pending_verification';
+  isPaid: boolean;
+  paymentAmount: number;
+}
 
 export interface DomainListing {
   id: string;
@@ -70,16 +105,16 @@ export interface DomainListing {
 
 export interface MarketStats {
   totalRegistered: number;
-  volumeTraded: string; 
-  avgSalePrice: number;
+  totalUsers: number;        // Replaced volumeTraded
+  registrationsToday: number; // Replaced avgSalePrice
   registeredChange: number; 
-  volumeChange: number; 
-  priceTrend: 'stable' | 'up' | 'down';
+  usersChange: number; 
+  activityTrend: 'up' | 'down' | 'stable';
 }
 
 export interface TickerItem {
   id: string;
-  type: 'sale' | 'trending' | 'listing';
+  type: 'sale' | 'trending' | 'listing' | 'register';
   text: string;
   highlight: string;
   meta: string;
@@ -92,6 +127,48 @@ export interface Category {
   labelKey: string; 
   icon: string;
   colorClass: string;
+}
+
+// NEW: Showcase/Ecosystem Item
+export type ShowcaseStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ShowcaseItem {
+  id: string;
+  domain: string; // The niux subdomain
+  title: string;
+  description: string;
+  imageUrl: string; // Screenshot or Banner
+  ownerId: string;
+  status: ShowcaseStatus;
+  submittedAt: string;
+  tags: string[];
+}
+
+// NEW: Community Models
+export type PostCategory = 'general' | 'announcement' | 'support' | 'showcase';
+
+export interface CommunityPost {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar?: string;
+  title: string;
+  content: string;
+  category: PostCategory;
+  likes: number;
+  commentCount: number;
+  createdAt: string;
+  isPinned?: boolean;
+}
+
+export interface CommunityComment {
+  id: string;
+  postId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar?: string;
+  content: string;
+  createdAt: string;
 }
 
 export interface LogtoConfig {
@@ -121,6 +198,7 @@ export interface BrandingConfig {
   slogan: string;
   subSlogan: string; // The detailed description below slogan
   copyright: string;
+  defaultTheme: ThemeMode; // NEW: Default theme setting
 }
 
 export interface SystemConfig {
@@ -141,10 +219,12 @@ export interface SystemConfig {
   modules: {
     domainSearch: boolean;
     marketplace: boolean; 
+    showcase: boolean; // NEW: Enable/Disable Showcase section
+    community: boolean; // NEW: Community Module
     stats: {
       totalRegistered: boolean;
-      volumeTraded: boolean;
-      avgPrice: boolean;
+      totalUsers: boolean;
+      registrationsToday: boolean;
     };
   };
 }
@@ -157,4 +237,4 @@ export interface ToastMessage {
   message: string;
 }
 
-export type ViewType = 'home' | 'marketplace' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details' | 'pricing';
+export type ViewType = 'home' | 'marketplace' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details' | 'domain-registration' | 'pricing' | 'community';

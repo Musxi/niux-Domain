@@ -6,33 +6,76 @@ import { useUI } from '../../contexts/UIContext';
 import { Card } from '../UI/Card';
 import { Button } from '../UI/Button';
 import { Input } from '../UI/Input';
+import { Badge } from '../UI/Badge';
+import { Logo } from '../UI/Logo';
 
 export const BrandingSettings: React.FC = () => {
   const { t } = useLanguage();
   const { config, updateConfig } = useConfig();
-  const { showToast } = useUI();
+  const { showToast, confirm } = useUI();
   
   const [brandingValues, setBrandingValues] = useState(config.branding);
+  const [isDirty, setIsDirty] = useState(false);
 
   useEffect(() => {
     setBrandingValues(config.branding);
+    setIsDirty(false);
   }, [config.branding]);
+
+  useEffect(() => {
+      const isChanged = JSON.stringify(brandingValues) !== JSON.stringify(config.branding);
+      setIsDirty(isChanged);
+  }, [brandingValues, config.branding]);
 
   const handleSave = () => {
     updateConfig({ ...config, branding: brandingValues });
+    setIsDirty(false);
     showToast(t.common.saved, 'success');
+  };
+
+  const handleCancel = async () => {
+    if (isDirty) {
+        const confirmed = await confirm({
+            title: t.common.unsavedChangesTitle,
+            message: t.common.unsavedChangesMsg,
+            confirmText: t.common.discard,
+            cancelText: t.common.keepEditing,
+            isDanger: true
+        });
+        
+        if (confirmed) {
+            setBrandingValues(config.branding); 
+            setIsDirty(false);
+        }
+    }
   };
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
       <div className="flex justify-between items-center">
         <div>
-           <h2 className="text-2xl font-bold text-text-main">{t.dashboard.brandingTitle}</h2>
+           <div className="flex items-center gap-3">
+             <h2 className="text-2xl font-bold text-text-main">{t.dashboard.brandingTitle}</h2>
+             {isDirty && <Badge label="Unsaved" variant="warning" />}
+           </div>
            <p className="text-text-muted mt-1">Customize the look and feel of your application.</p>
         </div>
-        <Button onClick={handleSave} icon="save">
-            {t.common.save}
-        </Button>
+        <div className="flex gap-2">
+            <Button 
+                variant="outline" 
+                onClick={handleCancel}
+                disabled={!isDirty}
+            >
+                {t.common.cancel}
+            </Button>
+            <Button 
+                onClick={handleSave} 
+                icon="save"
+                disabled={!isDirty}
+            >
+                {t.common.save}
+            </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -79,7 +122,7 @@ export const BrandingSettings: React.FC = () => {
                        {t.dashboard.brandSubSlogan}
                     </label>
                     <textarea 
-                        className="w-full bg-white dark:bg-[#111418] border border-gray-200 dark:border-[#283039] rounded-lg text-gray-900 dark:text-white focus:outline-none focus:border-[#137fec] focus:ring-1 focus:ring-[#137fec] transition-all p-3 text-sm min-h-[100px]"
+                        className="w-full bg-surface border border-border rounded-lg text-text-main focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all p-3 text-sm min-h-[100px]"
                         value={brandingValues.subSlogan}
                         onChange={e => setBrandingValues({...brandingValues, subSlogan: e.target.value})}
                     />
@@ -96,21 +139,16 @@ export const BrandingSettings: React.FC = () => {
                  {/* Header Preview */}
                  <div className="bg-surface border border-border rounded-lg p-4 mb-4 shadow-sm opacity-90">
                      <div className="flex items-center gap-2 mb-2">
-                         {brandingValues.logoUrl ? (
-                            <img src={brandingValues.logoUrl} className="h-6 w-auto" alt="logo" />
-                         ) : (
-                            <div className="size-6 bg-primary rounded flex items-center justify-center text-white text-xs">
-                                <span className="material-symbols-outlined text-sm">dns</span>
-                            </div>
-                         )}
-                         <span className="font-bold text-sm">{brandingValues.siteName || 'Site Name'}</span>
+                         {/* We need to temporarily force config to show preview updates */}
+                         <Logo />
                      </div>
+                     <p className="text-xs text-text-muted">Changes will reflect after save.</p>
                  </div>
 
                  {/* Hero Preview */}
                  <div className="bg-surface border border-border rounded-lg p-8 text-center shadow-sm relative overflow-hidden">
                      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-purple-500"></div>
-                     <h2 className="font-black text-xl mb-2">{brandingValues.slogan || 'Slogan'}</h2>
+                     <h2 className="font-black text-xl mb-2 text-text-main">{brandingValues.slogan || 'Slogan'}</h2>
                      <p className="text-xs text-text-muted">{brandingValues.subSlogan || 'Sub slogan text goes here...'}</p>
                      <div className="mt-4">
                         <Button size="sm">Search</Button>
