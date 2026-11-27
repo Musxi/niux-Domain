@@ -1,0 +1,87 @@
+---
+import type { DomainListing, Language } from '../../types';
+import { DEFAULT_ZONES } from '../../lib/defaults';
+import { localizedPath } from '../../lib/i18n';
+import Modal from '../ui/Modal.astro';
+import Button from '../ui/Button.astro';
+
+interface Props {
+  lang: Language;
+  zones?: DomainListing[];
+}
+
+const { lang, zones = [] } = Astro.props;
+const activeZones = (zones.length > 0 ? zones : DEFAULT_ZONES).filter((z) => z.allowRegistration);
+const suffixOptions = activeZones.map((z) => `.${z.fullAddress}`);
+---
+
+<Modal
+  id="niux-domain-search-dialog"
+  title={lang === 'zh' ? '域名查询结果与开通引导' : 'Domain Lookup & Setup Guide'}
+  subtitle={lang === 'zh'
+    ? '实时校验多后缀可用性、审核策略与全球边缘解析步骤'
+    : 'Live multi-suffix availability, approval policy & edge DNS onboarding'}
+  size="lg"
+  dirtyGuard={false}
+  zIndexClass="z-[100]"
+  closeLabel={lang === 'zh' ? '关闭弹窗' : 'Close dialog'}
+  data-lang={lang}
+>
+  <!-- Modal Inline Re-Search Bar -->
+  <div class="border-b border-border bg-background/60 px-6 py-3">
+    <form id="niux-modal-search-form" class="flex flex-col sm:flex-row gap-2">
+      <div class="flex flex-1 items-center gap-2 rounded-lg border border-border bg-surface px-3 focus-within:border-primary transition">
+        <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">search</span>
+        <input
+          id="niux-modal-prefix-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder={lang === 'zh' ? '输入或修改前缀，例如 alex' : 'Enter or tweak prefix, e.g. alex'}
+          class="h-10 w-full bg-transparent font-mono text-sm text-text-main placeholder:text-text-muted/70 focus:outline-none"
+        />
+      </div>
+      <div class="flex items-center gap-2">
+        <select
+          id="niux-modal-suffix-select"
+          aria-label={lang === 'zh' ? '选择后缀' : 'Select suffix'}
+          class="h-10 rounded-lg border border-border bg-surface px-2.5 font-mono text-xs sm:text-sm text-text-main focus:border-primary focus:outline-none"
+        >
+          {suffixOptions.map((s) => (
+            <option value={s}>{s}</option>
+          ))}
+        </select>
+        <Button type="submit" variant="primary" size="md">
+          {lang === 'zh' ? '重新查询' : 'Check'}
+        </Button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Scrollable Dynamic Result & Guidance Body -->
+  <div id="niux-domain-search-body" class="px-6 py-5 space-y-5">
+    <div class="py-10 text-center text-sm text-text-muted">
+      {lang === 'zh' ? '请输入前缀开始查询...' : 'Enter a prefix to check availability...'}
+    </div>
+  </div>
+
+  <div slot="footer" class="flex flex-wrap items-center justify-between gap-3 text-xs">
+    <div class="flex flex-wrap items-center gap-3 text-text-muted">
+      <span class="font-medium text-text-main">
+        {lang === 'zh' ? '帮助文档：' : 'Help Docs:'}
+      </span>
+      <a href={localizedPath('/help/github-pages', lang)} class="hover:text-primary transition">
+        GitHub Pages
+      </a>
+      <a href={localizedPath('/help/vercel-cloudflare-pages', lang)} class="hover:text-primary transition">
+        Vercel / CF Pages
+      </a>
+      <a href={localizedPath('/help/geo-fundamentals', lang)} class="hover:text-primary transition">
+        {lang === 'zh' ? 'GEO 优化指南' : 'GEO Guide'}
+      </a>
+    </div>
+    <Button type="button" variant="secondary" size="sm" data-close-dialog>
+      {lang === 'zh' ? '关闭' : 'Close'}
+    </Button>
+  </div>
+</Modal>

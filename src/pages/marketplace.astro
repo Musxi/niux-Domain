@@ -1,0 +1,44 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import MarketplaceView from '../components/views/MarketplaceView.astro';
+import { ServerStore } from '../lib/server/store';
+import { buildBreadcrumbJsonLd } from '../lib/seo';
+
+const lang = 'zh';
+const [config, zones, domains] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getDomains(Astro.locals.env, { marketplaceOnly: true }),
+]);
+
+const origin = Astro.locals.origin.replace(/\/+$/, '');
+const jsonLd = [
+  buildBreadcrumbJsonLd(origin, [
+    { name: '首页', path: '/' },
+    { name: '域名市场', path: '/marketplace' },
+  ]),
+  {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: config.content.zh.marketplacePageTitle,
+    itemListElement: domains.slice(0, 12).map((d, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: d.fullAddress,
+      url: `${origin}/domain/${encodeURIComponent(d.fullAddress)}`,
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title={config.content.zh.marketplacePageTitle}
+  description={config.content.zh.marketplacePageSubtitle}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <MarketplaceView lang={lang} config={config} domains={domains} />
+</BaseLayout>

@@ -1,0 +1,119 @@
+---
+export interface Props {
+  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
+  type?: 'button' | 'submit' | 'reset';
+  href?: string;
+  id?: string;
+  name?: string;
+  value?: string;
+  disabled?: boolean;
+  fullWidth?: boolean;
+  icon?: string;
+  iconPosition?: 'left' | 'right';
+  class?: string;
+  ariaLabel?: string;
+  [key: string]: any;
+}
+
+const {
+  variant = 'primary',
+  size = 'md',
+  type = 'button',
+  href,
+  id,
+  name,
+  value,
+  disabled = false,
+  fullWidth = false,
+  icon,
+  iconPosition = 'left',
+  class: className = '',
+  ariaLabel,
+  ...rest
+} = Astro.props;
+
+const variantClasses: Record<string, string> = {
+  primary:
+    'bg-primary text-white border border-transparent hover:opacity-95 active:scale-[0.99]',
+  secondary:
+    'bg-surface text-text-main border border-border hover:border-primary/60 hover:text-primary active:scale-[0.99]',
+  danger:
+    'bg-error text-white border border-transparent hover:opacity-95 active:scale-[0.99]',
+  ghost:
+    'bg-transparent text-text-muted border border-transparent hover:bg-background hover:text-text-main',
+};
+
+const sizeClasses: Record<string, string> = {
+  sm: 'h-9 px-3.5 text-xs gap-1.5 rounded-lg',
+  md: 'h-10 px-4 text-sm gap-2 rounded-lg',
+  lg: 'h-11 px-5 text-sm gap-2 rounded-lg',
+};
+
+const iconSizeClasses: Record<string, string> = {
+  sm: 'text-[16px]',
+  md: 'text-[18px]',
+  lg: 'text-[19px]',
+};
+
+const baseClasses = [
+  'inline-flex items-center justify-center font-semibold whitespace-nowrap shrink-0 select-none',
+  'transition-all duration-150',
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 focus-visible:ring-offset-surface',
+  'disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none',
+  variantClasses[variant] || variantClasses.primary,
+  sizeClasses[size] || sizeClasses.md,
+  fullWidth ? 'w-full' : '',
+  className,
+]
+  .filter(Boolean)
+  .join(' ');
+---
+
+{href ? (
+  <a
+    href={href}
+    id={id}
+    aria-label={ariaLabel}
+    data-ui-button={variant}
+    class={baseClasses}
+    {...rest}
+  >
+    {icon && iconPosition === 'left' && (
+      <span class={`material-symbols-outlined ${iconSizeClasses[size]}`} aria-hidden="true">{icon}</span>
+    )}
+    <span data-btn-label class="inline-flex items-center gap-1.5">
+      <slot />
+    </span>
+    {icon && iconPosition === 'right' && (
+      <span class={`material-symbols-outlined ${iconSizeClasses[size]}`} aria-hidden="true">{icon}</span>
+    )}
+  </a>
+) : (
+  <button
+    type={type}
+    id={id}
+    name={name}
+    value={value}
+    disabled={disabled}
+    aria-label={ariaLabel}
+    data-ui-button={variant}
+    class={baseClasses}
+    {...rest}
+  >
+    <span
+      data-btn-spinner
+      aria-hidden="true"
+      class="hidden h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+    />
+    {icon && iconPosition === 'left' && (
+      <span data-btn-icon class={`material-symbols-outlined ${iconSizeClasses[size]}`} aria-hidden="true">{icon}</span>
+    )}
+    <span data-btn-label class="inline-flex items-center gap-1.5">
+      <slot />
+    </span>
+    {icon && iconPosition === 'right' && (
+      <span data-btn-icon class={`material-symbols-outlined ${iconSizeClasses[size]}`} aria-hidden="true">{icon}</span>
+    )}
+  </button>
+)}

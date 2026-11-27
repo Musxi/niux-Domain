@@ -1,0 +1,42 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import GuideDetailView from '../../../components/views/GuideDetailView.astro';
+import { GUIDES_DATA } from '../../../lib/guides';
+import { buildBreadcrumbJsonLd, buildGuideJsonLd } from '../../../lib/seo';
+import { ServerStore } from '../../../lib/server/store';
+
+const lang = 'en';
+const slug = (Astro.params.slug || '').trim().toLowerCase();
+const guide = GUIDES_DATA.en.find((g) => g.slug === slug);
+
+if (!guide) {
+  return Astro.redirect('/404', 404);
+}
+
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: 'Home', path: '/en/' },
+    { name: 'Help Center', path: '/en/help' },
+    { name: guide.title, path: Astro.url.pathname },
+  ]),
+  ...buildGuideJsonLd(Astro.locals.origin, Astro.url.pathname, guide, config.branding.siteName || 'NIUX'),
+];
+---
+
+<BaseLayout
+  title={guide.title}
+  description={guide.summary}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  ogType="article"
+  jsonLd={jsonLd}
+>
+  <GuideDetailView lang={lang} guide={guide} />
+</BaseLayout>

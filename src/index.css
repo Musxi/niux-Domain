@@ -1,111 +1,140 @@
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* 
-  Design Tokens - CSS Variables 
-  Refactored for Multi-Theme Support
+/*
+  NIUX Design System — Direction A (Precision Developer Infrastructure)
+  Light-first crisp alabaster canvas + seamless Obsidian Dark mode
 */
 
 :root {
-  /* --- Base Theme (Light) --- */
-  --color-primary: 19 127 236;    /* Blue #137fec */
-  --color-success: 34 197 94;     /* Green-500 */
-  --color-warning: 249 115 22;    /* Orange-500 */
-  --color-error: 239 68 68;       /* Red-500 */
-  --color-info: 59 130 246;       /* Blue-500 */
+  /* --- Base Theme (Light — Default) --- */
+  --color-primary: 37 99 235;       /* #2563EB Electric Cobalt */
+  --color-success: 16 185 129;      /* #10B981 Emerald */
+  --color-warning: 245 158 11;      /* #F59E0B Amber */
+  --color-error: 239 68 68;         /* #EF4444 Red */
+  --color-info: 37 99 235;          /* #2563EB */
 
-  --color-background: 246 247 248; /* #f6f7f8 */
-  --color-surface: 255 255 255;    /* #ffffff */
-  
-  --color-text-main: 17 20 24;     /* #111418 */
-  --color-text-muted: 107 114 128; /* gray-500 */
-  
-  --color-border: 229 231 235;     /* gray-200 */
+  --color-background: 250 250 250;  /* #FAFAFA Crisp Alabaster */
+  --color-surface: 255 255 255;     /* #FFFFFF Pure White */
+
+  --color-text-main: 9 9 11;        /* #09090B Deep Ink */
+  --color-text-muted: 82 82 91;     /* #52525B Zinc-600 */
+
+  --color-border: 228 228 231;      /* #E4E4E7 Zinc-200 */
+
+  --grid-line: rgba(9, 9, 11, 0.045);
+  --dot-color: rgba(9, 9, 11, 0.12);
 }
 
-/* --- Theme: Dark (Default) --- */
+/* --- Theme: Dark (Obsidian Infrastructure) --- */
 [data-theme="dark"] {
-  --color-primary: 56 189 248;     /* Sky-400 (Lighter for dark mode) */
-  --color-success: 74 222 128;     /* Green-400 */
-  --color-warning: 251 146 60;     /* Orange-400 */
-  --color-error: 248 113 113;      /* Red-400 */
-  --color-info: 96 165 250;        /* Blue-400 */
+  --color-primary: 59 130 246;      /* #3B82F6 Azure */
+  --color-success: 16 185 129;      /* #10B981 Emerald */
+  --color-warning: 251 191 36;      /* #FBBF24 */
+  --color-error: 248 113 113;       /* #F87171 */
+  --color-info: 96 165 250;         /* #60A5FA */
 
-  --color-background: 10 10 12;    /* Deep Black */
-  --color-surface: 22 22 26;       /* Slightly lighter */
-  
-  --color-text-main: 255 255 255;
-  --color-text-muted: 148 163 184; /* Slate-400 */
-  
-  --color-border: 39 39 42;        /* Zinc-800 */
+  --color-background: 9 9 11;       /* #09090B Deep Obsidian */
+  --color-surface: 17 17 20;        /* #111114 Matte Charcoal */
+
+  --color-text-main: 250 250 250;   /* #FAFAFA Crisp White */
+  --color-text-muted: 161 161 170;  /* #A1A1AA Zinc-400 */
+
+  --color-border: 34 34 39;         /* #222227 Structural Hairline */
+
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --dot-color: rgba(255, 255, 255, 0.14);
 }
 
-/* --- Theme: Midnight (Deep Purple/Blue) --- */
+/* --- Theme: Midnight --- */
 [data-theme="midnight"] {
-  --color-primary: 139 92 246;     /* Violet-500 */
-  --color-success: 52 211 153;     /* Emerald-400 */
-  --color-warning: 251 191 36;     /* Amber-400 */
-  --color-error: 248 113 113;      
-  --color-info: 167 139 250;       
+  --color-primary: 99 102 241;
+  --color-success: 52 211 153;
+  --color-warning: 251 191 36;
+  --color-error: 248 113 113;
+  --color-info: 129 140 248;
 
-  --color-background: 15 23 42;    /* Slate-900 */
-  --color-surface: 30 41 59;       /* Slate-800 */
-  
-  --color-text-main: 248 250 252;  /* Slate-50 */
-  --color-text-muted: 148 163 184; /* Slate-400 */
-  
-  --color-border: 51 65 85;        /* Slate-700 */
+  --color-background: 15 23 42;
+  --color-surface: 30 41 59;
+
+  --color-text-main: 248 250 252;
+  --color-text-muted: 148 163 184;
+
+  --color-border: 51 65 85;
+
+  --grid-line: rgba(255, 255, 255, 0.05);
+  --dot-color: rgba(255, 255, 255, 0.14);
 }
 
-/* --- Theme: Forest (Nature Green) --- */
+/* --- Theme: Forest --- */
 [data-theme="forest"] {
-  --color-primary: 16 185 129;     /* Emerald-500 */
+  --color-primary: 16 185 129;
   --color-success: 16 185 129;
   --color-warning: 245 158 11;
   --color-error: 239 68 68;
   --color-info: 59 130 246;
 
-  --color-background: 2 44 34;     /* Teal-950/Green-950 blend */
-  --color-surface: 6 78 59;        /* Emerald-900 */
-  
-  --color-text-main: 236 253 245;  /* Emerald-50 */
-  --color-text-muted: 167 243 208; /* Emerald-200 */
-  
-  --color-border: 4 120 87;        /* Emerald-700 */
+  --color-background: 2 44 34;
+  --color-surface: 6 78 59;
+
+  --color-text-main: 236 253 245;
+  --color-text-muted: 167 243 208;
+
+  --color-border: 4 120 87;
+
+  --grid-line: rgba(255, 255, 255, 0.05);
+  --dot-color: rgba(255, 255, 255, 0.15);
 }
 
-/* --- Theme: Ocean (Light Teal) --- */
+/* --- Theme: Ocean --- */
 [data-theme="ocean"] {
-  --color-primary: 6 182 212;      /* Cyan-500 */
-  --color-success: 34 197 94;
-  --color-warning: 249 115 22;
+  --color-primary: 2 132 199;
+  --color-success: 16 185 129;
+  --color-warning: 245 158 11;
   --color-error: 239 68 68;
   --color-info: 14 165 233;
 
-  --color-background: 236 254 255; /* Cyan-50 */
+  --color-background: 240 249 255;
   --color-surface: 255 255 255;
-  
-  --color-text-main: 21 94 117;    /* Cyan-900 */
-  --color-text-muted: 8 145 178;   /* Cyan-600 */
-  
-  --color-border: 165 243 252;     /* Cyan-200 */
+
+  --color-text-main: 12 74 110;
+  --color-text-muted: 71 85 105;
+
+  --color-border: 186 230 253;
+
+  --grid-line: rgba(12, 74, 110, 0.05);
+  --dot-color: rgba(12, 74, 110, 0.12);
 }
 
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  transition: background-color 0.3s ease, color 0.3s ease;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Utilities */
+/* Architectural Grid Utilities */
+.bg-hairline-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.bg-dot-grid {
+  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Glass Surface */
 .glass-panel {
-  background: rgba(var(--color-surface), 0.7);
+  background: rgba(var(--color-surface), 0.82);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(var(--color-border), 0.5);
+  border: 1px solid rgba(var(--color-border), 0.7);
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -116,27 +145,11 @@ body {
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.5);
+  background: rgba(113, 113, 122, 0.35);
   border-radius: 3px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.8);
+  background: rgba(113, 113, 122, 0.6);
 }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
-/* Marquee Animation */
-@keyframes scroll {
-  from { transform: translateX(0); }
-  to { transform: translateX(-50%); }
-}
-
-.animate-scroll {
-  display: flex;
-  width: max-content; /* Ensure container fits all children */
-  animation: scroll 40s linear infinite;
-}
-
-.animate-scroll:hover {
-  animation-play-state: paused;
-}

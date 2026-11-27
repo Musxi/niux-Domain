@@ -1,0 +1,22 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import GeoMarketingView from '../components/views/GeoMarketingView.astro';
+import { ServerStore } from '../lib/server/store';
+
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+const initialDomain = Astro.url.searchParams.get('domain') || '';
+---
+
+<BaseLayout
+  title="GEO & SEO 优化服务 — 免费基础检测、AI 搜索可见度评测与边缘托管"
+  description="免费体验零消耗基础 GEO/SEO 信号检测。登录用户控制台解锁覆盖 Google、ChatGPT、Perplexity、DeepSeek、豆包、百度 10 大平台的深度诊断、提排推演、站内边缘托管与透明积分账本。"
+  lang="zh"
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+>
+  <GeoMarketingView lang="zh" config={config} user={Astro.locals.user} initialDomain={initialDomain} />
+</BaseLayout>

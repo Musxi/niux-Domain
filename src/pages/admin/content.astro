@@ -1,0 +1,165 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries, showcaseItems, posts] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+  ServerStore.getShowcase(Astro.locals.env),
+  ServerStore.getPosts(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+---
+
+<AdminLayout
+  title="橱窗与社区审核"
+  activeNav="content"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-8">
+    <!-- Showcase Moderation -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="border-b border-border px-6 py-4">
+        <h2 class="text-base font-semibold text-text-main">开发者作品橱窗审核 ({showcaseItems.length})</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">站点域名</th>
+              <th class="px-5 py-3 font-semibold">标题与描述</th>
+              <th class="px-5 py-3 font-semibold">状态</th>
+              <th class="px-5 py-3 font-semibold text-right">审核操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {showcaseItems.map((sc) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5 font-mono font-semibold text-primary">{sc.domain}</td>
+                <td class="px-5 py-3.5">
+                  <div class="font-semibold text-text-main">{sc.title}</div>
+                  <div class="text-text-muted max-w-md truncate">{sc.description}</div>
+                </td>
+                <td class="px-5 py-3.5">
+                  <span
+                    class={`rounded px-2 py-0.5 font-semibold ${
+                      sc.status === 'approved'
+                        ? 'bg-success/15 text-success'
+                        : sc.status === 'rejected'
+                        ? 'bg-error/15 text-error'
+                        : 'bg-warning/15 text-warning'
+                    }`}
+                  >
+                    {sc.status}
+                  </span>
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  <div class="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-mod-sc={sc.id}
+                      data-mod-status="approved"
+                      class="rounded bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success hover:text-white transition"
+                    >
+                      通过展示
+                    </button>
+                    <button
+                      type="button"
+                      data-mod-sc={sc.id}
+                      data-mod-status="rejected"
+                      class="rounded bg-error/15 px-2.5 py-1 font-semibold text-error hover:bg-error hover:text-white transition"
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Community Posts Management -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="border-b border-border px-6 py-4">
+        <h2 class="text-base font-semibold text-text-main">社区帖子管理 ({posts.length})</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">标题</th>
+              <th class="px-5 py-3 font-semibold">作者 / 分类</th>
+              <th class="px-5 py-3 font-semibold">发布日期</th>
+              <th class="px-5 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {posts.map((p) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5 font-semibold text-text-main max-w-md truncate">{p.title}</td>
+                <td class="px-5 py-3.5 text-text-muted">{p.authorName} · {p.category}</td>
+                <td class="px-5 py-3.5 font-mono text-text-muted">{p.createdAt}</td>
+                <td class="px-5 py-3.5 text-right">
+                  <button
+                    type="button"
+                    data-del-post={p.id}
+                    class="rounded border border-error/30 px-2.5 py-1 text-error hover:bg-error hover:text-white transition"
+                  >
+                    删除帖子
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</AdminLayout>
+
+<script>
+  import { apiFetch, confirmDialog, navigateWithPreviewSession, showToast } from '../../scripts/ui';
+
+  document.querySelectorAll('[data-mod-sc]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-mod-sc');
+      const status = btn.getAttribute('data-mod-status');
+      try {
+        await apiFetch('/api/showcase', {
+          method: 'PUT',
+          body: JSON.stringify({ id, status }),
+        });
+        showToast('橱窗审核状态已更新', 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '审核失败', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-del-post]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-del-post');
+      if (!id) return;
+      const ok = await confirmDialog({ title: '删除社区帖子', message: '确认永久删除该社区内容吗？', confirmLabel: '确认删除', danger: true });
+      if (!ok) return;
+      try {
+        await apiFetch(`/api/community?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('帖子已删除', 'warning');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '删除失败', 'error');
+      }
+    });
+  });
+</script>

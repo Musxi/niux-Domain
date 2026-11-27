@@ -1,19 +1,27 @@
-
 {
   "name": "niux-domain",
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
+    "dev": "astro dev --port 3000 --host",
+    "build": "astro build",
+    "lint": "tsc --noEmit",
+    "test:core": "esbuild scripts/verify-core.ts --bundle --platform=node --format=esm | node --input-type=module",
+    "test:ui": "esbuild scripts/verify-ui-standards.ts --bundle --platform=node --format=esm | node --input-type=module",
+    "test:unit": "esbuild scripts/verify-ui-unit.ts --bundle --platform=node --format=esm | node --input-type=module",
+    "test:e2e": "esbuild scripts/verify-e2e.ts --bundle --platform=node --format=esm | node --input-type=module",
+    "test": "npm run test:core && npm run test:ui && npm run test:unit",
+    "preview": "astro preview --port 3000 --host",
     "deploy": "npm run pages:deploy",
     "pages:deploy": "npm run build && wrangler pages deploy dist"
   },
   "dependencies": {
+    "@astrojs/cloudflare": "12",
+    "@logto/react": "^3.0.0",
+    "astro": "5",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "@logto/react": "^3.0.0"
+    "recharts": "^3.8.1"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",
@@ -24,6 +32,26 @@
     "tailwindcss": "^3.3.5",
     "typescript": "^5.2.2",
     "vite": "^5.0.0",
-    "wrangler": "^3.15.0"
+    "wrangler": "3.78.9"
+  },
+  "engines": {
+    "node": "18.20.8 || ^20.3.0 || >=22.0.0"
+  },
+  "overrides": {
+    "astro": {
+      "esbuild": "0.25.12"
+    },
+    "vite": {
+      "esbuild": "0.25.12"
+    },
+    "@astrojs/cloudflare": {
+      "wrangler": "$wrangler"
+    }
+  },
+  "resolutions": {
+    "astro/esbuild": "0.25.12",
+    "vite/esbuild": "0.25.12",
+    "@astrojs/cloudflare/wrangler": "3.78.9",
+    "wrangler": "3.78.9"
   }
 }

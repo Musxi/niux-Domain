@@ -1,0 +1,166 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Button from '../../components/ui/Button.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries, users] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+  ServerStore.getUsers(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const walletPairs = await Promise.all(
+  users.map(async (u) => [u.id, await ServerStore.getUserGeoWallet(Astro.locals.env, u)] as const)
+);
+const walletMap = new Map(walletPairs);
+---
+
+<AdminLayout
+  title="用户与套餐"
+  activeNav="users"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="rounded-xl border border-border bg-surface overflow-hidden">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border px-6 py-4">
+      <div>
+        <h2 class="text-base font-semibold text-text-main">平台用户目录 ({users.length})</h2>
+        <p class="text-xs text-text-muted mt-0.5">调整账号角色（Admin / User）、订阅套餐等级（Pro / Free），并查看或调账 GEO 积分。</p>
+      </div>
+      <a href="/admin/geo?tab=wallets" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+        进入 GEO 积分运维台 →
+      </a>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="border-b border-border bg-background/70 text-text-muted">
+          <tr>
+            <th class="px-5 py-3 font-semibold">用户</th>
+            <th class="px-5 py-3 font-semibold">邮箱</th>
+            <th class="px-5 py-3 font-semibold">角色</th>
+            <th class="px-5 py-3 font-semibold">套餐等级</th>
+            <th class="px-5 py-3 font-semibold">GEO 积分余额</th>
+            <th class="px-5 py-3 font-semibold text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+          {users.map((u) => {
+            const w = walletMap.get(u.id);
+            return (
+              <tr data-user-row={u.id} class="hover:bg-background/40 transition-colors">
+                <td class="px-5 py-3.5 font-semibold text-text-main">
+                  <div>{u.name}</div>
+                  <div class="font-mono text-[11px] font-normal text-text-muted">{u.id}</div>
+                </td>
+                <td class="px-5 py-3.5 font-mono text-text-muted">{u.email}</td>
+                <td class="px-5 py-3.5">
+                  <select
+                    name={`role_${u.id}`}
+                    data-u-role
+                    class="h-8 rounded border border-border bg-background px-2 font-mono text-xs text-text-main"
+                  >
+                    <option value="user" selected={u.role !== 'admin'}>user</option>
+                    <option value="admin" selected={u.role === 'admin'}>admin</option>
+                  </select>
+                </td>
+                <td class="px-5 py-3.5">
+                  <select
+                    name={`plan_${u.id}`}
+                    data-u-plan
+                    class="h-8 rounded border border-border bg-background px-2 font-mono text-xs text-text-main"
+                  >
+                    <option value="free" selected={u.plan === 'free' || !u.plan}>free</option>
+                    <option value="pro" selected={u.plan === 'pro'}>pro</option>
+                    <option value="enterprise" selected={u.plan === 'enterprise'}>enterprise</option>
+                  </select>
+                </td>
+                <td class="px-5 py-3.5">
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono font-semibold tabular-nums text-primary">
+                      {w ? w.totalPoints : 0}
+                    </span>
+                    <a
+                      href={`/admin/geo?tab=wallets&adjustUser=${encodeURIComponent(u.id)}`}
+                      class="text-[11px] font-medium text-text-muted hover:text-primary hover:underline whitespace-nowrap"
+                    >
+                      调账
+                    </a>
+                  </div>
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  <div data-form-action-bar class="inline-flex items-center justify-end gap-2">
+                    <span data-dirty-indicator aria-live="polite" class="hidden text-[11px] font-medium text-warning whitespace-nowrap">
+                      未保存
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      data-form-reset
+                      data-reset-user={u.id}
+                      disabled={true}
+                      class="h-8 px-2.5 text-xs"
+                    >
+                      还原
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      type="button"
+                      data-form-submit
+                      data-save-user={u.id}
+                      class="h-8 px-3 text-xs"
+                    >
+                      更新权限
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</AdminLayout>
+
+<script>
+  import { apiFetch, attachFormGuard, setButtonLoading, showToast } from '../../scripts/ui';
+
+  document.querySelectorAll<HTMLElement>('[data-user-row]').forEach((row) => {
+    const id = row.getAttribute('data-user-row');
+    const saveBtn = row.querySelector<HTMLButtonElement>('[data-save-user]');
+    const guard = attachFormGuard(row, {
+      resetToast: '已还原该用户的角色与套餐设置',
+      onDirtyChange: (dirty) => {
+        row.classList.toggle('bg-warning/[0.04]', dirty);
+      },
+    });
+
+    saveBtn?.addEventListener('click', async () => {
+      const role = (row.querySelector('[data-u-role]') as HTMLSelectElement)?.value;
+      const plan = (row.querySelector('[data-u-plan]') as HTMLSelectElement)?.value;
+      setButtonLoading(saveBtn, true, '保存中...');
+      try {
+        await apiFetch('/api/users', {
+          method: 'PUT',
+          body: JSON.stringify({ id, role, plan }),
+        });
+        guard?.commit();
+        showToast('用户角色与套餐已更新', 'success');
+      } catch (err: any) {
+        showToast(err?.message || '更新失败', 'error');
+      } finally {
+        setButtonLoading(saveBtn, false);
+      }
+    });
+  });
+</script>

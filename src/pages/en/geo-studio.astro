@@ -1,0 +1,22 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import GeoMarketingView from '../../components/views/GeoMarketingView.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+const initialDomain = Astro.url.searchParams.get('domain') || '';
+---
+
+<BaseLayout
+  title="GEO & SEO Optimization Platform — Free Baseline Check & AI Visibility Console"
+  description="Run a free zero-cost GEO/SEO baseline check on any domain. Sign in to unlock 10 Global & China AI visibility diagnostics, What-If lift simulation, native edge hosting, and transparent points billing."
+  lang="en"
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+>
+  <GeoMarketingView lang="en" config={config} user={Astro.locals.user} initialDomain={initialDomain} />
+</BaseLayout>

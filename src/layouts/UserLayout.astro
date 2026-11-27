@@ -1,0 +1,347 @@
+---
+import '../index.css';
+import BrandLogo from '../components/astro/BrandLogo.astro';
+import Alert from '../components/ui/Alert.astro';
+import Button from '../components/ui/Button.astro';
+import ConfirmModal from '../components/ui/ConfirmModal.astro';
+import Modal from '../components/ui/Modal.astro';
+import { isPreviewAuthAllowed } from '../lib/server/security';
+import type { SystemConfig, User } from '../types';
+
+interface Props {
+  title: string;
+  subtitle?: string;
+  activeNav: 'overview' | 'domains' | 'geo' | 'credits';
+  config: SystemConfig;
+  user: User | null;
+  walletPoints?: number;
+  domainCount?: number;
+}
+
+const {
+  title,
+  subtitle,
+  activeNav,
+  config,
+  user,
+  walletPoints,
+  domainCount,
+} = Astro.props;
+
+const siteName = config.branding.siteName || 'NIUX';
+const defaultTheme = config.branding.defaultTheme || 'light';
+const isAdmin = user?.role === 'admin';
+const allowPreviewLogin = isPreviewAuthAllowed(Astro.locals.env);
+
+const navItems = [
+  { id: 'overview', label: '数据看板', icon: 'space_dashboard', href: '/dashboard' },
+  {
+    id: 'domains',
+    label: '域名与解析',
+    icon: 'dns',
+    href: '/dashboard/domains',
+    meta: typeof domainCount === 'number' ? String(domainCount) : undefined,
+  },
+  { id: 'geo', label: 'GEO / SEO 工作台', icon: 'radar', href: '/dashboard/geo' },
+  {
+    id: 'credits',
+    label: '积分与账本',
+    icon: 'account_balance_wallet',
+    href: '/dashboard/credits',
+    meta: typeof walletPoints === 'number' ? `${walletPoints}` : undefined,
+  },
+];
+---
+
+<!doctype html>
+<html lang="zh-CN" data-theme={defaultTheme}>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title} | {siteName} 控制台</title>
+    <meta name="robots" content="noindex, nofollow" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400,0,0"
+      rel="stylesheet"
+    />
+
+    <script is:inline define:vars={{ defaultTheme }}>
+      (function () {
+        try {
+          var saved = localStorage.getItem('niux_theme');
+          var theme = saved || defaultTheme || 'light';
+          if (theme === 'system') {
+            theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+
+  <body
+    data-auth-user={user ? user.id : ''}
+    class="min-h-screen bg-background text-text-main font-sans antialiased"
+  >
+    {!user ? (
+      <div class="min-h-screen flex items-center justify-center p-6">
+        <div class="w-full max-w-md rounded-xl border border-border bg-surface p-8 text-center space-y-5">
+          <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <span class="material-symbols-outlined text-[26px]" aria-hidden="true">lock</span>
+          </div>
+          <div>
+            <h1 class="text-xl font-bold text-text-main">请先登录访问用户控制台</h1>
+            <p class="mt-2 text-sm text-text-muted leading-relaxed">
+              登录后即可查看域名数据看板、使用完整 GEO / SEO 优化工作台、开启站内边缘托管并管理积分账本。
+            </p>
+          </div>
+          <div class="flex flex-col gap-2.5">
+            {allowPreviewLogin && (
+              <button
+                type="button"
+                data-action="sign-in-user"
+                class="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              >
+                开发者账号快捷登录 (user@niux.com)
+              </button>
+            )}
+            <button
+              type="button"
+              data-action="open-auth"
+              class="w-full rounded-lg border border-border bg-surface px-4 py-2.5 text-sm font-medium text-text-main hover:bg-background transition whitespace-nowrap"
+            >
+              使用邮箱或切换其他角色登录
+            </button>
+            <a
+              href="/geo-studio"
+              class="text-xs font-medium text-text-muted hover:text-primary transition pt-1"
+            >
+              ← 返回 GEO / SEO 公开速测页
+            </a>
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div class="flex min-h-screen">
+        <!-- Fixed 248px Sidebar -->
+        <aside class="hidden lg:flex w-[248px] shrink-0 flex-col border-r border-border bg-surface">
+          <div class="flex h-16 items-center justify-between border-b border-border px-5">
+            <a href="/dashboard" class="flex items-center text-text-main hover:opacity-85 transition">
+              <BrandLogo siteName={siteName} logoUrl={config.branding.logoUrl} size="md" subtitle="User Console" />
+            </a>
+          </div>
+
+          <nav class="flex-1 overflow-y-auto p-3 space-y-1 custom-scrollbar" aria-label="User console sidebar">
+            {navItems.map((item) => {
+              const active = activeNav === item.id;
+              return (
+                <a
+                  href={item.href}
+                  class={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition whitespace-nowrap ${
+                    active
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-text-muted hover:bg-background hover:text-text-main'
+                  }`}
+                >
+                  <span class="flex items-center gap-2.5 truncate">
+                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">{item.icon}</span>
+                    <span class="truncate">{item.label}</span>
+                  </span>
+                  {item.meta !== undefined && (
+                    <span class="font-mono text-xs tabular-nums text-text-muted">
+                      {item.meta}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </nav>
+
+          <div class="border-t border-border p-3 space-y-1.5">
+            {isAdmin && (
+              <a
+                href="/admin"
+                class="flex items-center justify-between rounded-lg border border-primary/25 bg-primary/[0.06] px-3 py-2 text-xs font-semibold text-primary hover:bg-primary/10 transition whitespace-nowrap"
+              >
+                <span class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">admin_panel_settings</span>
+                  返回平台管理后台
+                </span>
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            )}
+            <a
+              href="/geo-studio"
+              class="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-text-muted hover:bg-background hover:text-text-main transition whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">public</span>
+              GEO 公开产品页
+            </a>
+            <a
+              href="/"
+              class="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-text-muted hover:bg-background hover:text-text-main transition whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">open_in_new</span>
+              返回前台首页
+            </a>
+          </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="flex flex-1 flex-col min-w-0">
+          <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border bg-surface/90 px-4 sm:px-6 backdrop-blur-md">
+            <div class="flex items-center gap-3 min-w-0">
+              <a
+                href="/dashboard"
+                class="lg:hidden flex h-8 w-8 items-center justify-center rounded-md border border-border text-text-main shrink-0"
+                aria-label="控制台首页"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">space_dashboard</span>
+              </a>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 text-xs text-text-muted">
+                  <span>用户控制台</span>
+                  <span aria-hidden="true">/</span>
+                  <span class="font-semibold text-text-main truncate">{title}</span>
+                </div>
+                {subtitle && <p class="hidden sm:block text-[11px] text-text-muted truncate">{subtitle}</p>}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              {typeof walletPoints === 'number' && (
+                <a
+                  href="/dashboard/credits"
+                  class="hidden md:inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-text-main hover:border-primary/50 transition whitespace-nowrap"
+                >
+                  <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">toll</span>
+                  <span class="font-mono font-semibold tabular-nums text-primary" data-user-layout-points>{walletPoints}</span>
+                  <span class="text-text-muted">积分</span>
+                </a>
+              )}
+              {isAdmin && (
+                <a
+                  href="/admin/geo"
+                  class="hidden sm:inline-flex lg:hidden h-9 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2.5 text-xs font-semibold text-primary whitespace-nowrap"
+                >
+                  管理后台
+                </a>
+              )}
+              <button
+                type="button"
+                data-action="toggle-theme"
+                class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-text-muted hover:text-text-main transition"
+                aria-label="切换主题"
+              >
+                <span data-theme-icon class="material-symbols-outlined text-[18px]" aria-hidden="true">dark_mode</span>
+              </button>
+              <div class="hidden sm:flex items-center gap-2 rounded-md border border-border bg-background px-3 py-1.5 text-xs">
+                <span class="font-medium text-text-main">{user.name}</span>
+                <span class="text-text-muted" aria-hidden="true">·</span>
+                <span class="font-mono text-text-muted uppercase">{user.plan}</span>
+              </div>
+              <button
+                type="button"
+                data-action="sign-out"
+                class="inline-flex h-9 items-center gap-1 rounded-md border border-border bg-surface px-3 text-xs font-medium text-text-muted hover:text-error transition whitespace-nowrap"
+              >
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">logout</span>
+                退出
+              </button>
+            </div>
+          </header>
+
+          <!-- Mobile horizontal console nav -->
+          <div class="lg:hidden flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-4 py-2 no-scrollbar">
+            {navItems.map((item) => (
+              <a
+                href={item.href}
+                class={`shrink-0 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                  activeNav === item.id ? 'bg-primary/10 text-primary' : 'text-text-muted'
+                }`}
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+
+          <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+            <slot />
+          </main>
+        </div>
+      </div>
+    )}
+
+    <div
+      id="niux-toast-stack"
+      aria-label="系统通知"
+      class="pointer-events-none fixed bottom-5 right-5 z-[120] flex flex-col gap-2 w-[calc(100vw-2.5rem)] max-w-sm"
+    ></div>
+
+    <ConfirmModal lang="zh" />
+
+    <!-- Global Sign-In Modal for direct /dashboard visits -->
+    <Modal
+      id="niux-auth-dialog"
+      title={`登录 ${siteName}`}
+      subtitle="选择演示身份或输入邮箱快速进入用户控制台"
+      size="sm"
+      dirtyGuard={false}
+      zIndexClass="z-[100]"
+      closeLabel="关闭登录弹窗"
+      data-lang="zh"
+      bodyClass="p-6 space-y-4"
+    >
+      <Alert variant="error" hidden data-auth-error />
+      <div class="space-y-2.5">
+        <button
+          type="button"
+          data-action="sign-in-user"
+          class="flex w-full items-center justify-between rounded-lg border border-border bg-background/50 p-4 text-left hover:border-primary/60 hover:bg-primary/5 disabled:opacity-60 transition"
+        >
+          <div>
+            <div class="text-sm font-semibold text-text-main">开发者账号登录</div>
+            <div class="text-xs text-text-muted mt-0.5 font-mono">user@niux.com · Free Plan</div>
+          </div>
+          <span class="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">arrow_forward</span>
+        </button>
+
+        <button
+          type="button"
+          data-action="sign-in-admin"
+          class="flex w-full items-center justify-between rounded-lg border border-border bg-background/50 p-4 text-left hover:border-primary/60 hover:bg-primary/5 disabled:opacity-60 transition"
+        >
+          <div>
+            <div class="text-sm font-semibold text-text-main">平台管理员登录</div>
+            <div class="text-xs text-text-muted mt-0.5 font-mono">admin@niux.com · Admin + Pro</div>
+          </div>
+          <span class="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">admin_panel_settings</span>
+        </button>
+      </div>
+
+      <form data-auth-email-form class="flex gap-2">
+        <input
+          type="email"
+          name="email"
+          required
+          placeholder="例如 lin@example.dev"
+          class="h-10 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-text-main placeholder:text-text-muted/70 focus:border-primary focus:outline-none"
+        />
+        <Button type="submit" variant="primary" size="md">登录</Button>
+      </form>
+    </Modal>
+
+    <script>
+      import { initGlobalUi } from '../scripts/ui';
+      initGlobalUi();
+    </script>
+  </body>
+</html>

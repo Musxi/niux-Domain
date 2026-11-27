@@ -1,0 +1,45 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DomainDetailsView from '../../components/views/DomainDetailsView.astro';
+import { buildBreadcrumbJsonLd, buildDomainProductJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'zh';
+const rawName = decodeURIComponent(Astro.params.name || '').trim().toLowerCase();
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+let domain = await ServerStore.getDomainByIdOrAddress(Astro.locals.env, rawName);
+if (!domain && rawName) {
+  const checked = await ServerStore.checkDomainAvailability(Astro.locals.env, rawName);
+  domain = checked.domain;
+}
+
+if (!domain) {
+  return Astro.redirect('/404', 404);
+}
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: '首页', path: '/' },
+    { name: '域名市场', path: '/marketplace' },
+    { name: domain.fullAddress, path: Astro.url.pathname },
+  ]),
+  buildDomainProductJsonLd(Astro.locals.origin, Astro.url.pathname, domain, config.branding.siteName || 'NIUX'),
+];
+---
+
+<BaseLayout
+  title={`${domain.fullAddress} — 二级域名详情与开通`}
+  description={domain.description || `${domain.fullAddress} 专属二级域名详情、全球边缘 DNS 配置与经纪报价。`}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  ogType="product"
+  jsonLd={jsonLd}
+>
+  <DomainDetailsView lang={lang} config={config} domain={domain} user={Astro.locals.user} />
+</BaseLayout>

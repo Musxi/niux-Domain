@@ -1,0 +1,61 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import SuffixLandingView from '../../components/views/SuffixLandingView.astro';
+import { zoneToSlug } from '../../lib/defaults';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'zh';
+const zoneSlug = (Astro.params.zone || '').trim().toLowerCase();
+const [config, zones, showcaseItems] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getShowcase(Astro.locals.env, { status: 'approved' }),
+]);
+
+const matchedZone = zones.find(
+  (z) => z.allowRegistration && (zoneToSlug(z.fullAddress) === zoneSlug || z.fullAddress.toLowerCase() === zoneSlug)
+);
+
+if (!matchedZone) {
+  return Astro.redirect('/404', 404);
+}
+
+const suffix = `.${matchedZone.fullAddress}`;
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: '首页', path: '/' },
+    { name: `${suffix} 后缀专区`, path: Astro.url.pathname },
+  ]),
+  buildFaqJsonLd([
+    {
+      q: `注册 ${suffix} 二级域名需要付费吗？`,
+      a: matchedZone.salePrice > 0
+        ? `${suffix} 单次注册费为 $${matchedZone.salePrice} ${matchedZone.currency}。`
+        : `${suffix} 支持免费基础版永久免费注册，开通即享全球边缘 DNS。`,
+    },
+    {
+      q: `可以将 ${suffix} 绑定到 GitHub Pages 或 Vercel 吗？`,
+      a: `可以，在 DNS 工作台一键套用 GitHub Pages、Vercel 或 Cloudflare Pages 预设模板即可。`,
+    },
+  ]),
+];
+---
+
+<BaseLayout
+  title={`免费注册 ${suffix} 二级域名 — 边缘 DNS 解析`}
+  description={`${matchedZone.description} 立即免费查询并注册 ${suffix} 专属二级域名，支持全球边缘 DNS 与毫秒级 302 跳转。`}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <SuffixLandingView
+    lang={lang}
+    config={config}
+    zone={matchedZone}
+    allZones={zones}
+    showcaseItems={showcaseItems}
+  />
+</BaseLayout>

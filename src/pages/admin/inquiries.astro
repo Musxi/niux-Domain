@@ -1,0 +1,203 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries, orders] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+  ServerStore.getOrders(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+---
+
+<AdminLayout
+  title="经纪报价与订单"
+  activeNav="inquiries"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-8">
+    <!-- Inquiries Table -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex items-center justify-between border-b border-border px-6 py-4">
+        <div>
+          <h2 class="text-base font-semibold text-text-main">经纪议价询盘 ({inquiries.length})</h2>
+          <p class="text-xs text-text-muted mt-0.5">审批通过后系统将自动生成成交订单并将域名所有权划转至买家账号。</p>
+        </div>
+        <button
+          type="button"
+          id="export-inq-csv"
+          class="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-3 text-xs font-medium text-text-main hover:border-primary"
+        >
+          导出报价 CSV
+        </button>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">目标域名</th>
+              <th class="px-5 py-3 font-semibold">买家信息</th>
+              <th class="px-5 py-3 font-semibold">报价金额</th>
+              <th class="px-5 py-3 font-semibold">备注</th>
+              <th class="px-5 py-3 font-semibold">状态</th>
+              <th class="px-5 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {inquiries.map((inq) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5 font-mono font-bold text-text-main">{inq.domainName}</td>
+                <td class="px-5 py-3.5">
+                  <div class="font-medium text-text-main">{inq.buyerName}</div>
+                  <div class="font-mono text-[11px] text-text-muted">{inq.buyerEmail}</div>
+                </td>
+                <td class="px-5 py-3.5 font-mono font-semibold tabular-nums text-text-main">${inq.offerAmount} USD</td>
+                <td class="px-5 py-3.5 text-text-muted max-w-xs truncate">{inq.message || '—'}</td>
+                <td class="px-5 py-3.5">
+                  <span
+                    class={`rounded px-2 py-0.5 font-semibold ${
+                      inq.status === 'approved'
+                        ? 'bg-success/15 text-success'
+                        : inq.status === 'rejected'
+                        ? 'bg-error/15 text-error'
+                        : 'bg-warning/15 text-warning'
+                    }`}
+                  >
+                    {inq.status}
+                  </span>
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  {inq.status === 'pending' ? (
+                    <div class="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-review-inq={inq.id}
+                        data-review-status="approved"
+                        class="rounded bg-success/15 px-2.5 py-1 font-semibold text-success hover:bg-success hover:text-white transition"
+                      >
+                        通过并交割
+                      </button>
+                      <button
+                        type="button"
+                        data-review-inq={inq.id}
+                        data-review-status="rejected"
+                        class="rounded bg-error/15 px-2.5 py-1 font-semibold text-error hover:bg-error hover:text-white transition"
+                      >
+                        拒绝
+                      </button>
+                    </div>
+                  ) : (
+                    <span class="text-text-muted">已处理</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Orders Ledger -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex items-center justify-between border-b border-border px-6 py-4">
+        <h2 class="text-base font-semibold text-text-main">交易订单流水 ({orders.length})</h2>
+        <button
+          type="button"
+          id="export-ord-csv"
+          class="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-3 text-xs font-medium text-text-main hover:border-primary"
+        >
+          导出订单 CSV
+        </button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">订单号</th>
+              <th class="px-5 py-3 font-semibold">标的 / 项目</th>
+              <th class="px-5 py-3 font-semibold">买家</th>
+              <th class="px-5 py-3 font-semibold">金额</th>
+              <th class="px-5 py-3 font-semibold">类型</th>
+              <th class="px-5 py-3 font-semibold">时间</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border font-mono">
+            {orders.map((o) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5 text-text-muted">{o.id}</td>
+                <td class="px-5 py-3.5 font-semibold text-text-main">{o.domainName}</td>
+                <td class="px-5 py-3.5 font-sans text-text-main">{o.buyerName} ({o.buyerEmail})</td>
+                <td class="px-5 py-3.5 font-semibold tabular-nums">${o.amount} {o.currency}</td>
+                <td class="px-5 py-3.5 text-text-muted">{o.orderType}</td>
+                <td class="px-5 py-3.5 text-text-muted">{o.createdAt?.slice(0, 16).replace('T', ' ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script id="inq-json" type="application/json" set:html={safeJsonLd(inquiries)} />
+  <script id="ord-json" type="application/json" set:html={safeJsonLd(orders)} />
+</AdminLayout>
+
+<script>
+  import { apiFetch, downloadCsv, navigateWithPreviewSession, showToast } from '../../scripts/ui';
+
+  document.querySelectorAll('[data-review-inq]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-review-inq');
+      const status = btn.getAttribute('data-review-status');
+      try {
+        await apiFetch('/api/inquiries', {
+          method: 'PUT',
+          body: JSON.stringify({
+            id,
+            status,
+            adminNote: status === 'approved' ? '报价通过并已自动交割域名' : '报价暂未达到心理预期',
+          }),
+        });
+        showToast(status === 'approved' ? '已成交并划转域名所有权' : '已拒绝该报价', 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+      } catch (err: any) {
+        showToast(err?.message || '审核失败', 'error');
+      }
+    });
+  });
+
+  document.getElementById('export-inq-csv')?.addEventListener('click', () => {
+    const data = JSON.parse(document.getElementById('inq-json')?.textContent || '[]');
+    downloadCsv('niux-inquiries.csv', data, [
+      { header: 'ID', accessor: (r: any) => r.id },
+      { header: '域名', accessor: (r: any) => r.domainName },
+      { header: '买家', accessor: (r: any) => r.buyerName },
+      { header: '邮箱', accessor: (r: any) => r.buyerEmail },
+      { header: '报价', accessor: (r: any) => r.offerAmount },
+      { header: '状态', accessor: (r: any) => r.status },
+      { header: '时间', accessor: (r: any) => r.createdAt },
+    ]);
+  });
+
+  document.getElementById('export-ord-csv')?.addEventListener('click', () => {
+    const data = JSON.parse(document.getElementById('ord-json')?.textContent || '[]');
+    downloadCsv('niux-orders.csv', data, [
+      { header: '订单号', accessor: (r: any) => r.id },
+      { header: '项目', accessor: (r: any) => r.domainName },
+      { header: '买家', accessor: (r: any) => r.buyerEmail },
+      { header: '金额', accessor: (r: any) => r.amount },
+      { header: '类型', accessor: (r: any) => r.orderType },
+      { header: '时间', accessor: (r: any) => r.createdAt },
+    ]);
+  });
+</script>

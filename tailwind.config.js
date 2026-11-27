@@ -1,29 +1,34 @@
-
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
-    "./index.html",
-    "./App.tsx",
-    "./src/**/*.{js,ts,jsx,tsx}",
-    "./pages/**/*.{js,ts,jsx,tsx}",
-    "./components/**/*.{js,ts,jsx,tsx}",
-    "./functions/**/*.{js,ts}"
+    "./src/**/*.{astro,html,js,ts,md,mdx}",
   ],
-  darkMode: ['class', '[data-theme="dark"]'], // Support both for legacy
+  safelist: [
+    'from-info', 'to-primary',
+    'from-success',
+    'from-warning', 'to-error',
+    'from-gray-700', 'to-black',
+    'from-gray-600', 'to-gray-800',
+    'from-blue-500', 'to-cyan-500',
+    'from-purple-500', 'to-purple-700',
+    'from-gray-500', 'to-gray-700'
+  ],
+  darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Plus Jakarta Sans"', '"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+      },
       colors: {
         primary: 'rgb(var(--color-primary) / <alpha-value>)',
         background: 'rgb(var(--color-background) / <alpha-value>)',
         surface: 'rgb(var(--color-surface) / <alpha-value>)',
         border: 'rgb(var(--color-border) / <alpha-value>)',
-        
-        // Semantic Colors (New)
         success: 'rgb(var(--color-success) / <alpha-value>)',
         warning: 'rgb(var(--color-warning) / <alpha-value>)',
         error: 'rgb(var(--color-error) / <alpha-value>)',
         info: 'rgb(var(--color-info) / <alpha-value>)',
-
         'text-main': 'rgb(var(--color-text-main) / <alpha-value>)',
         'text-muted': 'rgb(var(--color-text-muted) / <alpha-value>)',
       },

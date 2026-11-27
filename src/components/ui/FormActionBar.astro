@@ -1,0 +1,96 @@
+---
+import Button from './Button.astro';
+
+export interface Props {
+  submitLabel: string;
+  cancelLabel?: string;
+  submitId?: string;
+  cancelId?: string;
+  submitType?: 'submit' | 'button';
+  cancelType?: 'button' | 'reset';
+  cancelHref?: string;
+  cancelAction?: 'close-dialog' | 'reset' | 'cancel';
+  submitVariant?: 'primary' | 'danger';
+  size?: 'sm' | 'md' | 'lg';
+  disabled?: boolean;
+  cancelDisabledInitially?: boolean;
+  showDirtyHint?: boolean;
+  dirtyHintText?: string;
+  borderTop?: boolean;
+  class?: string;
+}
+
+const {
+  submitLabel,
+  cancelLabel = '取消',
+  submitId,
+  cancelId,
+  submitType = 'submit',
+  cancelType = 'button',
+  cancelHref,
+  cancelAction = 'cancel',
+  submitVariant = 'primary',
+  size = 'md',
+  disabled = false,
+  cancelDisabledInitially = false,
+  showDirtyHint = false,
+  dirtyHintText = '有未保存的更改',
+  borderTop = true,
+  class: className = '',
+} = Astro.props;
+
+const cancelExtraAttrs: Record<string, any> = {};
+if (cancelAction === 'close-dialog') {
+  cancelExtraAttrs['data-close-dialog'] = '';
+} else if (cancelAction === 'reset') {
+  cancelExtraAttrs['data-form-reset'] = '';
+} else {
+  cancelExtraAttrs['data-form-cancel'] = '';
+}
+---
+
+<div
+  data-form-action-bar
+  class:list={[
+    'flex flex-wrap items-center justify-between gap-3',
+    borderTop ? 'border-t border-border pt-4' : '',
+    className,
+  ]}
+>
+  {showDirtyHint ? (
+    <span
+      data-dirty-indicator
+      aria-live="polite"
+      class="hidden text-xs font-medium text-warning"
+    >
+      {dirtyHintText}
+    </span>
+  ) : (
+    <span aria-hidden="true" />
+  )}
+
+  <div class="ml-auto flex items-center justify-end gap-3">
+    <slot name="extra" />
+    <Button
+      variant="secondary"
+      size={size}
+      type={cancelType}
+      id={cancelId}
+      href={cancelHref}
+      disabled={disabled || cancelDisabledInitially}
+      {...cancelExtraAttrs}
+    >
+      {cancelLabel}
+    </Button>
+    <Button
+      variant={submitVariant}
+      size={size}
+      type={submitType}
+      id={submitId}
+      disabled={disabled}
+      data-form-submit
+    >
+      {submitLabel}
+    </Button>
+  </div>
+</div>

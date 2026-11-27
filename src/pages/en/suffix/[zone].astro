@@ -1,0 +1,61 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import SuffixLandingView from '../../../components/views/SuffixLandingView.astro';
+import { zoneToSlug } from '../../../lib/defaults';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../../lib/seo';
+import { ServerStore } from '../../../lib/server/store';
+
+const lang = 'en';
+const zoneSlug = (Astro.params.zone || '').trim().toLowerCase();
+const [config, zones, showcaseItems] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getShowcase(Astro.locals.env, { status: 'approved' }),
+]);
+
+const matchedZone = zones.find(
+  (z) => z.allowRegistration && (zoneToSlug(z.fullAddress) === zoneSlug || z.fullAddress.toLowerCase() === zoneSlug)
+);
+
+if (!matchedZone) {
+  return Astro.redirect('/404', 404);
+}
+
+const suffix = `.${matchedZone.fullAddress}`;
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: 'Home', path: '/en/' },
+    { name: `${suffix} Subdomain`, path: Astro.url.pathname },
+  ]),
+  buildFaqJsonLd([
+    {
+      q: `Is registering a ${suffix} subdomain free?`,
+      a: matchedZone.salePrice > 0
+        ? `${suffix} is priced at $${matchedZone.salePrice} ${matchedZone.currency}.`
+        : `${suffix} is available free forever on the Starter tier with Global Edge DNS.`,
+    },
+    {
+      q: `Can I connect ${suffix} to GitHub Pages or Vercel?`,
+      a: `Yes. Use the built-in GitHub Pages, Vercel, or Cloudflare Pages presets in DNS Settings.`,
+    },
+  ]),
+];
+---
+
+<BaseLayout
+  title={`Free ${suffix} Subdomain & Edge DNS`}
+  description={`Claim your custom ${suffix} subdomain with global Edge DNS, millisecond 302 redirects, and automatic HTTPS.`}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <SuffixLandingView
+    lang={lang}
+    config={config}
+    zone={matchedZone}
+    allZones={zones}
+    showcaseItems={showcaseItems}
+  />
+</BaseLayout>

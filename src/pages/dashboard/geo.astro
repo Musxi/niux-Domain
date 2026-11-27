@@ -1,0 +1,36 @@
+---
+import UserLayout from '../../layouts/UserLayout.astro';
+import GeoStudioView from '../../components/views/GeoStudioView.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const user = Astro.locals.user;
+const config = await ServerStore.getConfig(Astro.locals.env);
+const [geoWallet, myDomains] = user
+  ? await Promise.all([
+      ServerStore.getUserGeoWallet(Astro.locals.env, user),
+      ServerStore.getDomains(Astro.locals.env, { ownerId: user.id }),
+    ])
+  : [null, []];
+
+const initialDomain = Astro.url.searchParams.get('domain') || '';
+const adminDiag = Astro.url.searchParams.get('adminDiag') === '1' && user?.role === 'admin';
+---
+
+<UserLayout
+  title="GEO / SEO 工作台"
+  subtitle="10 大国内外搜索引擎与大模型实时诊断、提排模拟、边缘托管与主动推送"
+  activeNav="geo"
+  config={config}
+  user={user}
+  walletPoints={geoWallet?.totalPoints}
+  domainCount={myDomains.length}
+>
+  <GeoStudioView
+    lang="zh"
+    config={config}
+    user={user}
+    initialDomain={initialDomain}
+    embedded={true}
+    adminDiagnostic={adminDiag}
+  />
+</UserLayout>

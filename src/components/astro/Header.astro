@@ -1,0 +1,203 @@
+---
+import type { Language, SystemConfig, User } from '../../types';
+import { localizedPath, switchLangPath, UI_STRINGS } from '../../lib/i18n';
+import BrandLogo from './BrandLogo.astro';
+
+interface Props {
+  config: SystemConfig;
+  lang: Language;
+  pathname: string;
+  user: User | null;
+}
+
+const { config, lang, pathname, user } = Astro.props;
+const t = UI_STRINGS[lang];
+const localeContent = config.content[lang];
+const navLinks = (localeContent.navLinks || []).filter((l) => l.enabled !== false).slice(0, 6);
+const homeHref = localizedPath('/', lang);
+const altLang: Language = lang === 'zh' ? 'en' : 'zh';
+const altHref = switchLangPath(pathname, altLang);
+const siteName = config.branding.siteName || 'NIUX';
+const normPath = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+const currentPath = normPath(pathname);
+const isActivePath = (href: string) => {
+  const target = normPath(href);
+  if (target === '/' || target === '/en') return currentPath === target;
+  if (target.startsWith('/suffix/') || target.startsWith('/en/suffix/')) {
+    return currentPath.startsWith('/suffix/') || currentPath.startsWith('/en/suffix/');
+  }
+  return currentPath === target || currentPath.startsWith(`${target}/`);
+};
+---
+
+<header class="sticky top-0 z-40 h-16 w-full border-b border-border bg-surface/90 backdrop-blur-md">
+  <div class="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+    <!-- Zone 1: Brand -->
+    <a href={homeHref} class="flex shrink-0 items-center text-text-main hover:opacity-85 transition">
+      <BrandLogo siteName={siteName} logoUrl={config.branding.logoUrl} size="md" />
+    </a>
+
+    <!-- Zone 2: Center Navigation -->
+    <nav aria-label="Main navigation" class="hidden md:flex items-center gap-1">
+      {navLinks.map((item) => {
+        const href = item.href ? localizedPath(item.href, lang) : homeHref;
+        const active = isActivePath(href);
+        return (
+          <a
+            href={href}
+            class={`rounded-md px-3 py-1.5 text-sm font-medium transition whitespace-nowrap ${
+              active
+                ? 'bg-primary/10 text-primary'
+                : 'text-text-muted hover:bg-background hover:text-text-main'
+            }`}
+          >
+            {item.label}
+          </a>
+        );
+      })}
+    </nav>
+
+    <!-- Zone 3: Right Controls -->
+    <div class="flex shrink-0 items-center gap-2">
+      <a
+        href={altHref}
+        class="inline-flex h-9 items-center justify-center rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-text-muted hover:text-text-main hover:border-text-muted/40 transition whitespace-nowrap"
+        title={lang === 'zh' ? 'Switch to English' : '切换至中文'}
+      >
+        {lang === 'zh' ? 'EN' : '中文'}
+      </a>
+
+      <button
+        type="button"
+        data-action="toggle-theme"
+        class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-text-muted hover:text-text-main hover:border-text-muted/40 transition"
+        aria-label="Toggle theme"
+      >
+        <span data-theme-icon class="material-symbols-outlined text-[18px]">dark_mode</span>
+      </button>
+
+      {user ? (
+        <div class="relative">
+          <button
+            id="niux-user-menu-btn"
+            type="button"
+            class="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-surface pl-2.5 pr-2 text-sm font-medium text-text-main hover:border-text-muted/40 transition whitespace-nowrap"
+          >
+            <span class="flex h-6 w-6 items-center justify-center rounded bg-primary/15 text-xs font-semibold text-primary">
+              {(user.name || 'U').slice(0, 1).toUpperCase()}
+            </span>
+            <span class="hidden sm:inline max-w-[100px] truncate">{user.name}</span>
+            <span class="material-symbols-outlined text-[16px] text-text-muted">expand_more</span>
+          </button>
+
+          <div
+            id="niux-user-menu-panel"
+            class="hidden absolute right-0 mt-2 w-56 rounded-lg border border-border bg-surface p-1.5 shadow-xl"
+          >
+            <div class="border-b border-border px-2.5 py-2 mb-1">
+              <div class="text-sm font-semibold text-text-main truncate">{user.name}</div>
+              <div class="text-xs text-text-muted truncate">{user.email}</div>
+              <div class="mt-1 flex items-center gap-1.5 text-[11px] font-mono text-text-muted">
+                <span>{user.role.toUpperCase()}</span>
+                <span>·</span>
+                <span class={user.plan !== 'free' ? 'text-primary font-semibold' : ''}>
+                  {user.plan.toUpperCase()}
+                </span>
+              </div>
+            </div>
+            <a
+              href="/dashboard"
+              class="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-text-main hover:bg-background transition"
+            >
+              <span class="material-symbols-outlined text-[17px] text-text-muted">space_dashboard</span>
+              {lang === 'zh' ? '用户控制台' : 'User Console'}
+            </a>
+            <a
+              href="/dashboard/domains"
+              class="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-text-main hover:bg-background transition"
+            >
+              <span class="material-symbols-outlined text-[17px] text-text-muted">dns</span>
+              {t.myDomains}
+            </a>
+            <a
+              href="/dashboard/geo"
+              class="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-text-main hover:bg-background transition"
+            >
+              <span class="material-symbols-outlined text-[17px] text-text-muted">radar</span>
+              {lang === 'zh' ? 'GEO 优化工作台' : 'GEO Workbench'}
+            </a>
+            <a
+              href="/dashboard/credits"
+              class="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-text-main hover:bg-background transition"
+            >
+              <span class="material-symbols-outlined text-[17px] text-text-muted">account_balance_wallet</span>
+              {lang === 'zh' ? '积分钱包与账本' : 'Points & Ledger'}
+            </a>
+            {user.role === 'admin' && (
+              <a
+                href="/admin"
+                class="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-primary font-medium hover:bg-primary/5 transition"
+              >
+                <span class="material-symbols-outlined text-[17px]">admin_panel_settings</span>
+                {t.adminPanel}
+              </a>
+            )}
+            <button
+              type="button"
+              data-action="open-auth"
+              class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-text-muted hover:bg-background hover:text-text-main transition"
+            >
+              <span class="material-symbols-outlined text-[17px]">swap_horiz</span>
+              {t.switchRole}
+            </button>
+            <button
+              type="button"
+              data-action="sign-out"
+              class="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-error hover:bg-error/5 transition"
+            >
+              <span class="material-symbols-outlined text-[17px]">logout</span>
+              {t.logout}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-action="open-auth"
+          class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3.5 text-sm font-medium text-white hover:opacity-95 transition whitespace-nowrap"
+        >
+          {t.login}
+        </button>
+      )}
+
+      <button
+        id="niux-mobile-nav-btn"
+        type="button"
+        class="inline-flex md:hidden h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-text-main"
+        aria-label="Open menu"
+      >
+        <span class="material-symbols-outlined text-[20px]">menu</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Mobile Nav Drawer -->
+  <div id="niux-mobile-nav-panel" class="hidden md:hidden border-b border-border bg-surface px-4 py-3 space-y-1">
+    {navLinks.map((item) => {
+      const href = item.href ? localizedPath(item.href, lang) : homeHref;
+      const active = isActivePath(href);
+      return (
+        <a
+          href={href}
+          class={`block rounded-md px-3 py-2 text-sm font-medium transition ${
+            active
+              ? 'bg-primary/10 text-primary'
+              : 'text-text-main hover:bg-background'
+          }`}
+        >
+          {item.label}
+        </a>
+      );
+    })}
+  </div>
+</header>

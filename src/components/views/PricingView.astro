@@ -1,0 +1,523 @@
+---
+import type { GeoTierId, Language, SystemConfig, User } from '../../types';
+import { GEO_ACTION_META, GEO_TIER_ORDER, normalizeGeoTierId } from '../../lib/geo/registry';
+import { PLATFORM_FAQS } from '../../lib/guides';
+import { getLocaleCurrency, localizedPath, resolveLocalizedPrice } from '../../lib/i18n';
+
+interface Props {
+  lang: Language;
+  config: SystemConfig;
+  user: User | null;
+}
+
+const { lang, config, user } = Astro.props;
+const isZh = lang === 'zh';
+const c = config.content[lang];
+const geoCfg = config.geoConfig;
+const faqs = PLATFORM_FAQS[lang].slice(0, 6);
+const localeCurrency = getLocaleCurrency(lang);
+const currentTier: GeoTierId = user ? normalizeGeoTierId(user.geoTier || user.plan) : 'free';
+const geoActionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit'] as const;
+
+const unifiedTiers = GEO_TIER_ORDER.map((id) => {
+  const plan = config.plans[id];
+  const geoTier = geoCfg.tiers[id];
+  const price = resolveLocalizedPrice(
+    {
+      priceCny: geoTier?.priceCny ?? plan?.priceCny,
+      priceUsd: geoTier?.priceUsd ?? plan?.priceUsd ?? geoTier?.priceMonthly ?? plan?.price,
+    },
+    lang
+  );
+  return {
+    id,
+    plan,
+    geoTier,
+    price,
+    name: isZh ? geoTier?.nameZh || plan?.displayNameZh || id : geoTier?.nameEn || plan?.displayNameEn || id,
+    badge: isZh ? geoTier?.badgeZh || plan?.badgeZh : geoTier?.badgeEn || plan?.badgeEn,
+    description: isZh
+      ? geoTier?.descriptionZh || plan?.descriptionZh || ''
+      : geoTier?.descriptionEn || plan?.descriptionEn || '',
+    audience:
+      id === 'free'
+        ? isZh ? '适合个人主页、短链与 GEO 免费体验' : 'For personal sites & free GEO trials'
+        : id === 'pro'
+        ? isZh ? '适合独立开发者、内容站与成长型团队' : 'For builders, publishers & growing teams'
+        : isZh ? '适合多站矩阵、品牌出海与专业机构' : 'For multi-site matrices & agencies',
+  };
+});
+
+const comparisonRows = [
+  {
+    label: isZh ? '单账号二级域名配额' : 'Subdomain Quota',
+    values: unifiedTiers.map((t) =>
+      t.plan.maxDomainsPerUser < 0
+        ? isZh ? '不限数量' : 'Unlimited'
+        : isZh ? `${t.plan.maxDomainsPerUser} 个` : `${t.plan.maxDomainsPerUser}`
+    ),
+  },
+  {
+    label: isZh ? '支持的 DNS 记录类型' : 'Allowed DNS Records',
+    values: unifiedTiers.map((t) => t.plan.allowedRecordTypes.join(' · ')),
+  },
+  {
+    label: isZh ? 'GitHub / Vercel 一键托管预设' : 'Hosting DNS Presets',
+    values: unifiedTiers.map((t) =>
+      t.id === 'free'
+        ? isZh ? '仅 302 跳转' : '302 Redirect only'
+        : isZh ? '完整 CNAME / A / TXT 预设' : 'Full CNAME / A / TXT presets'
+    ),
+  },
+  {
+    label: isZh ? '每月 GEO / SEO 周期积分' : 'Monthly GEO Points',
+    values: unifiedTiers.map((t) =>
+      t.id === 'free'
+        ? isZh
+          ? `注册赠 ${geoCfg.freeSignupBonus} + 月领 ${geoCfg.freeMonthlyGrant}`
+          : `${geoCfg.freeSignupBonus} signup + ${geoCfg.freeMonthlyGrant}/mo`
+        : isZh
+        ? `${t.geoTier.monthlyPointsGrant.toLocaleString()} 积分 / 月`
+        : `${t.geoTier.monthlyPointsGrant.toLocaleString()} pts / mo`
+    ),
+  },
+  {
+    label: isZh ? '站内域名原生边缘托管 (llms.txt / robots)' : 'Edge-Hosted GEO Assets',
+    values: unifiedTiers.map((t) =>
+      t.geoTier.maxHostedDomains < 0
+        ? isZh ? '不限站内域名' : 'Unlimited domains'
+        : t.geoTier.maxHostedDomains === 0
+        ? isZh ? '支持导出自部署' : 'Export & self-host'
+        : isZh ? `最多 ${t.geoTier.maxHostedDomains} 个域名` : `Up to ${t.geoTier.maxHostedDomains} domains`
+    ),
+  },
+  {
+    label: isZh ? '国内外双通道主动推送' : 'IndexNow & Baidu Push',
+    values: unifiedTiers.map((t) => {
+      if (t.geoTier.allowIndexNow && t.geoTier.allowBaiduPush) {
+        return isZh ? 'IndexNow + 百度推送' : 'IndexNow + Baidu Push';
+      }
+      if (t.geoTier.allowIndexNow) {
+        return 'IndexNow';
+      }
+      return isZh ? '—' : '—';
+    }),
+  },
+  {
+    label: isZh ? '边缘 SSL、隐私保护与技术支持' : 'Edge SSL, Guard & Support',
+    values: [
+      isZh ? '自动 SSL · 社区支持' : 'Auto SSL · Community',
+      isZh ? '自动 SSL · 优先工单' : 'Auto SSL · Priority',
+      isZh ? '自动 SSL · 专属 SLA 优先' : 'Auto SSL · Dedicated SLA',
+    ],
+  },
+];
+---
+
+<section class="border-b border-border bg-surface">
+  <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8 text-center space-y-3">
+    <p class="font-mono text-xs tracking-wider text-primary font-semibold">
+      {isZh ? `统一会员方案 · 结算币种：人民币 (${localeCurrency.symbol} ${localeCurrency.code})` : `Unified Membership · Currency: ${localeCurrency.code} (${localeCurrency.symbol})`}
+    </p>
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-text-main [text-wrap:balance]">
+      {c.pricingPageTitle}
+    </h1>
+    <p class="mx-auto max-w-2xl text-sm sm:text-base text-text-muted leading-relaxed">
+      {c.pricingPageSubtitle}
+    </p>
+    <div class="pt-1 flex flex-wrap items-center justify-center gap-4 text-xs text-text-muted">
+      <span>{isZh ? '域名配额 + GEO 积分一站融合' : 'Subdomain DNS + GEO Points unified'}</span>
+      <span aria-hidden="true">·</span>
+      <span>{isZh ? '按需可随时加购永不过期积分包' : 'Optional non-expiring credit packs'}</span>
+      <span aria-hidden="true">·</span>
+      <a href={localizedPath('/help/geo-plans-and-points', lang)} class="text-primary font-medium hover:underline">
+        {isZh ? '了解双池积分规则 →' : 'Read points & billing guide →'}
+      </a>
+    </div>
+  </div>
+</section>
+
+<section
+  class="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8 space-y-14"
+  id="unified-pricing-root"
+  data-lang={lang}
+>
+  <!-- Unified 3-Tier Membership Cards -->
+  <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    {unifiedTiers.map((item) => {
+      const isHighlight = item.id === 'pro';
+      const isCurrent = Boolean(user) && currentTier === item.id;
+      const periodText =
+        item.price.amount === 0
+          ? isZh ? '/ 永久免费' : '/ forever'
+          : isZh ? '/ 月' : '/ mo';
+      return (
+        <div
+          class={`flex flex-col justify-between rounded-xl border p-7 space-y-6 ${
+            isHighlight
+              ? 'border-2 border-primary bg-surface'
+              : 'border-border bg-surface'
+          }`}
+        >
+          <div class="space-y-4">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-lg font-bold text-text-main">{item.name}</h2>
+                {item.badge && (
+                  <span class="text-xs font-semibold text-primary whitespace-nowrap">
+                    {item.badge}
+                  </span>
+                )}
+              </div>
+              <p class="text-xs text-text-muted">{item.audience}</p>
+            </div>
+
+            <div class="flex items-baseline gap-1.5 pt-1">
+              <span
+                class="font-mono text-4xl font-bold tabular-nums text-text-main"
+                data-tier-price={item.id}
+              >
+                {item.price.formatted}
+              </span>
+              <span class="text-sm text-text-muted">{periodText}</span>
+            </div>
+
+            <p class="text-sm text-text-muted leading-relaxed">{item.description}</p>
+
+            <!-- Unified Capability Highlights -->
+            <div class="border-t border-border pt-5 space-y-3 text-sm">
+              <div class="text-xs font-semibold text-text-main">
+                {isZh ? '域名与边缘 DNS 权益' : 'Domain & Edge DNS'}
+              </div>
+              <ul class="space-y-2 text-xs text-text-muted">
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">check</span>
+                  <span>
+                    {item.plan.maxDomainsPerUser < 0
+                      ? isZh ? '无限数量二级域名配额' : 'Unlimited subdomains'
+                      : isZh ? `最多 ${item.plan.maxDomainsPerUser} 个二级域名` : `Up to ${item.plan.maxDomainsPerUser} subdomains`}
+                  </span>
+                </li>
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">check</span>
+                  <span class="font-mono">{item.plan.allowedRecordTypes.join(' · ')}</span>
+                </li>
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">check</span>
+                  <span>
+                    {item.id === 'free'
+                      ? isZh ? '自动 Edge HTTPS 与边缘 302 跳转' : 'Automatic Edge HTTPS & 302 Redirects'
+                      : isZh ? 'GitHub / Vercel 一键预设 + 隐私与 DDoS 防护' : 'One-click hosting presets + Edge Guard'}
+                  </span>
+                </li>
+              </ul>
+
+              <div class="border-t border-border/70 pt-3 text-xs font-semibold text-text-main">
+                {isZh ? 'GEO / SEO 优化权益' : 'GEO / SEO Optimization'}
+              </div>
+              <ul class="space-y-2 text-xs text-text-muted">
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-success" aria-hidden="true">check</span>
+                  <span class="font-mono tabular-nums">
+                    {item.id === 'free'
+                      ? isZh
+                        ? `注册赠 ${geoCfg.freeSignupBonus} + 月领 ${geoCfg.freeMonthlyGrant} 积分`
+                        : `${geoCfg.freeSignupBonus} signup + ${geoCfg.freeMonthlyGrant}/mo free pts`
+                      : isZh
+                      ? `每月赠送 ${item.geoTier.monthlyPointsGrant.toLocaleString()} GEO 积分`
+                      : `${item.geoTier.monthlyPointsGrant.toLocaleString()} GEO pts / month`}
+                  </span>
+                </li>
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-success" aria-hidden="true">check</span>
+                  <span>
+                    {item.geoTier.maxHostedDomains < 0
+                      ? isZh ? '无限站内域名原生边缘托管 (llms.txt / robots)' : 'Unlimited edge-hosted GEO assets'
+                      : item.geoTier.maxHostedDomains === 0
+                      ? isZh ? '支持全量资产生成与一键导出自部署' : 'Full asset generation & manual export'
+                      : isZh ? `支持 ${item.geoTier.maxHostedDomains} 个站内域名原生边缘托管` : `Up to ${item.geoTier.maxHostedDomains} edge-hosted domains`}
+                  </span>
+                </li>
+                <li class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-[16px] text-success" aria-hidden="true">check</span>
+                  <span>
+                    {item.geoTier.allowIndexNow || item.geoTier.allowBaiduPush
+                      ? isZh ? '10 引擎监测 + IndexNow & 百度双通道推送' : '10-engine monitor + IndexNow & Baidu push'
+                      : isZh ? '10 引擎基线评测 + 优化前后提排对比' : '10-engine audit + Before/After lift tracking'}
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {isCurrent ? (
+            <div class="inline-flex h-10 w-full items-center justify-center rounded-lg bg-success/15 px-4 text-sm font-semibold text-success whitespace-nowrap">
+              {isZh ? `当前所在等级（${item.name}）` : `Current Plan (${item.name})`}
+            </div>
+          ) : item.id === 'free' ? (
+            <a
+              href={user ? '/dashboard/geo' : localizedPath('/geo-studio', lang)}
+              class="inline-flex h-10 w-full items-center justify-center rounded-lg border border-border bg-background px-4 text-sm font-semibold text-text-main hover:border-primary hover:text-primary transition whitespace-nowrap"
+            >
+              {isZh ? '免费开始体验' : 'Start Free Now'}
+            </a>
+          ) : (
+            <button
+              type="button"
+              data-pricing-tier={item.id}
+              data-tier-label={item.name}
+              data-tier-price-text={`${item.price.formatted}${periodText}`}
+              data-is-logged-in={user ? 'true' : 'false'}
+              class={`inline-flex h-10 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold transition whitespace-nowrap ${
+                isHighlight
+                  ? 'bg-primary text-white hover:opacity-95'
+                  : 'border border-border bg-background text-text-main hover:border-primary hover:text-primary'
+              }`}
+            >
+              {isZh ? `立即开通 ${item.name}` : `Subscribe to ${item.name}`}
+            </button>
+          )}
+        </div>
+      );
+    })}
+  </div>
+
+  <!-- Unified 3-Tier Comparison Matrix -->
+  <div class="space-y-4">
+    <div>
+      <h2 class="text-xl font-bold text-text-main">
+        {isZh ? '三档融合方案能力对比' : 'Unified Plan Capability Matrix'}
+      </h2>
+      <p class="mt-1 text-xs text-text-muted">
+        {isZh
+          ? '一份会员同时涵盖二级域名解析与国内外 GEO / SEO 优化能力，无需重复订阅。'
+          : 'One membership covers both Edge DNS quotas and Global + China GEO/SEO optimization.'}
+      </p>
+    </div>
+    <div class="overflow-x-auto rounded-xl border border-border bg-surface">
+      <table class="w-full text-left text-sm">
+        <thead class="border-b border-border bg-background/70 text-xs text-text-muted">
+          <tr>
+            <th class="px-5 py-3.5 font-semibold">{isZh ? '能力维度' : 'Capability'}</th>
+            {unifiedTiers.map((t) => (
+              <th class={`px-5 py-3.5 font-semibold whitespace-nowrap ${t.id === 'pro' ? 'text-primary' : 'text-text-main'}`}>
+                {t.name} ({t.price.formatted})
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+          {comparisonRows.map((row) => (
+            <tr>
+              <td class="px-5 py-3.5 font-medium text-text-main">{row.label}</td>
+              {row.values.map((val, idx) => (
+                <td class={`px-5 py-3.5 font-mono text-xs tabular-nums ${idx === 1 ? 'font-semibold text-text-main' : 'text-text-muted'}`}>
+                  {val}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Optional Pay-As-You-Go Permanent Credit Packs + Collapsible Action Points Transparency -->
+  <div class="space-y-6 border-t border-border pt-10" id="credit-packs">
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div class="space-y-1">
+        <h2 class="text-xl font-bold text-text-main">
+          {isZh ? '按需永久积分加油包（永不过期）' : 'Pay-As-You-Go Permanent Credit Packs'}
+        </h2>
+        <p class="text-sm text-text-muted">
+          {isZh
+            ? '无需升级订阅，随时按需加购；周期积分优先扣减，永久积分永不清零。'
+            : 'No subscription upgrade needed. Monthly points are spent first; permanent pack points never expire.'}
+        </p>
+      </div>
+      <a
+        href={user ? '/dashboard/credits' : localizedPath('/help/geo-plans-and-points', lang)}
+        class="text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+      >
+        {user
+          ? isZh ? '查看我的积分账本 →' : 'Open My Credits Ledger →'
+          : isZh ? '查看积分规则说明 →' : 'Read Points Guide →'}
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
+      {geoCfg.creditPacks.map((pack) => {
+        const packPrice = resolveLocalizedPrice(pack, lang);
+        const per100 = ((packPrice.amount / Math.max(1, pack.points)) * 100).toFixed(2);
+        return (
+          <div class="rounded-xl border border-border bg-surface p-6 flex flex-col justify-between space-y-4">
+            <div class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-text-main">{isZh ? pack.nameZh : pack.nameEn}</h3>
+                {(pack.badgeZh || pack.badgeEn) && (
+                  <span class="text-xs font-semibold text-success">
+                    {isZh ? pack.badgeZh : pack.badgeEn}
+                  </span>
+                )}
+              </div>
+              <div class="flex items-baseline justify-between gap-2 pt-1">
+                <div class="font-mono text-2xl font-bold tabular-nums text-primary">
+                  +{pack.points.toLocaleString()} <span class="text-xs font-normal text-text-muted">{isZh ? '积分' : 'pts'}</span>
+                </div>
+                <div class="font-mono text-xl font-bold tabular-nums text-text-main">
+                  {packPrice.formatted}
+                </div>
+              </div>
+              <p class="font-mono text-xs text-text-muted tabular-nums">
+                {isZh
+                  ? `折合 ${packPrice.symbol}${per100} / 100 积分 · 永不过期`
+                  : `${packPrice.symbol}${per100} per 100 pts · Never expires`}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-pricing-geo-pack={pack.id}
+              data-pack-label={isZh ? pack.nameZh : pack.nameEn}
+              data-pack-price-text={`${packPrice.formatted} ${packPrice.currency}`}
+              data-is-logged-in={user ? 'true' : 'false'}
+              class="inline-flex h-9 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-4 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+            >
+              {isZh ? `购入加油包 (${packPrice.formatted})` : `Buy Pack (${packPrice.formatted})`}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+
+    <!-- Collapsible Action Points Cost Schedule (Transparent when inspected, never cluttering marketing) -->
+    <details class="group rounded-xl border border-border bg-surface">
+      <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-6 py-4 text-sm font-semibold text-text-main">
+        <span>
+          {isZh ? '展开查看各 GEO / SEO 动作单次积分消耗明细' : 'View transparent per-action GEO/SEO points schedule'}
+        </span>
+        <span class="material-symbols-outlined text-[18px] text-text-muted group-open:rotate-180 transition" aria-hidden="true">
+          expand_more
+        </span>
+      </summary>
+      <div class="border-t border-border px-6 py-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {geoActionKeys.map((k) => (
+            <div class="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-4 py-3 text-xs">
+              <div class="min-w-0">
+                <div class="font-medium text-text-main truncate">
+                  {isZh ? GEO_ACTION_META[k].labelZh : GEO_ACTION_META[k].labelEn}
+                </div>
+                <div class="text-[11px] text-text-muted truncate mt-0.5">
+                  {isZh ? GEO_ACTION_META[k].descriptionZh : GEO_ACTION_META[k].descriptionEn}
+                </div>
+              </div>
+              <span class="font-mono font-bold tabular-nums text-primary shrink-0">
+                {geoCfg.actionCosts[k]} {isZh ? '积分' : 'pts'}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- Pricing FAQ -->
+  <div class="space-y-4">
+    <h2 class="text-xl font-bold text-text-main">
+      {isZh ? '套餐与计费常见问题' : 'Billing & Membership FAQ'}
+    </h2>
+    <div class="divide-y divide-border rounded-xl border border-border bg-surface">
+      {faqs.map((faq) => (
+        <details class="group p-5">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-text-main">
+            <span>{faq.q}</span>
+            <span class="material-symbols-outlined text-[18px] text-text-muted group-open:rotate-180 transition" aria-hidden="true">expand_more</span>
+          </summary>
+          <p class="mt-3 text-sm text-text-muted leading-relaxed">{faq.a}</p>
+        </details>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  import { apiFetch, confirmDialog, navigateWithPreviewSession, openAuthDialog, setButtonLoading, showToast } from '../../scripts/ui';
+
+  const root = document.getElementById('unified-pricing-root');
+  const pageLang = root?.getAttribute('data-lang') === 'en' ? 'en' : 'zh';
+  const isZh = pageLang === 'zh';
+
+  // Unified 3-Tier Membership Upgrade
+  document.querySelectorAll<HTMLButtonElement>('[data-pricing-tier]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const tierId = btn.getAttribute('data-pricing-tier') || 'pro';
+      const label = btn.getAttribute('data-tier-label') || tierId;
+      const priceText = btn.getAttribute('data-tier-price-text') || '';
+
+      if (btn.getAttribute('data-is-logged-in') !== 'true') {
+        openAuthDialog('/pricing');
+        return;
+      }
+
+      const ok = await confirmDialog({
+        title: isZh ? `确认开通 ${label}` : `Confirm ${label} Subscription`,
+        message: isZh
+          ? `将以 ${priceText} 开通「${label}」，同步生效二级域名配额、完整 DNS 权限与对应月度 GEO 积分。`
+          : `Subscribe to ${label} (${priceText}) to activate subdomain quotas, full DNS records, and monthly GEO points immediately.`,
+        confirmLabel: isZh ? '确认开通' : 'Confirm Subscription',
+      });
+      if (!ok) return;
+
+      setButtonLoading(btn, true, isZh ? '开通中...' : 'Activating...');
+      try {
+        await apiFetch('/api/geo/credits', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'upgrade_tier', tierId, lang: pageLang }),
+        });
+        showToast(
+          isZh ? `已成功开通 ${label}，域名与 GEO 权益已同步生效！` : `${label} activated! Domain & GEO entitlements are live.`,
+          'success'
+        );
+        setTimeout(() => navigateWithPreviewSession('/dashboard/credits'), 500);
+      } catch (err: any) {
+        showToast(err?.message || (isZh ? '开通失败' : 'Activation failed'), 'error');
+        setButtonLoading(btn, false);
+      }
+    });
+  });
+
+  // Permanent Credit Pack Purchase
+  document.querySelectorAll<HTMLButtonElement>('[data-pricing-geo-pack]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (btn.getAttribute('data-is-logged-in') !== 'true') {
+        openAuthDialog('/pricing#credit-packs');
+        return;
+      }
+      const packId = btn.getAttribute('data-pricing-geo-pack') || '';
+      const label = btn.getAttribute('data-pack-label') || '';
+      const priceText = btn.getAttribute('data-pack-price-text') || '';
+
+      const ok = await confirmDialog({
+        title: isZh ? `确认购入 ${label}` : `Purchase ${label}`,
+        message: isZh
+          ? `将以 ${priceText} 购入永久积分加油包，永不过期并立即充入您的账户。`
+          : `Purchase permanent points pack for ${priceText}. Credits never expire and are credited immediately.`,
+        confirmLabel: isZh ? '确认购入' : 'Confirm Purchase',
+      });
+      if (!ok) return;
+
+      setButtonLoading(btn, true, isZh ? '处理中...' : 'Processing...');
+      try {
+        await apiFetch('/api/geo/credits', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'buy_pack', packId, lang: pageLang }),
+        });
+        showToast(isZh ? '永久积分加油包已到账！' : 'Permanent credit pack added!', 'success');
+        setTimeout(() => navigateWithPreviewSession('/dashboard/credits'), 500);
+      } catch (err: any) {
+        showToast(err?.message || (isZh ? '购入失败' : 'Purchase failed'), 'error');
+        setButtonLoading(btn, false);
+      }
+    });
+  });
+</script>

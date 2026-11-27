@@ -1,1 +1,0 @@
-// Deprecated. Please use pages/DomainRegistration.tsx instead.

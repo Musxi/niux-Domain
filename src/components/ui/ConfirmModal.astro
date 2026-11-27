@@ -1,0 +1,52 @@
+---
+import Button from './Button.astro';
+
+export interface Props {
+  lang?: 'zh' | 'en';
+}
+
+const { lang = 'zh' } = Astro.props;
+---
+
+<div
+  id="niux-confirm-dialog"
+  role="alertdialog"
+  aria-modal="true"
+  aria-labelledby="niux-confirm-title"
+  aria-describedby="niux-confirm-message"
+  aria-hidden="true"
+  data-modal-backdrop
+  data-ui-modal
+  data-dirty-guard="false"
+  tabindex="-1"
+  class="fixed inset-0 z-[105] hidden items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+>
+  <div
+    data-modal-panel
+    class="w-full max-w-md overflow-hidden rounded-xl border border-border bg-surface text-text-main shadow-2xl"
+  >
+    <div class="flex items-start gap-3.5 p-6">
+      <span
+        data-confirm-icon
+        aria-hidden="true"
+        class="material-symbols-outlined mt-0.5 text-[22px] text-primary shrink-0"
+      >
+        help
+      </span>
+      <div class="min-w-0 space-y-2">
+        <h3 id="niux-confirm-title" data-confirm-title class="text-base font-semibold text-text-main leading-snug">
+          {lang === 'zh' ? '确认操作' : 'Confirm action'}
+        </h3>
+        <p id="niux-confirm-message" data-confirm-message class="text-sm text-text-muted leading-relaxed"></p>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-3 border-t border-border bg-background/60 px-6 py-3.5">
+      <Button variant="secondary" size="md" type="button" data-confirm-cancel>
+        {lang === 'zh' ? '取消' : 'Cancel'}
+      </Button>
+      <Button variant="primary" size="md" type="button" data-confirm-ok>
+        {lang === 'zh' ? '确认' : 'Confirm'}
+      </Button>
+    </div>
+  </div>
+</div>

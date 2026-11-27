@@ -1,0 +1,276 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const rawDomain = decodeURIComponent(Astro.params.domain || '').trim().toLowerCase();
+const [config, zones, check] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.checkDomainAvailability(Astro.locals.env, rawDomain),
+]);
+
+const user = Astro.locals.user;
+const isManual = check.approvalPolicy === 'manual' && user?.role !== 'admin';
+const price = check.domain?.salePrice ?? 0;
+const plan = config.plans[user?.plan || 'free'];
+const allowedTypes = user?.role === 'admin'
+  ? ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS']
+  : plan.allowedRecordTypes;
+---
+
+<BaseLayout
+  title={`注册 ${check.fullAddress}`}
+  description={`配置并注册您的专属二级域名 ${check.fullAddress}`}
+  lang="zh"
+  config={config}
+  zones={zones}
+  user={user}
+  noindex={true}
+  includeHreflang={false}
+>
+  <section class="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8 space-y-6">
+    <nav class="flex items-center gap-2 text-xs text-text-muted">
+      <a href="/" class="hover:text-text-main">首页</a>
+      <span>/</span>
+      <span>域名注册向导</span>
+      <span>/</span>
+      <span class="font-mono text-text-main">{check.fullAddress}</span>
+    </nav>
+
+    <div class="rounded-xl border border-border bg-surface p-6 sm:p-8 space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-5">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h1 class="font-mono text-2xl font-bold text-text-main">{check.fullAddress}</h1>
+            <span class={`text-xs font-semibold ${check.available ? 'text-success' : 'text-error'}`}>
+              · {check.available ? '可注册' : '不可用'}
+            </span>
+          </div>
+          <p class="mt-1 text-xs text-text-muted">
+            {isManual
+              ? '该后缀已启用人工审核机制，提交后初始 DNS 将安全暂存为暂停快照，审核通过即自动生效。'
+              : '该后缀支持即时自动通过并自动同步至全球边缘 DNS。'}
+          </p>
+        </div>
+        <div class="font-mono text-xl font-bold tabular-nums text-text-main">
+          {price > 0 ? `$${price} USD` : '免费开通'}
+        </div>
+      </div>
+
+      {!check.available ? (
+        <div class="space-y-4">
+          <Alert variant="error" title="当前域名暂不可注册">
+            {check.reason || '该域名已被注册或属于平台保留词。'}
+          </Alert>
+          <Button variant="primary" size="sm" href="/">
+            返回重新查询
+          </Button>
+        </div>
+      ) : !user ? (
+        <div class="rounded-lg border border-border bg-background/60 p-6 text-center space-y-4">
+          <p class="text-sm text-text-muted">
+            请先登录账号，以将 <span class="font-mono font-semibold text-text-main">{check.fullAddress}</span> 绑定到您的名下。
+          </p>
+          <Button variant="primary" size="md" type="button" data-action="open-auth">
+            登录并继续注册
+          </Button>
+        </div>
+      ) : (
+        <form id="register-wizard-form" class="space-y-6">
+          <input type="hidden" name="domainName" value={check.fullAddress} />
+          <input type="hidden" name="paymentAmount" value={price} />
+
+          <Alert variant="error" hidden id="register-form-error" />
+
+          {isManual && (
+            <Alert variant="warning" title="人工审核提示">
+              提交申请后状态为「待审核 (pending_verification)」。管理员审核通过后将自动推送下方初始 DNS 记录，无需重复配置。
+            </Alert>
+          )}
+
+          <!-- Step 1: Registrant Info -->
+          <div class="space-y-3">
+            <div class="flex items-center gap-2 text-sm font-semibold text-text-main">
+              <span class="flex h-6 w-6 items-center justify-center rounded bg-primary/10 font-mono text-xs text-primary">1</span>
+              <span>注册人联系信息</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="reg-name" class="block text-xs font-medium text-text-muted mb-1">姓名 / 团队名</label>
+                <input
+                  id="reg-name"
+                  name="registrantName"
+                  required
+                  value={user.name}
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div>
+                <label for="reg-email" class="block text-xs font-medium text-text-muted mb-1">联系邮箱</label>
+                <input
+                  id="reg-email"
+                  name="registrantEmail"
+                  type="email"
+                  required
+                  value={user.email}
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2: Initial DNS / Redirect -->
+          <div class="space-y-3 border-t border-border pt-5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2 text-sm font-semibold text-text-main">
+                <span class="flex h-6 w-6 items-center justify-center rounded bg-primary/10 font-mono text-xs text-primary">2</span>
+                <span>初始解析配置</span>
+              </div>
+              <span class="font-mono text-[11px] text-text-muted">
+                当前套餐允许：{allowedTypes.join(' / ')}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label for="reg-record-type" class="block text-xs font-medium text-text-muted mb-1">记录类型</label>
+                <select
+                  id="reg-record-type"
+                  name="initialRecordType"
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                >
+                  {allowedTypes.map((rt) => (
+                    <option value={rt}>{rt === 'REDIRECT' ? 'REDIRECT (边缘302跳转)' : rt}</option>
+                  ))}
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label for="reg-record-value" class="block text-xs font-medium text-text-muted mb-1">解析目标值</label>
+                <input
+                  id="reg-record-value"
+                  name="initialRecordValue"
+                  required
+                  value="https://github.com"
+                  placeholder="https://github.com/yourname 或 cname.vercel-dns.com"
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 3: Verification & Checkout -->
+          <div class="space-y-3 border-t border-border pt-5">
+            <div class="flex items-center gap-2 text-sm font-semibold text-text-main">
+              <span class="flex h-6 w-6 items-center justify-center rounded bg-primary/10 font-mono text-xs text-primary">3</span>
+              <span>风控确认与提交</span>
+            </div>
+
+            {config.security.captcha.enabled && (
+              <div class="rounded-lg border border-border bg-background p-4 space-y-2">
+                <div class="text-xs font-semibold text-text-main">
+                  人机安全验证 ({config.security.captcha.provider === 'hcaptcha' ? 'hCaptcha' : 'Cloudflare Turnstile'})
+                </div>
+                <label class="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+                  <input id="captcha-preview-check" type="checkbox" required class="rounded border-border" />
+                  <span>我确认本次为合法个人/开发者站点注册（预览模式校验）</span>
+                </label>
+              </div>
+            )}
+
+            <div class="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3 text-sm">
+              <span class="text-text-muted">应付金额</span>
+              <span class="font-mono font-bold tabular-nums text-text-main">
+                {price > 0 ? `$${price}.00 USD（模拟支付）` : '$0.00 USD（永久免费）'}
+              </span>
+            </div>
+          </div>
+
+          <FormActionBar
+            submitLabel={isManual ? '提交注册审核' : price > 0 ? '确认支付并开通' : '立即免费开通'}
+            cancelLabel="取消"
+            submitId="register-submit-btn"
+            cancelHref="/"
+            cancelAction="cancel"
+            showDirtyHint={true}
+            dirtyHintText="有未提交的注册配置"
+          />
+        </form>
+      )}
+    </div>
+  </section>
+</BaseLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const typeSel = document.getElementById('reg-record-type') as HTMLSelectElement | null;
+  const valInput = document.getElementById('reg-record-value') as HTMLInputElement | null;
+  const form = document.getElementById('register-wizard-form') as HTMLFormElement | null;
+  const submitBtn = document.getElementById('register-submit-btn') as HTMLButtonElement | null;
+  const guard = attachFormGuard(form, { resetToast: '' });
+
+  typeSel?.addEventListener('change', () => {
+    if (!valInput) return;
+    const t = typeSel.value;
+    if (t === 'REDIRECT') valInput.value = 'https://github.com';
+    else if (t === 'CNAME') valInput.value = 'cname.vercel-dns.com';
+    else if (t === 'A') valInput.value = '76.76.21.21';
+    else if (t === 'TXT') valInput.value = 'v=spf1 include:_spf.mx.cloudflare.net ~all';
+    else if (t === 'MX') valInput.value = '10 mail.example.com';
+    else valInput.value = 'ns1.example.com';
+    guard?.sync();
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!submitBtn) return;
+    hideInlineAlert('register-form-error');
+    const fd = new FormData(form);
+    setButtonLoading(submitBtn, true, '正在处理...');
+
+    try {
+      const res = await apiFetch<{ domainId: string; registration: { status: string } }>(
+        '/api/domains/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            domainName: String(fd.get('domainName') || ''),
+            registrantName: String(fd.get('registrantName') || ''),
+            registrantEmail: String(fd.get('registrantEmail') || ''),
+            initialRecordType: String(fd.get('initialRecordType') || 'REDIRECT'),
+            initialRecordValue: String(fd.get('initialRecordValue') || ''),
+            paymentAmount: Number(fd.get('paymentAmount') || 0),
+            isPaid: Number(fd.get('paymentAmount') || 0) > 0,
+            captchaToken: 'preview_ok',
+          }),
+        }
+      );
+
+      guard?.commit();
+      if (res.registration?.status === 'pending_verification') {
+        showToast('申请已提交，正在等待管理员审核。', 'info');
+        void navigateWithPreviewSession('/dashboard', { skipDirtyCheck: true });
+      } else {
+        showToast('域名开通成功，正在跳转 DNS 管理台...', 'success');
+        void navigateWithPreviewSession(`/settings/${encodeURIComponent(res.domainId)}`, {
+          skipDirtyCheck: true,
+        });
+      }
+    } catch (err: any) {
+      showInlineAlert('register-form-error', err?.message || '注册失败，请检查解析目标后重试');
+      showToast(err?.message || '注册失败', 'error');
+      setButtonLoading(submitBtn, false);
+    }
+  });
+</script>

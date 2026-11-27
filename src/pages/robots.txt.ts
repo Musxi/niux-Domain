@@ -1,0 +1,63 @@
+import type { APIRoute } from 'astro';
+
+export const GET: APIRoute = async ({ locals }) => {
+  const origin = locals.origin.replace(/\/+$/, '');
+  const body = [
+    '# NIUX Multi-Suffix Subdomain & Edge DNS Platform',
+    '# Explicitly welcoming search engines and AI citation crawlers to public pages',
+    '',
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /admin/',
+    'Disallow: /dashboard',
+    'Disallow: /settings',
+    'Disallow: /settings/',
+    'Disallow: /register',
+    'Disallow: /register/',
+    'Disallow: /api/',
+    '',
+    'User-agent: OAI-SearchBot',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /dashboard',
+    'Disallow: /settings',
+    'Disallow: /register',
+    'Disallow: /api/',
+    '',
+    'User-agent: GPTBot',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /dashboard',
+    'Disallow: /settings',
+    'Disallow: /register',
+    'Disallow: /api/',
+    '',
+    'User-agent: ClaudeBot',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /dashboard',
+    'Disallow: /settings',
+    'Disallow: /register',
+    'Disallow: /api/',
+    '',
+    'User-agent: PerplexityBot',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /dashboard',
+    'Disallow: /settings',
+    'Disallow: /register',
+    'Disallow: /api/',
+    '',
+    `Sitemap: ${origin}/sitemap.xml`,
+    `# AI Knowledge Index: ${origin}/llms.txt`,
+  ].join('\n');
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600',
+    },
+  });
+};

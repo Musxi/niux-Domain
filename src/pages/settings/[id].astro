@@ -1,0 +1,438 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const id = decodeURIComponent(Astro.params.id || '');
+const user = Astro.locals.user;
+
+const [config, zones, domain] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getDomainByIdOrAddress(Astro.locals.env, id),
+]);
+
+const canAccess = Boolean(user && domain && (user.role === 'admin' || domain.ownerId === user.id));
+const [records, registrations] = canAccess && domain
+  ? await Promise.all([
+      ServerStore.getDomainRecords(Astro.locals.env, domain.id),
+      ServerStore.getRegistrations(Astro.locals.env),
+    ])
+  : [[], []];
+
+const reg = domain
+  ? registrations.find((r) => r.domainId === domain.id || r.domainName.toLowerCase() === domain.fullAddress.toLowerCase())
+  : undefined;
+
+const regStatus = reg?.status || 'active';
+const isLockedForUser = Boolean(
+  user && user.role !== 'admin' && (regStatus === 'suspended' || regStatus === 'pending_verification')
+);
+const allowedTypes =
+  user?.role === 'admin'
+    ? ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS']
+    : config.plans[user?.plan || 'free'].allowedRecordTypes;
+
+const presets = [
+  { label: 'GitHub Pages', type: 'CNAME', host: '@', value: 'yourname.github.io', proxied: false },
+  { label: 'Vercel', type: 'CNAME', host: '@', value: 'cname.vercel-dns.com', proxied: false },
+  { label: 'Cloudflare Pages', type: 'CNAME', host: '@', value: 'project.pages.dev', proxied: true },
+  { label: 'Edge 302 跳转', type: 'REDIRECT', host: '@', value: 'https://github.com', proxied: false },
+  { label: 'SPF TXT', type: 'TXT', host: '@', value: 'v=spf1 include:_spf.mx.cloudflare.net ~all', proxied: false },
+];
+---
+
+<BaseLayout
+  title={domain ? `${domain.fullAddress} DNS 设置` : 'DNS 设置'}
+  description="配置与同步全球边缘 DNS 解析记录"
+  lang="zh"
+  config={config}
+  zones={zones}
+  user={user}
+  noindex={true}
+  includeHreflang={false}
+>
+  <section class="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
+    <nav class="flex items-center gap-2 text-xs text-text-muted">
+      <a href="/dashboard" class="hover:text-text-main">我的域名</a>
+      <span>/</span>
+      <span class="font-mono text-text-main">{domain?.fullAddress || id}</span>
+    </nav>
+
+    {!user ? (
+      <div class="rounded-xl border border-border bg-surface p-8 text-center space-y-4">
+        <p class="text-sm text-text-muted">请登录后管理域名 DNS 解析记录。</p>
+        <Button variant="primary" size="md" type="button" data-action="open-auth">
+          立即登录
+        </Button>
+      </div>
+    ) : !domain || !canAccess ? (
+      <div class="space-y-4">
+        <Alert variant="error" title="无法访问该域名">
+          您无权访问该域名或域名记录不存在。
+        </Alert>
+        <Button variant="secondary" size="sm" href="/dashboard">
+          返回我的域名
+        </Button>
+      </div>
+    ) : (
+      <>
+        <!-- Domain Header -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-border bg-surface p-6">
+          <div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h1 class="font-mono text-2xl font-bold text-text-main">{domain.fullAddress}</h1>
+              {regStatus === 'active' && (
+                <span class="text-xs font-semibold text-success">· 运行中</span>
+              )}
+              {regStatus === 'pending_verification' && (
+                <span class="text-xs font-semibold text-warning">· 待人工审核</span>
+              )}
+              {regStatus === 'suspended' && (
+                <span class="text-xs font-semibold text-error">· 已挂起停用</span>
+              )}
+            </div>
+            <p class="mt-1 text-xs text-text-muted">
+              支持多记录全球边缘 DNS 同步与毫秒级 302 转发。当前套餐可用记录：{allowedTypes.join(', ')}
+            </p>
+          </div>
+          <Button variant="secondary" size="sm" href="/dashboard" icon="arrow_back">
+            返回域名列表
+          </Button>
+        </div>
+
+        <!-- Lockout Status Alerts -->
+        {regStatus === 'suspended' && (
+          <Alert variant="error" title="该域名已被管理员挂起，线上解析与跳转已自动暂停">
+            挂起原因：{reg?.suspendReason || '违反平台使用条款'}。历史 DNS 记录快照已完整保留，管理员解封后可一键自动恢复。
+          </Alert>
+        )}
+
+        {regStatus === 'pending_verification' && (
+          <Alert variant="warning" title="域名正在等待管理员人工审核">
+            您的初始解析配置已保存为暂停快照，审核通过后系统将自动推送至全球边缘节点生效。
+          </Alert>
+        )}
+
+        <!-- One-Click DNS Presets + Add/Edit Record Form -->
+        <div class="rounded-xl border border-border bg-surface p-6 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 id="dns-form-heading" class="text-base font-semibold text-text-main">添加 / 更新 DNS 记录</h2>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs text-text-muted mr-1">一键预设：</span>
+              {presets.map((p) => {
+                const enabled = allowedTypes.includes(p.type as any);
+                return (
+                  <button
+                    type="button"
+                    disabled={!enabled || isLockedForUser}
+                    data-dns-preset={JSON.stringify(p)}
+                    class="h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-text-main hover:border-primary hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <Alert variant="info" hidden id="dns-edit-banner" title="正在编辑已有 DNS 记录" />
+          <Alert variant="error" hidden id="dns-form-error" />
+
+          <form id="dns-record-form" class="space-y-4">
+            <input type="hidden" name="domainId" value={domain.id} />
+            <input type="hidden" id="dns-rec-id" name="id" value="" />
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div class="sm:col-span-2">
+                <label for="dns-type" class="block text-xs font-medium text-text-muted mb-1">类型</label>
+                <select
+                  id="dns-type"
+                  name="recordType"
+                  disabled={isLockedForUser}
+                  class="h-10 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                >
+                  {allowedTypes.map((rt) => (
+                    <option value={rt}>{rt}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div class="sm:col-span-2">
+                <label for="dns-host" class="block text-xs font-medium text-text-muted mb-1">主机记录 (Host)</label>
+                <input
+                  id="dns-host"
+                  name="host"
+                  value="@"
+                  disabled={isLockedForUser}
+                  placeholder="@ 或 www"
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                />
+              </div>
+
+              <div class="sm:col-span-5">
+                <label for="dns-value" class="block text-xs font-medium text-text-muted mb-1">解析值 (Target)</label>
+                <input
+                  id="dns-value"
+                  name="value"
+                  required
+                  disabled={isLockedForUser}
+                  placeholder="https://... 或 IP / 主机名"
+                  class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                />
+              </div>
+
+              <div class="sm:col-span-2">
+                <label for="dns-ttl" class="block text-xs font-medium text-text-muted mb-1">TTL</label>
+                <select
+                  id="dns-ttl"
+                  name="ttl"
+                  disabled={isLockedForUser}
+                  class="h-10 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+                >
+                  <option value="1">Auto</option>
+                  <option value="300" selected>300s (5m)</option>
+                  <option value="3600">3600s (1h)</option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-1 flex h-10 items-center">
+                <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer whitespace-nowrap">
+                  <input id="dns-proxied" name="proxied" type="checkbox" disabled={isLockedForUser} />
+                  <span>代理</span>
+                </label>
+              </div>
+            </div>
+
+            <FormActionBar
+              submitLabel="保存同步"
+              cancelLabel="取消 / 重置"
+              submitId="dns-submit-btn"
+              cancelId="dns-reset-btn"
+              cancelAction="reset"
+              cancelDisabledInitially={true}
+              showDirtyHint={true}
+              dirtyHintText="有未保存的 DNS 记录修改"
+              disabled={isLockedForUser}
+            />
+          </form>
+        </div>
+
+        <!-- Existing DNS Records Table -->
+        <div class="rounded-xl border border-border bg-surface overflow-hidden">
+          <div class="border-b border-border px-6 py-4 flex items-center justify-between">
+            <h2 class="text-base font-semibold text-text-main">当前解析记录 ({records.length})</h2>
+          </div>
+
+          {records.length === 0 ? (
+            <div class="p-6">
+              <EmptyState compact icon="dns" title="暂无解析记录" description="可使用上方一键预设或填写解析值后点击「保存同步」创建首条记录。" />
+            </div>
+          ) : (
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="border-b border-border bg-background/60 text-xs text-text-muted">
+                  <tr>
+                    <th class="px-5 py-3 font-semibold">类型</th>
+                    <th class="px-5 py-3 font-semibold">完整主机名</th>
+                    <th class="px-5 py-3 font-semibold">目标值</th>
+                    <th class="px-5 py-3 font-semibold">同步状态</th>
+                    <th class="px-5 py-3 font-semibold text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border font-mono text-xs">
+                  {records.map((rec) => {
+                    const fqdn = rec.host === '@' ? domain.fullAddress : `${rec.host}.${domain.fullAddress}`;
+                    return (
+                      <tr class="hover:bg-background/40">
+                        <td class="px-5 py-3.5 font-semibold text-primary">{rec.recordType}</td>
+                        <td class="px-5 py-3.5 text-text-main">{fqdn}</td>
+                        <td class="px-5 py-3.5 max-w-xs truncate text-text-muted" title={rec.value}>
+                          {rec.value}
+                        </td>
+                        <td class="px-5 py-3.5 font-sans">
+                          {rec.syncStatus === 'synced' && (
+                            <span class="text-xs font-semibold text-success">已同步</span>
+                          )}
+                          {rec.syncStatus === 'paused' && (
+                            <span class="text-xs font-semibold text-warning">已暂停</span>
+                          )}
+                          {rec.syncStatus === 'failed' && (
+                            <span class="text-xs font-semibold text-error" title={rec.lastError}>
+                              同步失败
+                            </span>
+                          )}
+                          {(rec.syncStatus === 'pending' || rec.syncStatus === 'local') && (
+                            <span class="text-xs font-semibold text-text-muted">待同步</span>
+                          )}
+                        </td>
+                        <td class="px-5 py-3.5 text-right font-sans">
+                          <div class="inline-flex items-center gap-3">
+                            <button
+                              type="button"
+                              disabled={isLockedForUser}
+                              data-edit-rec={JSON.stringify(rec)}
+                              class="text-xs font-medium text-primary hover:underline disabled:opacity-40 whitespace-nowrap"
+                            >
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isLockedForUser}
+                              data-del-rec={rec.id}
+                              data-del-dom={domain.id}
+                              class="text-xs font-medium text-error hover:underline disabled:opacity-40 whitespace-nowrap"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </>
+    )}
+  </section>
+</BaseLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    confirmDialog,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const form = document.getElementById('dns-record-form') as HTMLFormElement | null;
+  const idInput = document.getElementById('dns-rec-id') as HTMLInputElement | null;
+  const typeSel = document.getElementById('dns-type') as HTMLSelectElement | null;
+  const hostInput = document.getElementById('dns-host') as HTMLInputElement | null;
+  const valueInput = document.getElementById('dns-value') as HTMLInputElement | null;
+  const ttlSel = document.getElementById('dns-ttl') as HTMLSelectElement | null;
+  const proxiedInput = document.getElementById('dns-proxied') as HTMLInputElement | null;
+  const submitBtn = document.getElementById('dns-submit-btn') as HTMLButtonElement | null;
+  const submitLabelEl = submitBtn?.querySelector('[data-btn-label]') as HTMLElement | null;
+
+  const exitEditMode = () => {
+    if (idInput) idInput.value = '';
+    hideInlineAlert('dns-edit-banner');
+    hideInlineAlert('dns-form-error');
+    if (submitLabelEl) submitLabelEl.textContent = '保存同步';
+  };
+
+  const guard = attachFormGuard(form, {
+    resetToast: '已重置 DNS 表单',
+    applyExtraReset: exitEditMode,
+  });
+
+  document.querySelectorAll('[data-dns-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = JSON.parse(btn.getAttribute('data-dns-preset') || '{}');
+      exitEditMode();
+      if (typeSel && p.type) typeSel.value = p.type;
+      if (hostInput) hostInput.value = p.host || '@';
+      if (valueInput) valueInput.value = p.value || '';
+      if (proxiedInput) proxiedInput.checked = Boolean(p.proxied);
+      guard?.sync();
+      showToast(`已填入 ${p.label} 预设，请修改目标后点击保存同步`, 'info');
+    });
+  });
+
+  document.querySelectorAll('[data-edit-rec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rec = JSON.parse(btn.getAttribute('data-edit-rec') || '{}');
+      if (idInput) idInput.value = rec.id || '';
+      if (typeSel) typeSel.value = rec.recordType || 'REDIRECT';
+      if (hostInput) hostInput.value = rec.host || '@';
+      if (valueInput) valueInput.value = rec.value || '';
+      if (ttlSel) ttlSel.value = String(rec.ttl || 300);
+      if (proxiedInput) proxiedInput.checked = Boolean(rec.proxied);
+      if (submitLabelEl) submitLabelEl.textContent = '更新并同步';
+      showInlineAlert(
+        'dns-edit-banner',
+        `当前正在修改 ${rec.recordType} 记录 (${rec.host || '@'})，点击下方「取消 / 重置」可放弃编辑返回新增模式。`
+      );
+      guard?.sync();
+      valueInput?.focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('dns-form-error');
+    setButtonLoading(submitBtn, true, '同步中...');
+    const fd = new FormData(form);
+    try {
+      await apiFetch('/api/domains/records', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: String(fd.get('id') || '') || undefined,
+          domainId: String(fd.get('domainId') || ''),
+          recordType: String(fd.get('recordType') || 'REDIRECT'),
+          host: String(fd.get('host') || '@'),
+          value: String(fd.get('value') || ''),
+          ttl: Number(fd.get('ttl') || 300),
+          proxied: proxiedInput?.checked || false,
+        }),
+      });
+      guard?.commit();
+      showToast('DNS 记录已保存并同步至边缘节点', 'success');
+      setTimeout(() => {
+        void navigateWithPreviewSession(window.location.href, {
+          replace: true,
+          keepScroll: true,
+          skipDirtyCheck: true,
+        });
+      }, 350);
+    } catch (err: any) {
+      showInlineAlert('dns-form-error', err?.message || '保存失败，请检查解析值格式后重试');
+      showToast(err?.message || '保存失败', 'error');
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
+  });
+
+  document.querySelectorAll('[data-del-rec]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const recId = btn.getAttribute('data-del-rec');
+      const domId = btn.getAttribute('data-del-dom');
+      if (!recId || !domId) return;
+      const ok = await confirmDialog({
+        title: '删除 DNS 解析记录',
+        message: '删除后将同步撤销线上边缘 DNS 或 302 跳转路由，确定继续吗？',
+        confirmLabel: '确认删除',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await apiFetch(
+          `/api/domains/records?domainId=${encodeURIComponent(domId)}&recordId=${encodeURIComponent(recId)}`,
+          { method: 'DELETE' }
+        );
+        showToast('记录已删除', 'success');
+        setTimeout(() => {
+          void navigateWithPreviewSession(window.location.href, {
+            replace: true,
+            keepScroll: true,
+            skipDirtyCheck: true,
+          });
+        }, 300);
+      } catch (err: any) {
+        showToast(err?.message || '删除失败', 'error');
+      }
+    });
+  });
+</script>

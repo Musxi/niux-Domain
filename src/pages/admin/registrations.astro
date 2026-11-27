@@ -1,0 +1,468 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const nowMs = Date.now();
+const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+const isExpiringSoon = (iso: string) => {
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) && t > nowMs && t - nowMs <= thirtyDaysMs;
+};
+---
+
+<AdminLayout
+  title="注册与审核管理"
+  activeNav="registrations"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-5">
+    <!-- Toolbar -->
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex flex-wrap items-center gap-1.5" id="reg-status-tabs">
+        {[
+          { id: 'all', label: `全部 (${regs.length})` },
+          { id: 'pending_verification', label: `待审核 (${pendingRegs.length})` },
+          { id: 'active', label: `运行中 (${regs.filter((r) => r.status === 'active').length})` },
+          { id: 'expiring', label: `30天内到期 (${regs.filter((r) => isExpiringSoon(r.expiresAt)).length})` },
+          { id: 'suspended', label: `已挂起 (${regs.filter((r) => r.status === 'suspended').length})` },
+        ].map((tab, idx) => (
+          <button
+            type="button"
+            data-reg-tab={tab.id}
+            class={`rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+              idx === 0
+                ? 'border-primary bg-primary/10 text-primary'
+                : 'border-border bg-surface text-text-muted hover:text-text-main'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          id="reg-search"
+          type="text"
+          placeholder="搜索域名或注册人邮箱..."
+          class="h-9 rounded-lg border border-border bg-surface px-3 text-xs text-text-main focus:border-primary focus:outline-none w-52"
+        />
+        <button
+          type="button"
+          id="reg-export-csv"
+          class="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-text-main hover:border-primary whitespace-nowrap"
+        >
+          <span class="material-symbols-outlined text-[16px]">download</span>
+          导出 CSV
+        </button>
+      </div>
+    </div>
+
+    <!-- Bulk Action Bar -->
+    <div id="reg-bulk-bar" class="hidden items-center justify-between rounded-xl border border-primary/40 bg-primary/5 px-4 py-2.5 text-xs">
+      <span class="font-medium text-text-main">已选择 <strong id="reg-bulk-count" class="font-mono tabular-nums">0</strong> 条记录</span>
+      <div class="flex items-center gap-2">
+        <button type="button" data-bulk-action="approve" class="rounded bg-success px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量通过并同步</button>
+        <button type="button" data-bulk-action="renew" class="rounded bg-primary px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量续期 +1年</button>
+        <button type="button" data-bulk-action="suspend" class="rounded bg-error px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量挂起停用</button>
+      </div>
+    </div>
+
+    <!-- Table -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-4 py-3 w-8">
+                <input id="reg-check-all" type="checkbox" aria-label="Select all" />
+              </th>
+              <th class="px-4 py-3 font-semibold">域名</th>
+              <th class="px-4 py-3 font-semibold">注册人</th>
+              <th class="px-4 py-3 font-semibold">初始解析</th>
+              <th class="px-4 py-3 font-semibold">状态</th>
+              <th class="px-4 py-3 font-semibold">到期时间</th>
+              <th class="px-4 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border" id="reg-tbody">
+            {regs.map((r) => {
+              const expiring = isExpiringSoon(r.expiresAt);
+              return (
+                <tr
+                  data-reg-row
+                  data-status={r.status}
+                  data-expiring={expiring ? 'true' : 'false'}
+                  data-search={`${r.domainName} ${r.registrantName} ${r.registrantEmail}`.toLowerCase()}
+                  class="hover:bg-background/40 transition"
+                >
+                  <td class="px-4 py-3.5">
+                    <input type="checkbox" class="reg-row-check" value={r.id} />
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div class="font-mono font-semibold text-text-main">{r.domainName}</div>
+                    {r.suspendReason && (
+                      <div class="mt-0.5 text-[11px] text-error">原因：{r.suspendReason}</div>
+                    )}
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div class="font-medium text-text-main">{r.registrantName}</div>
+                    <div class="font-mono text-[11px] text-text-muted">{r.registrantEmail}</div>
+                  </td>
+                  <td class="px-4 py-3.5 font-mono text-[11px]">
+                    <span class="text-primary font-semibold">{r.initialRecordType}</span>
+                    <span class="text-text-muted ml-1 max-w-[160px] inline-block truncate align-bottom">{r.initialRecordValue}</span>
+                  </td>
+                  <td class="px-4 py-3.5">
+                    {r.status === 'active' && (
+                      <span class="rounded bg-success/15 px-2 py-0.5 font-semibold text-success">运行中</span>
+                    )}
+                    {r.status === 'pending_verification' && (
+                      <span class="rounded bg-warning/15 px-2 py-0.5 font-semibold text-warning">待审核</span>
+                    )}
+                    {r.status === 'suspended' && (
+                      <span class="rounded bg-error/15 px-2 py-0.5 font-semibold text-error">已挂起</span>
+                    )}
+                    {r.status === 'expired' && (
+                      <span class="rounded bg-background px-2 py-0.5 font-semibold text-text-muted">已过期</span>
+                    )}
+                  </td>
+                  <td class="px-4 py-3.5 font-mono text-text-muted tabular-nums">
+                    {r.expiresAt?.split('T')[0]}
+                  </td>
+                  <td class="px-4 py-3.5 text-right">
+                    <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      {r.status === 'pending_verification' && (
+                        <>
+                          <button
+                            type="button"
+                            data-reg-act="approve"
+                            data-reg-id={r.id}
+                            class="rounded bg-success/15 px-2 py-1 font-semibold text-success hover:bg-success hover:text-white transition whitespace-nowrap"
+                          >
+                            通过并同步
+                          </button>
+                          <button
+                            type="button"
+                            data-open-suspend={r.id}
+                            data-suspend-mode="reject"
+                            data-domain-name={r.domainName}
+                            class="rounded bg-error/15 px-2 py-1 font-semibold text-error hover:bg-error hover:text-white transition whitespace-nowrap"
+                          >
+                            拒绝
+                          </button>
+                        </>
+                      )}
+                      {r.status === 'active' && (
+                        <>
+                          <button
+                            type="button"
+                            data-reg-act="renew"
+                            data-reg-id={r.id}
+                            class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary transition whitespace-nowrap"
+                          >
+                            续期+1Y
+                          </button>
+                          <button
+                            type="button"
+                            data-open-suspend={r.id}
+                            data-suspend-mode="suspend"
+                            data-domain-name={r.domainName}
+                            class="rounded bg-warning/15 px-2 py-1 font-semibold text-warning hover:bg-warning hover:text-white transition whitespace-nowrap"
+                          >
+                            挂起停用
+                          </button>
+                        </>
+                      )}
+                      {r.status === 'suspended' && (
+                        <button
+                          type="button"
+                          data-reg-act="reactivate"
+                          data-reg-id={r.id}
+                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                        >
+                          解封并恢复解析
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-reg-release={r.id}
+                        data-domain-name={r.domainName}
+                        class="rounded border border-error/30 px-2 py-1 text-error hover:bg-error hover:text-white transition whitespace-nowrap"
+                      >
+                        强删释放
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Suspend / Reject Reason Modal -->
+  <Modal id="suspend-reason-dialog" title="挂起违规域名" size="sm" dirtyGuard={true}>
+    <form id="suspend-reason-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4">
+        <Alert id="suspend-form-error" variant="error" title="操作失败" hidden />
+        <input type="hidden" id="suspend-reg-id" name="id" />
+        <input type="hidden" id="suspend-reg-action" name="action" value="suspend" />
+        <p class="text-xs text-text-muted leading-relaxed">
+          将自动撤销 <strong id="suspend-domain-label" class="font-mono text-text-main"></strong> 的线上 Cloudflare DNS 记录与边缘 KV 跳转路由，并在数据库保留暂停快照以便后续解封一键恢复。
+        </p>
+        <div>
+          <label for="suspend-reason-input" class="block text-xs font-medium text-text-muted mb-1">挂起 / 拒绝原因</label>
+          <input
+            id="suspend-reason-input"
+            name="reason"
+            required
+            placeholder="例如：指向钓鱼站点或恶意内容"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main"
+          />
+        </div>
+      </div>
+      <div class="bg-background/50 px-6 py-3.5">
+        <FormActionBar
+          submitVariant="danger"
+          submitLabel="确认执行"
+          submitId="suspend-submit-btn"
+          cancelLabel="取消"
+          cancelAction="close-dialog"
+          borderTop={false}
+          size="sm"
+        />
+      </div>
+    </form>
+  </Modal>
+
+  <script id="reg-seed-json" type="application/json" set:html={safeJsonLd(regs)} />
+</AdminLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    confirmDialog,
+    downloadCsv,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const rows = document.querySelectorAll('[data-reg-row]');
+  const tabs = document.querySelectorAll('[data-reg-tab]');
+  const searchInput = document.getElementById('reg-search') as HTMLInputElement | null;
+  let activeTab = 'all';
+
+  const filterRows = () => {
+    const q = (searchInput?.value || '').trim().toLowerCase();
+    rows.forEach((row) => {
+      const status = row.getAttribute('data-status');
+      const expiring = row.getAttribute('data-expiring') === 'true';
+      const hay = row.getAttribute('data-search') || '';
+      const tabOk =
+        activeTab === 'all' ||
+        (activeTab === 'expiring' ? expiring : status === activeTab);
+      const qOk = !q || hay.includes(q);
+      row.classList.toggle('hidden', !(tabOk && qOk));
+    });
+  };
+
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.getAttribute('data-reg-tab') || 'all';
+      tabs.forEach((b) => {
+        b.className = b === btn
+          ? 'rounded-md border border-primary bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary whitespace-nowrap transition'
+          : 'rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text-muted hover:text-text-main whitespace-nowrap transition';
+      });
+      filterRows();
+    });
+  });
+  searchInput?.addEventListener('input', filterRows);
+
+  // Direct actions (approve / reactivate / renew)
+  document.querySelectorAll('[data-reg-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-reg-id');
+      const action = btn.getAttribute('data-reg-act');
+      if (!id || !action) return;
+      try {
+        const res = await apiFetch<{ affectedDnsCount: number }>('/api/registrations', {
+          method: 'PUT',
+          body: JSON.stringify({ id, action }),
+        });
+        showToast(`操作成功（联动同步 ${res.affectedDnsCount} 条 DNS 记录）`, 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+      } catch (err: any) {
+        showToast(err?.message || '操作失败', 'error');
+      }
+    });
+  });
+
+  // Suspend / Reject modal
+  const suspendForm = document.getElementById('suspend-reason-form') as HTMLFormElement | null;
+  const suspendSubmitBtn = document.getElementById('suspend-submit-btn') as HTMLButtonElement | null;
+  const suspendGuard = attachFormGuard(suspendForm, { pageScope: false });
+
+  document.querySelectorAll('[data-open-suspend]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-open-suspend') || '';
+      const mode = btn.getAttribute('data-suspend-mode') || 'suspend';
+      const dom = btn.getAttribute('data-domain-name') || '';
+      suspendForm?.reset();
+      const idEl = document.getElementById('suspend-reg-id') as HTMLInputElement | null;
+      const actEl = document.getElementById('suspend-reg-action') as HTMLInputElement | null;
+      const titleEl = document.getElementById('suspend-reason-dialog-title');
+      const domEl = document.getElementById('suspend-domain-label');
+      if (idEl) idEl.value = id;
+      if (actEl) actEl.value = mode;
+      if (titleEl) titleEl.textContent = mode === 'reject' ? '拒绝域名注册申请' : '挂起并停用违规域名';
+      if (domEl) domEl.textContent = dom;
+      hideInlineAlert('suspend-form-error');
+      suspendGuard?.commit();
+      openModal('suspend-reason-dialog', { focusSelector: '#suspend-reason-input' });
+    });
+  });
+
+  suspendForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('suspend-form-error');
+    const fd = new FormData(suspendForm);
+    setButtonLoading(suspendSubmitBtn, true, '执行中...');
+    try {
+      const res = await apiFetch<{ affectedDnsCount: number }>('/api/registrations', {
+        method: 'PUT',
+        body: JSON.stringify({
+          id: String(fd.get('id') || ''),
+          action: String(fd.get('action') || 'suspend'),
+          reason: String(fd.get('reason') || ''),
+        }),
+      });
+      suspendGuard?.commit();
+      await closeModal('suspend-reason-dialog', { force: true });
+      showToast(`已停用该域名并自动暂停 ${res.affectedDnsCount} 条线上 DNS 记录`, 'warning');
+      setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 450);
+    } catch (err: any) {
+      const msg = err?.message || '挂起失败';
+      showInlineAlert('suspend-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(suspendSubmitBtn, false);
+    }
+  });
+
+  // Force Release
+  document.querySelectorAll('[data-reg-release]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-reg-release');
+      const dom = btn.getAttribute('data-domain-name') || '';
+      if (!id) return;
+      const ok = await confirmDialog({
+        title: `强删释放 ${dom}`,
+        message: '此操作将永久清除所有关联 DNS 记录并撤销 Cloudflare 边缘路由，域名将重新回到可注册状态。',
+        confirmLabel: '确认强删释放',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await apiFetch(`/api/registrations?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('已强制释放域名并清理全部解析', 'warning');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+      } catch (err: any) {
+        showToast(err?.message || '释放失败', 'error');
+      }
+    });
+  });
+
+  // Bulk selection & actions
+  const checkAll = document.getElementById('reg-check-all') as HTMLInputElement | null;
+  const rowChecks = () => Array.from(document.querySelectorAll('.reg-row-check')) as HTMLInputElement[];
+  const bulkBar = document.getElementById('reg-bulk-bar');
+  const bulkCount = document.getElementById('reg-bulk-count');
+
+  const syncBulkBar = () => {
+    const selected = rowChecks().filter((c) => c.checked);
+    if (bulkBar) {
+      bulkBar.classList.toggle('hidden', selected.length === 0);
+      bulkBar.classList.toggle('flex', selected.length > 0);
+    }
+    if (bulkCount) bulkCount.textContent = String(selected.length);
+  };
+
+  checkAll?.addEventListener('change', () => {
+    rowChecks().forEach((c) => {
+      if (!c.closest('tr')?.classList.contains('hidden')) c.checked = Boolean(checkAll.checked);
+    });
+    syncBulkBar();
+  });
+  rowChecks().forEach((c) => c.addEventListener('change', syncBulkBar));
+
+  document.querySelectorAll('[data-bulk-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.getAttribute('data-bulk-action');
+      const ids = rowChecks().filter((c) => c.checked).map((c) => c.value);
+      if (!action || ids.length === 0) return;
+      if (action === 'suspend') {
+        const ok = await confirmDialog({
+          title: `批量挂起 ${ids.length} 个域名`,
+          message: '将同步暂停所选域名的线上解析与跳转路由，是否继续？',
+          confirmLabel: '确认批量挂起',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      try {
+        await apiFetch('/api/registrations', {
+          method: 'PUT',
+          body: JSON.stringify({ ids, action, reason: action === 'suspend' ? '管理员批量合规挂起' : undefined }),
+        });
+        showToast(`批量执行 ${ids.length} 条记录成功`, 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+      } catch (err: any) {
+        showToast(err?.message || '批量操作失败', 'error');
+      }
+    });
+  });
+
+  // CSV Export
+  document.getElementById('reg-export-csv')?.addEventListener('click', () => {
+    const raw = document.getElementById('reg-seed-json')?.textContent || '[]';
+    const data = JSON.parse(raw);
+    downloadCsv('niux-registrations.csv', data, [
+      { header: 'ID', accessor: (r: any) => r.id },
+      { header: '域名', accessor: (r: any) => r.domainName },
+      { header: '注册人', accessor: (r: any) => r.registrantName },
+      { header: '邮箱', accessor: (r: any) => r.registrantEmail },
+      { header: '状态', accessor: (r: any) => r.status },
+      { header: '初始解析类型', accessor: (r: any) => r.initialRecordType },
+      { header: '初始解析值', accessor: (r: any) => r.initialRecordValue },
+      { header: '到期时间', accessor: (r: any) => r.expiresAt },
+      { header: '挂起原因', accessor: (r: any) => r.suspendReason || '' },
+    ]);
+  });
+</script>

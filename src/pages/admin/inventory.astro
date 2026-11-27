@@ -1,0 +1,472 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, zones, domains, regs, dnsData, inquiries] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getDomains(Astro.locals.env, { marketplaceOnly: true }),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+
+const policyLabel: Record<string, string> = {
+  inherit: '跟随全局策略',
+  auto: '强制自动通过',
+  manual: '强制人工审核',
+};
+---
+
+<AdminLayout
+  title="后缀与域名资产"
+  activeNav="inventory"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-8">
+    <!-- Section 1: Registrable Suffix Zones -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border px-6 py-4">
+        <div>
+          <h2 class="text-base font-semibold text-text-main">开放注册后缀区域 (Zones)</h2>
+          <p class="text-xs text-text-muted mt-0.5">
+            支持为每个后缀独立绑定 Cloudflare Zone ID、测试连通性，并单独覆盖审核模式（继承 / 自动 / 人工）。
+          </p>
+        </div>
+        <Button variant="primary" size="sm" icon="add" id="open-zone-modal">
+          新增后缀区域
+        </Button>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">后缀区域</th>
+              <th class="px-5 py-3 font-semibold">审核策略</th>
+              <th class="px-5 py-3 font-semibold">Cloudflare Zone ID</th>
+              <th class="px-5 py-3 font-semibold">容量 / 价格</th>
+              <th class="px-5 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {zones.map((z) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5">
+                  <div class="font-mono font-bold text-text-main">.{z.fullAddress}</div>
+                  <div class="text-[11px] text-text-muted max-w-xs truncate">{z.description}</div>
+                </td>
+                <td class="px-5 py-3.5">
+                  <span
+                    class={`rounded px-2 py-0.5 font-semibold ${
+                      z.approvalPolicy === 'manual'
+                        ? 'bg-warning/15 text-warning'
+                        : z.approvalPolicy === 'auto'
+                        ? 'bg-success/15 text-success'
+                        : 'bg-background text-text-muted'
+                    }`}
+                  >
+                    {policyLabel[z.approvalPolicy || 'inherit']}
+                  </span>
+                </td>
+                <td class="px-5 py-3.5 font-mono text-[11px] text-text-muted">
+                  {z.cfZoneId || '默认 (env.CF_ZONE_ID)'}
+                </td>
+                <td class="px-5 py-3.5 font-mono tabular-nums text-text-main">
+                  {z.registrationQuota || 0} · ${z.salePrice || 0}
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  <div class="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-test-zone={z.cfZoneId || ''}
+                      class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary whitespace-nowrap"
+                    >
+                      测试连通
+                    </button>
+                    <button
+                      type="button"
+                      data-edit-zone={JSON.stringify(z)}
+                      class="rounded border border-border px-2 py-1 text-primary hover:bg-primary/10 whitespace-nowrap"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      data-del-zone={z.id}
+                      class="rounded border border-error/30 px-2 py-1 text-error hover:bg-error hover:text-white whitespace-nowrap"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Section 2: Curated Marketplace Inventory -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border px-6 py-4">
+        <div>
+          <h2 class="text-base font-semibold text-text-main">精选市场域名库存 ({domains.length})</h2>
+          <p class="text-xs text-text-muted mt-0.5">展示在前台域名市场的高价值短前缀，支持一口价或经纪议价。</p>
+        </div>
+        <Button variant="secondary" size="sm" icon="add" id="open-dom-modal">
+          上架精选域名
+        </Button>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">域名</th>
+              <th class="px-5 py-3 font-semibold">交易模式</th>
+              <th class="px-5 py-3 font-semibold">售价</th>
+              <th class="px-5 py-3 font-semibold">状态</th>
+              <th class="px-5 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {domains.map((d) => (
+              <tr class="hover:bg-background/40">
+                <td class="px-5 py-3.5">
+                  <div class="font-mono font-bold text-text-main">{d.fullAddress}</div>
+                  <div class="text-[11px] text-text-muted truncate max-w-xs">{d.description}</div>
+                </td>
+                <td class="px-5 py-3.5 font-mono">{d.listingType === 'negotiate' ? '经纪议价' : '一口价'}</td>
+                <td class="px-5 py-3.5 font-mono font-semibold tabular-nums">
+                  {d.listingType === 'negotiate' ? '面议' : `$${d.salePrice} ${d.currency}`}
+                </td>
+                <td class="px-5 py-3.5">
+                  <span class={`rounded px-2 py-0.5 font-semibold ${d.status === 'available' ? 'bg-success/15 text-success' : 'bg-background text-text-muted'}`}>
+                    {d.status}
+                  </span>
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  <div class="inline-flex items-center gap-2">
+                    <button type="button" data-edit-dom={JSON.stringify(d)} class="text-primary hover:underline whitespace-nowrap">编辑</button>
+                    <button type="button" data-del-dom={d.id} class="text-error hover:underline whitespace-nowrap">下架删除</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zone Upsert Modal -->
+  <Modal id="zone-dialog" title="配置开放后缀区域" size="md" dirtyGuard={true}>
+    <form id="zone-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4 text-xs">
+        <Alert id="zone-form-error" variant="error" title="保存后缀失败" hidden />
+        <input type="hidden" name="id" id="zf-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-text-muted mb-1">后缀完整地址</label>
+            <input id="zf-full" name="fullAddress" required placeholder="dev.niux.com" class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main" />
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">审核策略覆盖</label>
+            <select id="zf-policy" name="approvalPolicy" class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
+              <option value="inherit">跟随全局策略</option>
+              <option value="auto">强制自动通过</option>
+              <option value="manual">强制人工审核</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-text-muted mb-1">独立 Cloudflare Zone ID（可选，留空回退环境变量 CF_ZONE_ID）</label>
+          <div class="flex gap-2">
+            <input id="zf-cfzone" name="cfZoneId" placeholder="32位 Cloudflare Zone ID" class="h-10 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main" />
+            <Button variant="secondary" size="md" id="zf-test-btn">
+              测试 Zone
+            </Button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-text-muted mb-1">最大注册容量</label>
+            <input id="zf-quota" name="registrationQuota" type="number" value="1000" class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">单次注册价 (USD)</label>
+            <input id="zf-price" name="salePrice" type="number" value="0" class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main tabular-nums" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-text-muted mb-1">SEO 描述文案</label>
+          <textarea id="zf-desc" name="description" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main"></textarea>
+        </div>
+      </div>
+      <div class="bg-background/50 px-6 py-3.5">
+        <FormActionBar
+          submitLabel="保存后缀"
+          submitId="zone-submit-btn"
+          cancelLabel="取消"
+          cancelAction="close-dialog"
+          borderTop={false}
+          size="sm"
+        />
+      </div>
+    </form>
+  </Modal>
+
+  <!-- Marketplace Domain Modal -->
+  <Modal id="dom-dialog" title="上架 / 编辑市场域名" size="md" dirtyGuard={true}>
+    <form id="dom-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4 text-xs">
+        <Alert id="dom-form-error" variant="error" title="保存市场域名失败" hidden />
+        <input type="hidden" name="id" id="df-id" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-text-muted mb-1">完整域名</label>
+            <input id="df-full" name="fullAddress" required placeholder="ai.niux.com" class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main" />
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">分类</label>
+            <select id="df-cat" name="category" class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
+              <option value="dev">开发者</option>
+              <option value="finance">金融</option>
+              <option value="commerce">商业</option>
+              <option value="art">创意</option>
+              <option value="other">其他</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-text-muted mb-1">交易模式</label>
+            <select id="df-type" name="listingType" class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
+              <option value="buy_now">一口价 (buy_now)</option>
+              <option value="negotiate">经纪议价 (negotiate)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">售价 (USD)</label>
+            <input id="df-price" name="salePrice" type="number" value="49" class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main tabular-nums" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-text-muted mb-1">简介</label>
+          <textarea id="df-desc" name="description" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main"></textarea>
+        </div>
+      </div>
+      <div class="bg-background/50 px-6 py-3.5">
+        <FormActionBar
+          submitLabel="保存上架"
+          submitId="dom-submit-btn"
+          cancelLabel="取消"
+          cancelAction="close-dialog"
+          borderTop={false}
+          size="sm"
+        />
+      </div>
+    </form>
+  </Modal>
+</AdminLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    confirmDialog,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const zoneForm = document.getElementById('zone-form') as HTMLFormElement | null;
+  const zoneSubmitBtn = document.getElementById('zone-submit-btn') as HTMLButtonElement | null;
+  const zoneGuard = attachFormGuard(zoneForm, { pageScope: false });
+
+  document.getElementById('open-zone-modal')?.addEventListener('click', () => {
+    zoneForm?.reset();
+    (document.getElementById('zf-id') as HTMLInputElement).value = '';
+    hideInlineAlert('zone-form-error');
+    zoneGuard?.commit();
+    openModal('zone-dialog', { focusSelector: '#zf-full' });
+  });
+
+  document.querySelectorAll('[data-edit-zone]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const z = JSON.parse(btn.getAttribute('data-edit-zone') || '{}');
+      (document.getElementById('zf-id') as HTMLInputElement).value = z.id || '';
+      (document.getElementById('zf-full') as HTMLInputElement).value = z.fullAddress || '';
+      (document.getElementById('zf-policy') as HTMLSelectElement).value = z.approvalPolicy || 'inherit';
+      (document.getElementById('zf-cfzone') as HTMLInputElement).value = z.cfZoneId || '';
+      (document.getElementById('zf-quota') as HTMLInputElement).value = String(z.registrationQuota ?? 1000);
+      (document.getElementById('zf-price') as HTMLInputElement).value = String(z.salePrice ?? 0);
+      (document.getElementById('zf-desc') as HTMLTextAreaElement).value = z.description || '';
+      hideInlineAlert('zone-form-error');
+      zoneGuard?.commit();
+      openModal('zone-dialog', { focusSelector: '#zf-full' });
+    });
+  });
+
+  const runZoneTest = async (cfZoneId: string, triggerBtn?: HTMLElement | null) => {
+    if (triggerBtn) setButtonLoading(triggerBtn, true, '测试中...');
+    try {
+      const res = await apiFetch<{ ok: boolean; zoneName?: string; status?: string }>('/api/zones?action=test', {
+        method: 'POST',
+        body: JSON.stringify({ cfZoneId }),
+      });
+      showToast(`Cloudflare Zone 连通正常：${res.zoneName} (${res.status})`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Zone 连通测试失败', 'error');
+    } finally {
+      if (triggerBtn) setButtonLoading(triggerBtn, false);
+    }
+  };
+
+  document.getElementById('zf-test-btn')?.addEventListener('click', (e) => {
+    const val = (document.getElementById('zf-cfzone') as HTMLInputElement)?.value || '';
+    runZoneTest(val, e.currentTarget as HTMLElement);
+  });
+  document.querySelectorAll('[data-test-zone]').forEach((btn) => {
+    btn.addEventListener('click', () => runZoneTest(btn.getAttribute('data-test-zone') || '', btn as HTMLElement));
+  });
+
+  zoneForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('zone-form-error');
+    const fd = new FormData(zoneForm);
+    setButtonLoading(zoneSubmitBtn, true, '保存中...');
+    try {
+      await apiFetch('/api/zones', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: String(fd.get('id') || '') || undefined,
+          fullAddress: String(fd.get('fullAddress') || ''),
+          approvalPolicy: String(fd.get('approvalPolicy') || 'inherit'),
+          cfZoneId: String(fd.get('cfZoneId') || ''),
+          registrationQuota: Number(fd.get('registrationQuota') || 1000),
+          salePrice: Number(fd.get('salePrice') || 0),
+          description: String(fd.get('description') || ''),
+          allowRegistration: true,
+        }),
+      });
+      zoneGuard?.commit();
+      await closeModal('zone-dialog', { force: true });
+      showToast('后缀区域已保存', 'success');
+      setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('zone-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(zoneSubmitBtn, false);
+    }
+  });
+
+  document.querySelectorAll('[data-del-zone]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-del-zone');
+      if (!id) return;
+      const ok = await confirmDialog({ title: '删除后缀区域', message: '确认删除该开放后缀配置吗？', confirmLabel: '确认删除', danger: true });
+      if (!ok) return;
+      try {
+        await apiFetch(`/api/zones?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('已删除后缀区域', 'warning');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '删除失败', 'error');
+      }
+    });
+  });
+
+  // Marketplace Domain CRUD
+  const domForm = document.getElementById('dom-form') as HTMLFormElement | null;
+  const domSubmitBtn = document.getElementById('dom-submit-btn') as HTMLButtonElement | null;
+  const domGuard = attachFormGuard(domForm, { pageScope: false });
+
+  document.getElementById('open-dom-modal')?.addEventListener('click', () => {
+    domForm?.reset();
+    (document.getElementById('df-id') as HTMLInputElement).value = '';
+    hideInlineAlert('dom-form-error');
+    domGuard?.commit();
+    openModal('dom-dialog', { focusSelector: '#df-full' });
+  });
+
+  document.querySelectorAll('[data-edit-dom]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const d = JSON.parse(btn.getAttribute('data-edit-dom') || '{}');
+      (document.getElementById('df-id') as HTMLInputElement).value = d.id || '';
+      (document.getElementById('df-full') as HTMLInputElement).value = d.fullAddress || '';
+      (document.getElementById('df-cat') as HTMLSelectElement).value = d.category || 'dev';
+      (document.getElementById('df-type') as HTMLSelectElement).value = d.listingType || 'buy_now';
+      (document.getElementById('df-price') as HTMLInputElement).value = String(d.salePrice ?? 0);
+      (document.getElementById('df-desc') as HTMLTextAreaElement).value = d.description || '';
+      hideInlineAlert('dom-form-error');
+      domGuard?.commit();
+      openModal('dom-dialog', { focusSelector: '#df-full' });
+    });
+  });
+
+  domForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('dom-form-error');
+    const fd = new FormData(domForm);
+    setButtonLoading(domSubmitBtn, true, '保存中...');
+    try {
+      await apiFetch('/api/domains', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: String(fd.get('id') || '') || undefined,
+          fullAddress: String(fd.get('fullAddress') || ''),
+          category: String(fd.get('category') || 'dev'),
+          listingType: String(fd.get('listingType') || 'buy_now'),
+          salePrice: Number(fd.get('salePrice') || 0),
+          description: String(fd.get('description') || ''),
+          isMarketplaceListed: true,
+        }),
+      });
+      domGuard?.commit();
+      await closeModal('dom-dialog', { force: true });
+      showToast('市场域名已保存', 'success');
+      setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('dom-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(domSubmitBtn, false);
+    }
+  });
+
+  document.querySelectorAll('[data-del-dom]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-del-dom');
+      if (!id) return;
+      const ok = await confirmDialog({ title: '下架并删除域名', message: '确认从精选市场删除此域名吗？', confirmLabel: '确认删除', danger: true });
+      if (!ok) return;
+      try {
+        await apiFetch(`/api/domains?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('已删除', 'warning');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '删除失败', 'error');
+      }
+    });
+  });
+</script>

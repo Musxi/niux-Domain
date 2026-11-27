@@ -1,0 +1,33 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import GuidesIndexView from '../../../components/views/GuidesIndexView.astro';
+import { PLATFORM_FAQS } from '../../../lib/guides';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../../lib/seo';
+import { ServerStore } from '../../../lib/server/store';
+
+const lang = 'en';
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: 'Home', path: '/en/' },
+    { name: 'Help Center', path: '/en/help' },
+  ]),
+  buildFaqJsonLd(PLATFORM_FAQS.en),
+];
+---
+
+<BaseLayout
+  title="Help Center — GEO Guides, Subdomain DNS & Billing FAQ"
+  description="Comprehensive documentation for 10-engine GEO optimization, llms.txt & AI crawler policy, GitHub Pages / Vercel DNS presets, and unified 3-tier plans."
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <GuidesIndexView lang={lang} />
+</BaseLayout>

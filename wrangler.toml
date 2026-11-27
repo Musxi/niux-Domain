@@ -1,0 +1,22 @@
+name = "niux-domain"
+compatibility_date = "2024-11-01"
+pages_build_output_dir = "dist"
+
+# Cloudflare D1 Database Binding
+# Create with: npx wrangler d1 create niux-db
+[[d1_databases]]
+binding = "DB"
+database_name = "niux-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional: Cloudflare KV Binding for Edge URL Redirects (REDIRECT record type)
+# Create with: npx wrangler kv:namespace create REDIRECTS_KV
+# [[kv_namespaces]]
+# binding = "REDIRECTS_KV"
+# id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# Comma-separated list of allowed CORS origins in production (leave empty for same-origin only)
+ALLOWED_ORIGINS = ""
+# NEVER set ALLOW_DEV_MOCK_AUTH to "true" in production
+ALLOW_DEV_MOCK_AUTH = "false"

@@ -1,0 +1,118 @@
+---
+import type { DomainListing, Language, SystemConfig } from '../../types';
+import { zoneToSlug } from '../../lib/defaults';
+import { localizedPath } from '../../lib/i18n';
+import BrandLogo from './BrandLogo.astro';
+
+interface Props {
+  config: SystemConfig;
+  zones: DomainListing[];
+  lang: Language;
+}
+
+const { config, zones, lang } = Astro.props;
+const localeContent = config.content[lang];
+const footerLinks = (localeContent.footerLinks || []).filter((l) => l.enabled !== false);
+const activeZones = zones.filter((z) => z.allowRegistration).slice(0, 6);
+const siteName = config.branding.siteName || 'NIUX';
+---
+
+<footer class="border-t border-border bg-surface">
+  <div class="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+    <div class="grid grid-cols-1 gap-8 md:grid-cols-4">
+      <!-- Brand Summary -->
+      <div class="md:col-span-1 space-y-3">
+        <a href={localizedPath('/', lang)} class="inline-flex items-center text-text-main hover:opacity-85 transition">
+          <BrandLogo siteName={siteName} logoUrl={config.branding.logoUrl} size="sm" />
+        </a>
+        <p class="text-sm text-text-muted leading-relaxed">
+          {lang === 'zh'
+            ? config.branding.subSlogan
+            : 'Edge-native multi-suffix subdomain registry and global DNS platform for builders.'}
+        </p>
+      </div>
+
+      <!-- Core Navigation -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-text-main">
+          {lang === 'zh' ? '平台导航' : 'Platform'}
+        </h3>
+        <ul class="mt-3 space-y-2 text-sm">
+          {footerLinks.map((item) => (
+            <li>
+              <a
+                href={item.href ? localizedPath(item.href, lang) : localizedPath('/', lang)}
+                class="text-text-muted hover:text-text-main transition"
+              >
+                {item.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <!-- Suffix Landing Pages -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-text-main">
+          {lang === 'zh' ? '开放注册后缀' : 'Registrable Suffixes'}
+        </h3>
+        <ul class="mt-3 space-y-2 text-sm font-mono">
+          {activeZones.map((z) => (
+            <li>
+              <a
+                href={localizedPath(`/suffix/${zoneToSlug(z.fullAddress)}`, lang)}
+                class="text-text-muted hover:text-primary transition"
+              >
+                .{z.fullAddress}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <!-- Developer & GEO Discovery -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-text-main">
+          {lang === 'zh' ? '开发者与索引协议' : 'Docs & Machine Discovery'}
+        </h3>
+        <ul class="mt-3 space-y-2 text-sm">
+          <li>
+            <a href={localizedPath('/help/geo-fundamentals', lang)} class="text-text-muted hover:text-text-main transition">
+              {lang === 'zh' ? 'GEO 与 10 大 AI 引擎指南' : 'GEO & AI Engines Guide'}
+            </a>
+          </li>
+          <li>
+            <a href={localizedPath('/help/github-pages', lang)} class="text-text-muted hover:text-text-main transition">
+              {lang === 'zh' ? '绑定 GitHub Pages 指南' : 'GitHub Pages Guide'}
+            </a>
+          </li>
+          <li>
+            <a href={localizedPath('/help/vercel-cloudflare-pages', lang)} class="text-text-muted hover:text-text-main transition">
+              {lang === 'zh' ? '接入 Vercel / CF Pages' : 'Vercel & CF Pages Guide'}
+            </a>
+          </li>
+          <li>
+            <a href="/llms.txt" class="font-mono text-xs text-text-muted hover:text-primary transition">
+              /llms.txt
+            </a>
+            <span class="mx-1.5 text-border">·</span>
+            <a href="/sitemap.xml" class="font-mono text-xs text-text-muted hover:text-primary transition">
+              /sitemap.xml
+            </a>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
+      <p>{config.branding.copyright}</p>
+      <div class="flex items-center gap-4">
+        <a href={localizedPath('/', 'zh')} class="hover:text-text-main transition">简体中文</a>
+        <a href={localizedPath('/', 'en')} class="hover:text-text-main transition">English</a>
+        <a href="/dashboard" class="hover:text-text-main transition">
+          {lang === 'zh' ? '控制台' : 'Console'}
+        </a>
+      </div>
+    </div>
+  </div>
+</footer>

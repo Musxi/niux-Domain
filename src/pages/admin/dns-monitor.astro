@@ -1,0 +1,340 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const { records, summary } = dnsData;
+---
+
+<AdminLayout
+  title="全局 DNS 监控"
+  activeNav="dns-monitor"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-5">
+    <!-- KPI Strip -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="rounded-xl border border-border bg-surface p-4">
+        <div class="text-xs text-text-muted">全平台解析记录总数</div>
+        <div class="mt-1 font-mono text-2xl font-bold tabular-nums text-text-main">{summary.total}</div>
+      </div>
+      <div class="rounded-xl border border-border bg-surface p-4">
+        <div class="text-xs text-text-muted">已同步至 Cloudflare / KV</div>
+        <div class="mt-1 font-mono text-2xl font-bold tabular-nums text-success">{summary.synced}</div>
+      </div>
+      <div class="rounded-xl border border-border bg-surface p-4">
+        <div class="text-xs text-text-muted">同步失败 / 待同步</div>
+        <div class="mt-1 font-mono text-2xl font-bold tabular-nums text-error">{summary.failed + summary.pending}</div>
+      </div>
+      <div class="rounded-xl border border-border bg-surface p-4">
+        <div class="text-xs text-text-muted">已暂停（含挂起/待审快照）</div>
+        <div class="mt-1 font-mono text-2xl font-bold tabular-nums text-warning">{summary.paused}</div>
+      </div>
+    </div>
+
+    <!-- Filter & Batch Toolbar -->
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between rounded-xl border border-border bg-surface p-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          id="gdns-search"
+          type="text"
+          placeholder="跨域名搜索 FQDN / 目标 IP / URL / 持有人..."
+          class="h-9 w-64 rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+        <select id="gdns-type-filter" class="h-9 rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-text-main">
+          <option value="all">全部类型</option>
+          <option value="REDIRECT">REDIRECT</option>
+          <option value="A">A</option>
+          <option value="CNAME">CNAME</option>
+          <option value="MX">MX</option>
+          <option value="TXT">TXT</option>
+          <option value="NS">NS</option>
+        </select>
+        <select id="gdns-sync-filter" class="h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-text-main">
+          <option value="all">全部状态</option>
+          <option value="synced">已同步 (synced)</option>
+          <option value="paused">已暂停 (paused)</option>
+          <option value="failed">同步失败 (failed)</option>
+          <option value="pending">待同步 (pending)</option>
+        </select>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <Button variant="primary" size="sm" icon="sync" id="gdns-retry-all">
+          重试所有失败记录
+        </Button>
+        <Button variant="secondary" size="sm" icon="download" id="gdns-export-csv">
+          导出 CSV
+        </Button>
+      </div>
+    </div>
+
+    <!-- Global DNS Table -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-4 py-3 font-semibold">完整主机名 (FQDN)</th>
+              <th class="px-4 py-3 font-semibold">类型</th>
+              <th class="px-4 py-3 font-semibold">目标值</th>
+              <th class="px-4 py-3 font-semibold">持有人</th>
+              <th class="px-4 py-3 font-semibold">同步状态</th>
+              <th class="px-4 py-3 font-semibold text-right">运维操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {records.map((rec) => (
+              <tr
+                data-gdns-row
+                data-type={rec.recordType}
+                data-sync={rec.syncStatus}
+                data-search={`${rec.fqdn} ${rec.value} ${rec.ownerName} ${rec.ownerEmail}`.toLowerCase()}
+                class="hover:bg-background/40 transition"
+              >
+                <td class="px-4 py-3.5 font-mono font-semibold text-text-main">
+                  <div>{rec.fqdn}</div>
+                  {rec.lastError && <div class="font-sans text-[11px] font-normal text-error mt-0.5">{rec.lastError}</div>}
+                </td>
+                <td class="px-4 py-3.5 font-mono font-semibold text-primary">{rec.recordType}</td>
+                <td class="px-4 py-3.5 font-mono text-text-muted max-w-[240px] truncate" title={rec.value}>
+                  {rec.value}
+                </td>
+                <td class="px-4 py-3.5">
+                  <div class="text-text-main">{rec.ownerName}</div>
+                  <div class="font-mono text-[11px] text-text-muted">{rec.ownerEmail}</div>
+                </td>
+                <td class="px-4 py-3.5">
+                  {rec.syncStatus === 'synced' && <span class="rounded bg-success/15 px-2 py-0.5 font-semibold text-success">已同步</span>}
+                  {rec.syncStatus === 'paused' && <span class="rounded bg-warning/15 px-2 py-0.5 font-semibold text-warning">已暂停</span>}
+                  {rec.syncStatus === 'failed' && <span class="rounded bg-error/15 px-2 py-0.5 font-semibold text-error">失败</span>}
+                  {(rec.syncStatus === 'pending' || rec.syncStatus === 'local') && (
+                    <span class="rounded bg-background px-2 py-0.5 font-semibold text-text-muted">{rec.syncStatus}</span>
+                  )}
+                </td>
+                <td class="px-4 py-3.5 text-right">
+                  <div class="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-gdns-retry={rec.id}
+                      class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary whitespace-nowrap"
+                    >
+                      重试同步
+                    </button>
+                    <button
+                      type="button"
+                      data-gdns-pause={rec.id}
+                      data-next-pause={rec.syncStatus === 'paused' ? 'false' : 'true'}
+                      class="rounded bg-warning/15 px-2 py-1 font-semibold text-warning hover:bg-warning hover:text-white transition whitespace-nowrap"
+                    >
+                      {rec.syncStatus === 'paused' ? '恢复生效' : '暂停'}
+                    </button>
+                    <button
+                      type="button"
+                      data-gdns-force-del={rec.id}
+                      data-gdns-dom={rec.domainId}
+                      data-gdns-fqdn={rec.fqdn}
+                      class="rounded bg-error/15 px-2 py-1 font-semibold text-error hover:bg-error hover:text-white transition whitespace-nowrap"
+                    >
+                      强删
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Force Delete Reason Modal -->
+  <Modal id="force-del-dns-dialog" title="强制删除违规解析记录" size="sm" dirtyGuard={true}>
+    <form id="force-del-dns-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4">
+        <Alert id="fdel-form-error" variant="error" title="强制删除失败" hidden />
+        <input type="hidden" id="fdel-rec-id" name="recordId" />
+        <input type="hidden" id="fdel-dom-id" name="domainId" />
+        <p class="text-xs text-text-muted leading-relaxed">
+          将从数据库和 Cloudflare / 边缘 KV 中立即彻底删除 <strong id="fdel-fqdn-label" class="font-mono text-text-main"></strong> 并写入合规审计日志。
+        </p>
+        <div>
+          <label for="fdel-reason-input" class="block text-xs font-medium text-text-muted mb-1">违规清理原因</label>
+          <input
+            id="fdel-reason-input"
+            name="reason"
+            required
+            placeholder="例如：指向恶意主机或钓鱼链接"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main"
+          />
+        </div>
+      </div>
+      <div class="bg-background/50 px-6 py-3.5">
+        <FormActionBar
+          submitVariant="danger"
+          submitLabel="确认强删"
+          submitId="fdel-submit-btn"
+          cancelLabel="取消"
+          cancelAction="close-dialog"
+          borderTop={false}
+          size="sm"
+        />
+      </div>
+    </form>
+  </Modal>
+
+  <script id="gdns-seed-json" type="application/json" set:html={safeJsonLd(records)} />
+</AdminLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    downloadCsv,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const search = document.getElementById('gdns-search') as HTMLInputElement | null;
+  const typeF = document.getElementById('gdns-type-filter') as HTMLSelectElement | null;
+  const syncF = document.getElementById('gdns-sync-filter') as HTMLSelectElement | null;
+  const rows = document.querySelectorAll('[data-gdns-row]');
+
+  const applyFilter = () => {
+    const q = (search?.value || '').trim().toLowerCase();
+    const t = typeF?.value || 'all';
+    const s = syncF?.value || 'all';
+    rows.forEach((row) => {
+      const ok =
+        (!q || (row.getAttribute('data-search') || '').includes(q)) &&
+        (t === 'all' || row.getAttribute('data-type') === t) &&
+        (s === 'all' || row.getAttribute('data-sync') === s);
+      row.classList.toggle('hidden', !ok);
+    });
+  };
+
+  search?.addEventListener('input', applyFilter);
+  typeF?.addEventListener('change', applyFilter);
+  syncF?.addEventListener('change', applyFilter);
+
+  const retryAllBtn = document.getElementById('gdns-retry-all') as HTMLButtonElement | null;
+  retryAllBtn?.addEventListener('click', async () => {
+    setButtonLoading(retryAllBtn, true, '重试中...');
+    try {
+      const res = await apiFetch<{ retried: number; syncedCount: number }>('/api/dns', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'retry_failed' }),
+      });
+      showToast(`批量重试完成：处理 ${res.retried} 条，成功 ${res.syncedCount} 条`, 'success');
+      setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+    } catch (err: any) {
+      showToast(err?.message || '批量重试失败', 'error');
+    } finally {
+      setButtonLoading(retryAllBtn, false);
+    }
+  });
+
+  document.querySelectorAll('[data-gdns-retry]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const recordId = btn.getAttribute('data-gdns-retry');
+      try {
+        await apiFetch('/api/dns', { method: 'POST', body: JSON.stringify({ action: 'retry', recordId }) });
+        showToast('已重新推送同步', 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '重试失败', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-gdns-pause]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const recordId = btn.getAttribute('data-gdns-pause');
+      const pause = btn.getAttribute('data-next-pause') === 'true';
+      try {
+        await apiFetch('/api/dns', { method: 'PUT', body: JSON.stringify({ recordId, pause }) });
+        showToast(pause ? '已暂停线上解析' : '已恢复线上解析', 'success');
+        setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 350);
+      } catch (err: any) {
+        showToast(err?.message || '状态更新失败', 'error');
+      }
+    });
+  });
+
+  const fdelForm = document.getElementById('force-del-dns-form') as HTMLFormElement | null;
+  const fdelSubmitBtn = document.getElementById('fdel-submit-btn') as HTMLButtonElement | null;
+  const fdelGuard = attachFormGuard(fdelForm, { pageScope: false });
+
+  document.querySelectorAll('[data-gdns-force-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      fdelForm?.reset();
+      (document.getElementById('fdel-rec-id') as HTMLInputElement).value = btn.getAttribute('data-gdns-force-del') || '';
+      (document.getElementById('fdel-dom-id') as HTMLInputElement).value = btn.getAttribute('data-gdns-dom') || '';
+      const lbl = document.getElementById('fdel-fqdn-label');
+      if (lbl) lbl.textContent = btn.getAttribute('data-gdns-fqdn') || '';
+      hideInlineAlert('fdel-form-error');
+      fdelGuard?.commit();
+      openModal('force-del-dns-dialog', { focusSelector: '#fdel-reason-input' });
+    });
+  });
+
+  fdelForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('fdel-form-error');
+    const fd = new FormData(fdelForm);
+    const qs = new URLSearchParams({
+      domainId: String(fd.get('domainId') || ''),
+      recordId: String(fd.get('recordId') || ''),
+      reason: String(fd.get('reason') || ''),
+    });
+    setButtonLoading(fdelSubmitBtn, true, '强删中...');
+    try {
+      await apiFetch(`/api/dns?${qs.toString()}`, { method: 'DELETE' });
+      fdelGuard?.commit();
+      await closeModal('force-del-dns-dialog', { force: true });
+      showToast('已强删该解析记录并记录审计日志', 'warning');
+      setTimeout(() => navigateWithPreviewSession(window.location.href, { forceReload: true }), 400);
+    } catch (err: any) {
+      const msg = err?.message || '强删失败';
+      showInlineAlert('fdel-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(fdelSubmitBtn, false);
+    }
+  });
+
+  document.getElementById('gdns-export-csv')?.addEventListener('click', () => {
+    const data = JSON.parse(document.getElementById('gdns-seed-json')?.textContent || '[]');
+    downloadCsv('niux-global-dns.csv', data, [
+      { header: 'FQDN', accessor: (r: any) => r.fqdn },
+      { header: '类型', accessor: (r: any) => r.recordType },
+      { header: '目标值', accessor: (r: any) => r.value },
+      { header: '同步状态', accessor: (r: any) => r.syncStatus },
+      { header: '持有人', accessor: (r: any) => r.ownerName },
+      { header: '邮箱', accessor: (r: any) => r.ownerEmail },
+      { header: '错误信息', accessor: (r: any) => r.lastError || '' },
+    ]);
+  });
+</script>

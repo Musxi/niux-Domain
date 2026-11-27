@@ -1,0 +1,32 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import CommunityView from '../components/views/CommunityView.astro';
+import { buildBreadcrumbJsonLd } from '../lib/seo';
+import { ServerStore } from '../lib/server/store';
+
+const lang = 'zh';
+const [config, zones, posts] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getPosts(Astro.locals.env),
+]);
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: '首页', path: '/' },
+    { name: '开发者社区', path: '/community' },
+  ]),
+];
+---
+
+<BaseLayout
+  title={config.content.zh.communityPageTitle}
+  description={config.content.zh.communityPageSubtitle}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <CommunityView lang={lang} config={config} posts={posts} user={Astro.locals.user} />
+</BaseLayout>

@@ -1,0 +1,2407 @@
+---
+import type { Language, SystemConfig, User } from '../../types';
+import Alert from '../ui/Alert.astro';
+import Button from '../ui/Button.astro';
+import Modal from '../ui/Modal.astro';
+import {
+  GEO_ACTION_META,
+  GEO_CRAWLER_PRESETS,
+  GEO_DIMENSION_REGISTRY,
+  GEO_ENGINE_REGISTRY,
+  GEO_TIER_ORDER,
+} from '../../lib/geo/registry';
+import { resolveLocalizedPrice } from '../../lib/i18n';
+import {
+  compareBaselineVsLatest,
+  computeMultiSeriesTrend,
+  computeRadarPolygon,
+  simulateRankingLift,
+} from '../../lib/geo/engine';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+import { buildGeoMonitoringSummary } from '../../pages/api/geo/overview';
+
+interface Props {
+  lang: Language;
+  config: SystemConfig;
+  user: User | null;
+  initialDomain?: string;
+  embedded?: boolean;
+  adminDiagnostic?: boolean;
+}
+
+const {
+  lang,
+  config,
+  user,
+  initialDomain = '',
+  embedded = false,
+  adminDiagnostic = false,
+} = Astro.props;
+const env = Astro.locals.env;
+const geoCfg = config.geoConfig;
+const isZh = lang === 'zh';
+const isAdminDiag = Boolean(adminDiagnostic && user?.role === 'admin');
+
+// SSR hydrate initial state so charts, matrices, and watchlists render immediately with zero blank frames
+const [wallet, allDomains, rawAudits, hostedAssets, pushLogs, ledger] = user
+  ? await Promise.all([
+      ServerStore.getUserGeoWallet(env, user),
+      ServerStore.getDomains(env),
+      ServerStore.getGeoAudits(env, { ownerId: user.id, limit: 60 }),
+      ServerStore.getHostedGeoAssets(env, user.id),
+      ServerStore.getGeoPushLogs(env, user.id, 40),
+      ServerStore.getGeoCreditLedger(env, user.id, 40),
+    ])
+  : await Promise.all([
+      Promise.resolve(null),
+      Promise.resolve([]),
+      ServerStore.getGeoAudits(env, { ownerId: 'u_mock_123', limit: 20 }),
+      ServerStore.getHostedGeoAssets(env, 'u_mock_123'),
+      ServerStore.getGeoPushLogs(env, 'u_mock_123', 10),
+      Promise.resolve([]),
+    ]);
+
+const audits = rawAudits.length > 0 ? rawAudits : await ServerStore.getGeoAudits(env, { limit: 10 });
+const ownedDomains = user
+  ? allDomains
+      .filter((d) => d.ownerId === user.id && !d.allowRegistration)
+      .map((d) => ({
+        id: d.id,
+        fullAddress: d.fullAddress,
+        description: d.description,
+      }))
+  : [];
+
+const hostedMap = new Map(
+  hostedAssets.map((h) => [h.domain.toLowerCase(), { version: h.version, isActive: h.isActive }])
+);
+const { watchlist, comparisons } = buildGeoMonitoringSummary(audits, hostedMap);
+
+const selectedDomain =
+  initialDomain.trim().toLowerCase() ||
+  ownedDomains[0]?.fullAddress?.toLowerCase() ||
+  audits[0]?.domain?.toLowerCase() ||
+  'mycool.niux.com';
+
+const domainAudits = audits
+  .filter((a) => a.domain.toLowerCase() === selectedDomain)
+  .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+const activeAudit = domainAudits[domainAudits.length - 1] || audits[0] || null;
+const baselineAudit = domainAudits[0] || activeAudit;
+const activeComparison =
+  baselineAudit && activeAudit ? compareBaselineVsLatest(baselineAudit, activeAudit) : null;
+const activeSimulation = activeAudit ? simulateRankingLift(activeAudit) : null;
+
+// Precompute SSR radar & trend SVG geometry for instant first paint
+const radarLatest = activeAudit
+  ? computeRadarPolygon(activeAudit.dimensionScores, 130, 120, 82)
+  : null;
+const radarBaseline = baselineAudit
+  ? computeRadarPolygon(baselineAudit.dimensionScores, 130, 120, 82)
+  : null;
+
+const milestones = [
+  ...hostedAssets
+    .filter((h) => h.domain.toLowerCase() === (activeAudit?.domain || '').toLowerCase())
+    .map((h) => ({
+      id: `ms_pub_${h.id}`,
+      timestamp: h.publishedAt,
+      type: 'publish' as const,
+      label: isZh ? `边缘托管 v${h.version}` : `Edge Host v${h.version}`,
+    })),
+  ...pushLogs
+    .filter((p) => p.domain.toLowerCase() === (activeAudit?.domain || '').toLowerCase())
+    .slice(0, 3)
+    .map((p) => ({
+      id: `ms_push_${p.id}`,
+      timestamp: p.createdAt,
+      type: 'push' as const,
+      label: p.channel === 'baidu' ? (isZh ? '百度推送' : 'Baidu Push') : 'IndexNow',
+    })),
+];
+const trendGeo = computeMultiSeriesTrend(
+  domainAudits.length > 0 ? domainAudits : audits.slice(0, 5),
+  milestones,
+  620,
+  210
+);
+
+const initialPayload = {
+  lang,
+  authenticated: Boolean(user),
+  adminDiagnostic: isAdminDiag,
+  selectedDomain,
+  geoConfig: geoCfg,
+  registries: {
+    engines: GEO_ENGINE_REGISTRY,
+    crawlers: GEO_CRAWLER_PRESETS,
+    dimensions: GEO_DIMENSION_REGISTRY,
+    actions: GEO_ACTION_META,
+  },
+  wallet,
+  ownedDomains,
+  audits,
+  hostedAssets,
+  pushLogs,
+  ledger,
+  watchlist,
+  comparisons,
+};
+
+const tierOrder = GEO_TIER_ORDER;
+const actionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit'] as const;
+---
+
+<section
+  class={embedded ? 'rounded-xl border border-border bg-surface mb-6' : 'border-b border-border bg-surface'}
+  data-geo-studio="true"
+>
+  <div class={embedded ? 'p-5 sm:p-6 space-y-5' : 'mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6'}>
+    {isAdminDiag && (
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/[0.06] px-4 py-3 text-xs">
+        <div class="flex items-center gap-2 text-text-main">
+          <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">admin_panel_settings</span>
+          <span class="font-semibold text-primary">管理员零消耗代客诊断模式</span>
+          <span class="text-text-muted">· 本次探测不扣减用户与管理员积分，自动写入系统审计日志</span>
+        </div>
+        <a href="/admin/geo" class="font-semibold text-primary hover:underline whitespace-nowrap">
+          ← 返回 GEO 运维台
+        </a>
+      </div>
+    )}
+    <!-- Top Header + Live Points Wallet Strip -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div class="space-y-1.5">
+        {!embedded && (
+          <p class="font-mono text-xs uppercase tracking-widest text-primary font-semibold">
+            GEO &amp; SEO OPTIMIZATION PLATFORM · CHINA + GLOBAL
+          </p>
+        )}
+        <h1 class={embedded ? 'text-xl sm:text-2xl font-bold tracking-tight text-text-main' : 'text-2xl sm:text-3xl font-bold tracking-tight text-text-main'}>
+          {isZh ? '国内外 AI 搜索 (GEO) 与 SEO 优化工作台' : 'Global & China GEO / SEO Optimization Studio'}
+        </h1>
+        <p class="max-w-2xl text-sm text-text-muted">
+          {isZh
+            ? '覆盖 Google、ChatGPT、Perplexity、Claude、百度、豆包、DeepSeek、Kimi、通义千问 10 大引擎：实时探测、提排推演、站内边缘托管与双通道主动推送。'
+            : 'Audit, optimize, edge-host, and monitor visibility across 10 Global & China AI/Search engines with transparent points-based pricing.'}
+        </p>
+      </div>
+
+      <!-- Compact Points Wallet Card -->
+      <div class="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background/80 px-4 py-3">
+        <div class="pr-3 border-r border-border">
+          <div class="text-[11px] font-medium text-text-muted">
+            {isZh ? '可用 GEO 积分' : 'GEO Points'}
+          </div>
+          <div class="flex items-baseline gap-1.5 mt-0.5">
+            <span id="geo-wallet-total" class="font-mono text-2xl font-bold tabular-nums text-text-main">
+              {wallet ? wallet.totalPoints : geoCfg.freeSignupBonus}
+            </span>
+            <span class="font-mono text-[11px] text-text-muted">
+              {wallet
+                ? isZh
+                  ? `周期 ${wallet.monthlyPoints} · 永久 ${wallet.permanentPoints}`
+                  : `Cycle ${wallet.monthlyPoints} · Perm ${wallet.permanentPoints}`
+                : isZh
+                  ? '注册即赠'
+                  : 'Signup Bonus'}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          {user ? (
+            <>
+              <button
+                type="button"
+                id="geo-claim-free-btn"
+                class={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  wallet?.canClaimFreeThisMonth
+                    ? 'border-success/40 bg-success/10 text-success hover:bg-success/20'
+                    : 'border-border bg-surface text-text-muted hover:text-text-main'
+                }`}
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">redeem</span>
+                <span>{isZh ? `领免费 +${geoCfg.freeMonthlyGrant}` : `Claim +${geoCfg.freeMonthlyGrant}`}</span>
+              </button>
+              <button
+                type="button"
+                id="geo-open-credits-btn"
+                class="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 transition"
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bolt</span>
+                <span>{isZh ? '积分包 / 订阅' : 'Plans & Packs'}</span>
+              </button>
+            </>
+          ) : (
+            <Button variant="primary" size="sm" type="button" data-action="open-auth">
+              {isZh ? `登录领 ${geoCfg.freeSignupBonus} 免费积分` : `Sign In for ${geoCfg.freeSignupBonus} Free Pts`}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+
+    <!-- 4 Studio Navigation Tabs -->
+    <div class="flex flex-wrap items-center gap-2 border-t border-border pt-4" role="tablist" id="geo-studio-tabs">
+      {[
+        { id: 'evaluate', icon: 'radar', zh: '实时评测驾驶舱', en: 'Live Audit Cockpit' },
+        { id: 'monitor', icon: 'monitoring', zh: '监控与提排验收', en: 'Monitoring & Lift Proof' },
+        { id: 'assets', icon: 'auto_awesome', zh: '资产工坊与边缘托管', en: 'Asset Studio & Hosting' },
+        { id: 'push', icon: 'send', zh: '双通道推送与积分账本', en: 'Push Hub & Ledger' },
+      ].map((t, idx) => (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={idx === 0 ? 'true' : 'false'}
+          data-geo-tab={t.id}
+          class={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap ${
+            idx === 0
+              ? 'border-primary bg-primary/10 text-primary'
+              : 'border-border bg-background text-text-muted hover:text-text-main'
+          }`}
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">{t.icon}</span>
+          <span>{isZh ? t.zh : t.en}</span>
+        </button>
+      ))}
+    </div>
+  </div>
+</section>
+
+<section class={embedded ? 'space-y-6' : 'mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6'}>
+  <Alert id="geo-global-error" variant="error" hidden />
+
+  <!-- Post-Action Immediate Lift Receipt Banner (revealed right after Edge Publish or Push) -->
+  <div
+    id="geo-post-action-banner"
+    class="hidden rounded-xl border border-success/40 bg-success/10 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+  >
+    <div class="space-y-1">
+      <div class="flex items-center gap-2 text-sm font-bold text-success">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified</span>
+        <span id="geo-post-action-title"></span>
+      </div>
+      <p id="geo-post-action-desc" class="text-xs text-text-main"></p>
+      <div id="geo-post-action-links" class="flex flex-wrap gap-2 pt-1"></div>
+    </div>
+    <button
+      type="button"
+      id="geo-reaudit-now-btn"
+      class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-95 transition"
+    >
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">fact_check</span>
+      <span>
+        {isZh
+          ? `立即复测验收提分 (-${geoCfg.actionCosts.monitorRefresh} 积分)`
+          : `Re-Audit & Verify Lift (-${geoCfg.actionCosts.monitorRefresh} pts)`}
+      </span>
+    </button>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 1: LIVE EVALUATION COCKPIT                                       -->
+  <!-- ===================================================================== -->
+  <div data-geo-panel="evaluate" class="space-y-6">
+    <!-- Target Selector & Trigger Bar -->
+    <div class="rounded-xl border border-border bg-surface p-5 space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+        <div class="lg:col-span-3">
+          <label for="geo-owned-select" class="block text-xs font-medium text-text-muted mb-1">
+            {isZh ? '站内 NIUX 域名（支持边缘托管）' : 'Owned NIUX Subdomain'}
+          </label>
+          <select
+            id="geo-owned-select"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+          >
+            <option value="">{isZh ? '— 选择名下域名或输入外部网址 —' : '— Select owned or enter URL —'}</option>
+            {ownedDomains.map((d) => (
+              <option value={d.fullAddress} selected={d.fullAddress.toLowerCase() === selectedDomain}>
+                {d.fullAddress}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div class="lg:col-span-5">
+          <label for="geo-target-input" class="block text-xs font-medium text-text-muted mb-1">
+            {isZh ? '检测目标域名或完整 URL（站内 / 外部通用）' : 'Target Domain or Full URL (Any Site)'}
+          </label>
+          <input
+            id="geo-target-input"
+            type="text"
+            value={selectedDomain}
+            placeholder="https://example.com 或 mycool.niux.com"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+
+        <div class="lg:col-span-4 flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <button
+            type="button"
+            id="geo-run-lite-btn"
+            class="h-10 flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">play_arrow</span>
+            <span>
+              {isZh
+                ? `实时评测 (-${geoCfg.actionCosts.liteAudit} 积分)`
+                : `Lite Audit (-${geoCfg.actionCosts.liteAudit} pts)`}
+            </span>
+          </button>
+          <button
+            type="button"
+            id="geo-run-deep-btn"
+            class="h-10 inline-flex items-center justify-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary/20 transition whitespace-nowrap"
+          >
+            <span>
+              {isZh
+                ? `深度诊断 (-${geoCfg.actionCosts.deepAudit})`
+                : `Deep (-${geoCfg.actionCosts.deepAudit})`}
+            </span>
+          </button>
+          <button
+            type="button"
+            id="geo-self-check-btn"
+            title={isZh ? '探测当前 NIUX 平台首页真实 GEO/SEO 信号' : 'Live self-check current NIUX origin'}
+            class="h-10 inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-background px-3 text-xs font-medium text-text-muted hover:text-text-main hover:border-primary/40 transition whitespace-nowrap"
+          >
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">bolt</span>
+            <span>{isZh ? '自检演示' : 'Self-Check'}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 6-Stage Real-Time Visual Probe Pipeline -->
+      <div class="border-t border-border pt-4">
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-xs font-semibold text-text-main">
+            {isZh ? '6 阶段边缘实时探测流水线' : '6-Stage Edge Probe Pipeline'}
+          </span>
+          <span id="geo-probe-target-meta" class="font-mono text-[11px] text-text-muted tabular-nums">
+            {activeAudit
+              ? `${activeAudit.domain} · TTFB ${activeAudit.signals.ttfbMs}ms · ${activeAudit.createdAt.slice(0, 16).replace('T', ' ')}`
+              : ''}
+          </span>
+        </div>
+        <div id="geo-stages-strip" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {(activeAudit?.stages || []).map((st) => (
+            <div class="rounded-lg border border-border bg-background/70 p-2.5 space-y-1">
+              <div class="flex items-center justify-between gap-1">
+                <span
+                  class={`inline-block h-2 w-2 rounded-full ${
+                    st.status === 'passed'
+                      ? 'bg-success'
+                      : st.status === 'failed'
+                        ? 'bg-error'
+                        : 'bg-warning'
+                  }`}
+                ></span>
+                <span class="font-mono text-[10px] text-text-muted tabular-nums">{st.latencyMs}ms</span>
+              </div>
+              <div class="text-[11px] font-semibold text-text-main truncate">
+                {isZh ? st.labelZh : st.labelEn}
+              </div>
+              <div class="text-[10px] text-text-muted line-clamp-2">
+                {isZh ? st.detailZh : st.detailEn}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <!-- 3-Panel Score, Before/After Radar & Interactive What-If Lift Simulator -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Panel 1: Radial Score Gauge -->
+      <div class="lg:col-span-3 rounded-xl border border-border bg-surface p-5 flex flex-col justify-between space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-text-main">{isZh ? '综合可见度评分' : 'Overall Visibility'}</h2>
+          <span
+            id="geo-grade-badge"
+            class="font-mono text-xs font-bold px-2 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary"
+          >
+            {activeAudit?.grade || 'B'}
+          </span>
+        </div>
+
+        <div class="flex flex-col items-center py-2">
+          <svg viewBox="0 0 160 160" class="w-40 h-40" aria-label="GEO SEO Score Gauge">
+            <circle cx="80" cy="80" r="64" fill="none" stroke="currentColor" stroke-width="10" class="text-border" />
+            <circle
+              id="geo-gauge-arc"
+              cx="80"
+              cy="80"
+              r="64"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="10"
+              stroke-linecap="round"
+              stroke-dasharray="402.12"
+              stroke-dashoffset={402.12 * (1 - (activeAudit?.overallScore || 0) / 100)}
+              transform="rotate(-90 80 80)"
+              class="text-primary transition-all duration-500 motion-reduce:transition-none"
+            />
+            <text
+              id="geo-gauge-score"
+              x="80"
+              y="78"
+              text-anchor="middle"
+              class="fill-current text-text-main font-mono text-3xl font-bold tabular-nums"
+            >
+              {activeAudit?.overallScore ?? 0}
+            </text>
+            <text x="80" y="99" text-anchor="middle" class="fill-current text-text-muted text-[11px]">
+              / 100
+            </text>
+          </svg>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 border-t border-border pt-3.5 text-center">
+          <div class="rounded-lg bg-background p-2.5 border border-border/60">
+            <div class="text-[11px] text-text-muted">GEO (AI)</div>
+            <div id="geo-subscore-geo" class="font-mono text-lg font-bold tabular-nums text-primary">
+              {activeAudit?.geoScore ?? 0}
+            </div>
+          </div>
+          <div class="rounded-lg bg-background p-2.5 border border-border/60">
+            <div class="text-[11px] text-text-muted">SEO (Search)</div>
+            <div id="geo-subscore-seo" class="font-mono text-lg font-bold tabular-nums text-success">
+              {activeAudit?.seoScore ?? 0}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel 2: 5-Dimension Before vs After Overlay Radar Chart -->
+      <div class="lg:col-span-4 rounded-xl border border-border bg-surface p-5 flex flex-col justify-between space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-text-main">
+            {isZh ? '5 维前后对比雷达图' : '5D Baseline vs Latest Radar'}
+          </h2>
+          <div class="flex items-center gap-3 text-[10px] text-text-muted">
+            <span class="inline-flex items-center gap-1">
+              <span class="inline-block w-3 border-t-2 border-dashed border-text-muted"></span>
+              {isZh ? '基线' : 'Base'}
+            </span>
+            <span class="inline-flex items-center gap-1 text-primary font-semibold">
+              <span class="inline-block w-3 border-t-2 border-primary"></span>
+              {isZh ? '最新' : 'Latest'}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex justify-center">
+          <svg
+            id="geo-radar-svg"
+            viewBox="0 0 260 240"
+            class="w-full max-w-[260px] h-[220px]"
+            aria-label="5-Dimension GEO SEO Radar Chart"
+          >
+            {[0.25, 0.5, 0.75, 1].map((scale) => {
+              const ringPts = GEO_DIMENSION_REGISTRY.map((_, idx) => {
+                const a = -Math.PI / 2 + (idx * 2 * Math.PI) / GEO_DIMENSION_REGISTRY.length;
+                return `${(130 + Math.cos(a) * 82 * scale).toFixed(1)},${(120 + Math.sin(a) * 82 * scale).toFixed(1)}`;
+              }).join(' ');
+              return (
+                <polygon
+                  points={ringPts}
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1"
+                  class="text-border"
+                />
+              );
+            })}
+            {radarBaseline && (
+              <polygon
+                id="geo-radar-baseline-poly"
+                points={radarBaseline.points}
+                fill="currentColor"
+                fill-opacity="0.08"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-dasharray="4 3"
+                class="text-text-muted"
+              />
+            )}
+            {radarLatest && (
+              <polygon
+                id="geo-radar-latest-poly"
+                points={radarLatest.points}
+                fill="currentColor"
+                fill-opacity="0.2"
+                stroke="currentColor"
+                stroke-width="2"
+                class="text-primary"
+              />
+            )}
+            {(radarLatest?.vertices || []).map((v) => {
+              const meta = GEO_DIMENSION_REGISTRY.find((d) => d.key === v.key);
+              return (
+                <text
+                  x={v.labelX}
+                  y={v.labelY}
+                  text-anchor="middle"
+                  class="fill-current text-text-muted text-[10px] font-medium"
+                >
+                  {isZh ? meta?.shortZh : meta?.shortEn}
+                </text>
+              );
+            })}
+          </svg>
+        </div>
+
+        <div id="geo-dim-legend" class="grid grid-cols-5 gap-1 border-t border-border pt-2.5 text-center">
+          {GEO_DIMENSION_REGISTRY.map((d) => (
+            <div>
+              <div class="text-[10px] text-text-muted truncate">{isZh ? d.shortZh : d.shortEn}</div>
+              <div class="font-mono text-xs font-bold tabular-nums text-text-main">
+                {activeAudit?.dimensionScores[d.key] ?? 0}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <!-- Panel 3: Interactive Optimization Action -> Ranking Lift Simulator (What-If) -->
+      <div class="lg:col-span-5 rounded-xl border border-border bg-surface p-5 flex flex-col justify-between space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-text-main">
+              {isZh ? '优化动作 → 提排增益推演器 (What-If)' : 'Optimization → Ranking Lift Simulator'}
+            </h2>
+            <p class="text-[11px] text-text-muted mt-0.5">
+              {isZh
+                ? '勾选计划执行的修复项，实时预览综合分、引擎达标数与模型估算引用增益'
+                : 'Toggle fixes below to preview projected score, ready engines & modeled citation lift'}
+            </p>
+          </div>
+          <span class="font-mono text-[10px] px-2 py-0.5 rounded border border-border bg-background text-text-muted shrink-0">
+            {isZh ? '规则模型估算' : 'Rule Estimate'}
+          </span>
+        </div>
+
+        <!-- Before -> After Comparison Bar -->
+        <div id="geo-sim-summary" class="rounded-lg border border-border bg-background/70 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-text-muted">{isZh ? '预计综合评分跃迁' : 'Projected Score Jump'}</span>
+            <span class="font-mono font-bold tabular-nums text-text-main">
+              <span id="sim-before-score">{activeSimulation?.currentScore ?? 0}</span>
+              <span class="mx-1.5 text-text-muted">→</span>
+              <span id="sim-after-score" class="text-success">{activeSimulation?.projectedScore ?? 0}</span>
+              <span id="sim-delta-badge" class="ml-1.5 text-success">
+                (+{activeSimulation?.scoreGain ?? 0})
+              </span>
+            </span>
+          </div>
+          <div class="h-2.5 w-full rounded-full bg-border overflow-hidden relative">
+            <div
+              id="sim-bar-after"
+              class="h-full bg-success/40 transition-all duration-300 motion-reduce:transition-none"
+              style={`width: ${activeSimulation?.projectedScore ?? 0}%`}
+            ></div>
+            <div
+              id="sim-bar-before"
+              class="h-full bg-primary absolute top-0 left-0 transition-all duration-300 motion-reduce:transition-none"
+              style={`width: ${activeSimulation?.currentScore ?? 0}%`}
+            ></div>
+          </div>
+          <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+            <div>
+              <div class="text-[10px] text-text-muted">{isZh ? '10 引擎达标' : 'Ready Engines'}</div>
+              <div id="sim-engines-val" class="font-mono text-xs font-bold tabular-nums text-text-main">
+                {activeSimulation?.currentReadyEngines ?? 0}/10 → {activeSimulation?.projectedReadyEngines ?? 0}/10
+              </div>
+            </div>
+            <div>
+              <div class="text-[10px] text-text-muted">{isZh ? 'AI 引用权重估算' : 'AI Citation Lift*'}</div>
+              <div id="sim-citation-val" class="font-mono text-xs font-bold tabular-nums text-success">
+                +{activeSimulation?.estimatedCitationLiftPct ?? 0}%
+              </div>
+            </div>
+            <div>
+              <div class="text-[10px] text-text-muted">{isZh ? '收录提速估算' : 'Index Speedup*'}</div>
+              <div id="sim-speed-val" class="font-mono text-xs font-bold tabular-nums text-primary">
+                +{activeSimulation?.estimatedIndexingSpeedupPct ?? 0}%
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Checkable Fix Items -->
+        <div id="geo-sim-checklist" class="space-y-2 max-h-40 overflow-y-auto pr-1"></div>
+      </div>
+    </div>
+
+    <!-- Domestic (5) vs Global (5) 10-Engine Readiness Heatmap Matrix -->
+    <div class="rounded-xl border border-border bg-surface p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-semibold text-text-main">
+            {isZh ? '国内外 10 大 AI 与搜索引擎就绪矩阵' : 'Global (5) vs China (5) Engine Readiness Matrix'}
+          </h2>
+          <p class="text-xs text-text-muted">
+            {isZh
+              ? '基于实时探测到的 robots.txt、/llms.txt、Schema 实体与推送协议逐一评估爬虫与引用状态'
+              : 'Evaluated per engine from live robots.txt, /llms.txt, Schema JSON-LD & push protocols'}
+          </p>
+        </div>
+        <div id="geo-engine-ready-summary" class="font-mono text-xs font-semibold tabular-nums text-primary"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="space-y-2.5">
+          <div class="text-xs font-semibold uppercase tracking-wider text-text-muted border-b border-border pb-2">
+            {isZh ? '海外引擎 (5) · Global Search & AI' : 'Global Search & AI Engines (5)'}
+          </div>
+          <div id="geo-engines-global" class="space-y-2"></div>
+        </div>
+        <div class="space-y-2.5">
+          <div class="text-xs font-semibold uppercase tracking-wider text-text-muted border-b border-border pb-2">
+            {isZh ? '国内引擎 (5) · China Search & AI' : 'China Domestic Search & AI Engines (5)'}
+          </div>
+          <div id="geo-engines-domestic" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filterable Diagnostic Issues List -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <h2 class="text-base font-semibold text-text-main">
+          {isZh ? '逐项诊断与修复建议' : 'Actionable Diagnostics Checklist'}
+        </h2>
+        <div class="flex flex-wrap items-center gap-1.5" id="geo-issue-filters">
+          {[
+            { id: 'all', label: isZh ? '全部' : 'All' },
+            { id: 'critical', label: isZh ? '严重' : 'Critical' },
+            { id: 'warning', label: isZh ? '警告' : 'Warning' },
+            { id: 'passed', label: isZh ? '已通过' : 'Passed' },
+            { id: 'geo', label: 'GEO' },
+            { id: 'seo', label: 'SEO' },
+          ].map((f, idx) => (
+            <button
+              type="button"
+              data-issue-filter={f.id}
+              class={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                idx === 0
+                  ? 'border-primary bg-primary/10 text-primary'
+                  : 'border-border bg-background text-text-muted hover:text-text-main'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="geo-issues-list" class="divide-y divide-border"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 2: CONTINUOUS MONITORING & LIFT VERIFICATION                     -->
+  <!-- ===================================================================== -->
+  <div data-geo-panel="monitor" class="hidden space-y-6">
+    <!-- 4-Column Monitoring KPI Strip -->
+    <div id="geo-monitor-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+    <!-- Action-Annotated Multi-Series Trend Curve + Baseline vs Latest Lift Proof -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-7 rounded-xl border border-border bg-surface p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-text-main">
+              {isZh ? '优化动作标注趋势曲线' : 'Action-Annotated Visibility Trend'}
+            </h2>
+            <p class="text-xs text-text-muted">
+              {isZh
+                ? '直观对照「边缘托管发布 / 主动推送」前后综合分、GEO 与 SEO 的真实跃迁'
+                : 'Track Overall, GEO & SEO scores before and after Edge Publish & Push milestones'}
+            </p>
+          </div>
+          <select
+            id="geo-monitor-domain-select"
+            class="h-8 rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-text-main"
+          ></select>
+        </div>
+
+        <div class="relative rounded-lg border border-border bg-background/60 p-3">
+          <svg
+            id="geo-trend-svg"
+            viewBox="0 0 620 210"
+            class="w-full h-52"
+            aria-label="Action-Annotated Multi-Series Trend Chart"
+          >
+            {[0, 25, 50, 75, 100].map((v) => {
+              const y = 24 + (1 - v / 100) * 154;
+              return (
+                <g>
+                  <line x1="36" y1={y} x2="596" y2={y} stroke="currentColor" stroke-width="1" class="text-border/70" />
+                  <text x="30" y={y + 3} text-anchor="end" class="fill-current text-text-muted font-mono text-[10px]">
+                    {v}
+                  </text>
+                </g>
+              );
+            })}
+            {trendGeo.areaPath && (
+              <path d={trendGeo.areaPath} fill="currentColor" fill-opacity="0.08" class="text-primary" />
+            )}
+            {trendGeo.overallPath && (
+              <path d={trendGeo.overallPath} fill="none" stroke="currentColor" stroke-width="2.5" class="text-primary" />
+            )}
+            {trendGeo.geoPath && (
+              <path d={trendGeo.geoPath} fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" class="text-info" />
+            )}
+            {trendGeo.seoPath && (
+              <path d={trendGeo.seoPath} fill="none" stroke="currentColor" stroke-width="1.5" class="text-success" />
+            )}
+          </svg>
+          <div id="geo-trend-tooltip" class="hidden pointer-events-none absolute top-3 right-3 rounded-lg border border-border bg-surface px-3 py-2 text-[11px] shadow-sm"></div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-4 text-[11px] text-text-muted">
+          <span class="inline-flex items-center gap-1.5 font-semibold text-primary">
+            <span class="inline-block w-3 h-0.5 bg-primary"></span> {isZh ? '综合分' : 'Overall'}
+          </span>
+          <span class="inline-flex items-center gap-1.5 text-info">
+            <span class="inline-block w-3 border-t-2 border-dashed border-info"></span> GEO (AI)
+          </span>
+          <span class="inline-flex items-center gap-1.5 text-success">
+            <span class="inline-block w-3 h-0.5 bg-success"></span> SEO
+          </span>
+          <span class="inline-flex items-center gap-1.5 text-warning">
+            <span class="inline-block h-2.5 w-2.5 rotate-45 bg-warning"></span> {isZh ? '边缘托管发布 / 推送事件' : 'Publish / Push Event'}
+          </span>
+        </div>
+      </div>
+
+      <!-- Baseline vs Latest Verified Lift Comparison Card -->
+      <div class="lg:col-span-5 rounded-xl border border-border bg-surface p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-text-main">
+            {isZh ? '前后基线验收对比' : 'Baseline vs Latest Verification'}
+          </h2>
+          <span id="geo-comp-badge" class="font-mono text-xs font-bold text-success tabular-nums">
+            {activeComparison && activeComparison.scoreDelta >= 0 ? `▲ +${activeComparison.scoreDelta}` : ''}
+          </span>
+        </div>
+
+        <div id="geo-comp-dims" class="space-y-2.5"></div>
+
+        <div class="border-t border-border pt-3 space-y-2">
+          <div class="text-xs font-semibold text-text-main">
+            {isZh ? '引擎状态转绿验收（受阻/待补 → 已就绪）' : 'Engine Status Green-Flips'}
+          </div>
+          <div id="geo-comp-flips" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Domain Watchlist Table -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex items-center justify-between border-b border-border px-5 py-4">
+        <h2 class="text-base font-semibold text-text-main">
+          {isZh ? '多域名监控追踪列表' : 'Multi-Domain Monitoring Watchlist'}
+        </h2>
+        <span class="font-mono text-xs text-text-muted">
+          {isZh ? `复测验收 ${geoCfg.actionCosts.monitorRefresh} 积分/次` : `Re-check: ${geoCfg.actionCosts.monitorRefresh} pts`}
+        </span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/60 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">{isZh ? '域名' : 'Domain'}</th>
+              <th class="px-5 py-3 font-semibold">{isZh ? '最新 / 基线分' : 'Latest / Base'}</th>
+              <th class="px-5 py-3 font-semibold">{isZh ? '净提升' : 'Net Gain'}</th>
+              <th class="px-5 py-3 font-semibold">{isZh ? '10 引擎达标' : 'Engines'}</th>
+              <th class="px-5 py-3 font-semibold">{isZh ? '边缘托管' : 'Edge Host'}</th>
+              <th class="px-5 py-3 font-semibold text-right">{isZh ? '操作' : 'Action'}</th>
+            </tr>
+          </thead>
+          <tbody id="geo-watchlist-body" class="divide-y divide-border"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 3: ASSET STUDIO & NATIVE EDGE HOSTING                            -->
+  <!-- ===================================================================== -->
+  <div data-geo-panel="assets" class="hidden space-y-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Left: Asset Generator Controls & AI Crawler Governance Switches -->
+      <div class="lg:col-span-5 rounded-xl border border-border bg-surface p-5 space-y-5">
+        <div>
+          <h2 class="text-base font-semibold text-text-main">
+            {isZh ? '一键资产参数与 AI 爬虫治理' : 'Asset Parameters & AI Crawler Governance'}
+          </h2>
+          <p class="text-xs text-text-muted mt-0.5">
+            {isZh
+              ? '零成本确定性生成标准文件；站内 NIUX 域名支持 1 键直发边缘节点托管生效'
+              : 'Zero-cost deterministic synthesis; owned NIUX subdomains deploy live to edge nodes in 1 click'}
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <label for="asset-domain-input" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '目标域名' : 'Target Domain'}
+            </label>
+            <input
+              id="asset-domain-input"
+              type="text"
+              value={selectedDomain}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="asset-title-input" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '站点品牌标题' : 'Site Brand Title'}
+            </label>
+            <input
+              id="asset-title-input"
+              type="text"
+              placeholder={isZh ? '例如：MyCool Dev — 独立开发者技术文档与开源项目' : 'e.g. MyCool Dev — Open Source Docs'}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="asset-desc-input" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '核心事实定义摘要（用于 /llms.txt 与 Schema）' : 'Core Factual Summary (for /llms.txt & Schema)'}
+            </label>
+            <textarea
+              id="asset-desc-input"
+              rows="2"
+              placeholder={isZh ? '清晰描述您的产品定位、适用人群与核心能力...' : 'Describe what your site offers clearly for AI citation...'}
+              class="w-full rounded-lg border border-border bg-background p-2.5 text-xs text-text-main focus:border-primary focus:outline-none"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Crawler Toggle Matrix from GEO_CRAWLER_PRESETS -->
+        <div class="border-t border-border pt-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-text-main">
+              {isZh ? '国内外 AI 爬虫精细放行开关' : 'Global & China AI Crawler Switches'}
+            </span>
+            <span class="text-[10px] text-text-muted">{isZh ? '区分检索引用 vs 训练' : 'Retrieval vs Training'}</span>
+          </div>
+          <div id="asset-crawler-toggles" class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+            {GEO_CRAWLER_PRESETS.map((c) => (
+              <label class="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2 cursor-pointer text-xs">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-mono font-semibold text-text-main">{c.bot}</span>
+                    <span class={`text-[10px] font-medium ${c.purpose === 'training' ? 'text-warning' : 'text-primary'}`}>
+                      {c.purpose === 'training' ? (isZh ? '训练' : 'Train') : (isZh ? '检索' : 'Search')}
+                    </span>
+                  </div>
+                  <div class="text-[10px] text-text-muted truncate">{isZh ? c.noteZh : c.noteEn}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  data-crawler-bot={c.bot}
+                  checked={c.recommendedAllow}
+                  class="h-4 w-4 accent-primary shrink-0"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            id="geo-generate-assets-btn"
+            class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-primary bg-primary/10 px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/20 transition"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">auto_awesome</span>
+            <span>
+              {isZh
+                ? `生成全套资产 (-${geoCfg.actionCosts.assetGenerate} 积分)`
+                : `Generate Bundle (-${geoCfg.actionCosts.assetGenerate} pts)`}
+            </span>
+          </button>
+          <button
+            type="button"
+            id="geo-publish-edge-btn"
+            class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 transition"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">cloud_upload</span>
+            <span>
+              {isZh
+                ? `发布边缘托管 (-${geoCfg.actionCosts.edgePublish} 积分)`
+                : `Publish Edge Host (-${geoCfg.actionCosts.edgePublish} pts)`}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right: 4-File Preview / Editor + Copy / Download -->
+      <div class="lg:col-span-7 rounded-xl border border-border bg-surface p-5 flex flex-col space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <div class="flex flex-wrap items-center gap-1.5" id="asset-file-tabs">
+            {[
+              { id: 'llms', label: '/llms.txt' },
+              { id: 'robots', label: '/robots.txt' },
+              { id: 'schema', label: 'Schema JSON-LD' },
+              { id: 'sitemap', label: '/sitemap.xml' },
+            ].map((ft, idx) => (
+              <button
+                type="button"
+                data-asset-file={ft.id}
+                class={`rounded-md border px-3 py-1.5 font-mono text-xs font-semibold transition ${
+                  idx === 0
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background text-text-muted hover:text-text-main'
+                }`}
+              >
+                {ft.label}
+              </button>
+            ))}
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              id="asset-copy-btn"
+              class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-text-main hover:border-primary/40 transition"
+            >
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span>
+              <span>{isZh ? '复制' : 'Copy'}</span>
+            </button>
+            <button
+              type="button"
+              id="asset-download-btn"
+              class="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-text-main hover:border-primary/40 transition"
+            >
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">download</span>
+              <span>{isZh ? '下载' : 'Download'}</span>
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          id="asset-code-editor"
+          rows="18"
+          spellcheck="false"
+          class="w-full flex-1 rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-text-main focus:border-primary focus:outline-none"
+        ></textarea>
+
+        <div id="asset-hosted-status-bar" class="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted border-t border-border pt-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 4: DUAL-CHANNEL PUSH HUB & TRANSPARENT POINTS LEDGER             -->
+  <!-- ===================================================================== -->
+  <div data-geo-panel="push" class="hidden space-y-6">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- IndexNow (Global) -->
+      <div class="rounded-xl border border-border bg-surface p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-semibold text-text-main">IndexNow 国际主动推送</h2>
+            <p class="text-xs text-text-muted">
+              {isZh
+                ? '免费开放协议，一键通知 Bing、ChatGPT Search 与 Yandex 实时抓取新页面'
+                : 'Free open protocol notifying Bing, ChatGPT Search & Yandex immediately'}
+            </p>
+          </div>
+          <span class="font-mono text-xs font-semibold text-primary">
+            -{geoCfg.actionCosts.pushSubmit} {isZh ? '积分' : 'pts'}
+          </span>
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <label for="push-indexnow-domain" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '目标域名' : 'Target Domain'}
+            </label>
+            <input
+              id="push-indexnow-domain"
+              type="text"
+              value={selectedDomain}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+          </div>
+          <div>
+            <label for="push-indexnow-key" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? 'IndexNow 验证密钥（站内域名已自动托管验证文件）' : 'IndexNow Verification Key'}
+            </label>
+            <input
+              id="push-indexnow-key"
+              type="text"
+              value={hostedAssets[0]?.indexNowKey || 'a9c4f2b81e7d40659f3c2b1a8e7d6c54'}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+          </div>
+          <div>
+            <label for="push-indexnow-urls" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '推送 URL 列表（每行 1 条，最多 20 条）' : 'URLs to Submit (1 per line, max 20)'}
+            </label>
+            <textarea
+              id="push-indexnow-urls"
+              rows="3"
+              class="w-full rounded-lg border border-border bg-background p-2.5 font-mono text-xs text-text-main"
+            >{`https://${selectedDomain}/\nhttps://${selectedDomain}/llms.txt`}</textarea>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          id="geo-submit-indexnow-btn"
+          class="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white hover:opacity-95 transition"
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
+          <span>
+            {isZh
+              ? `提交 IndexNow 推送 (-${geoCfg.actionCosts.pushSubmit} 积分)`
+              : `Submit IndexNow Push (-${geoCfg.actionCosts.pushSubmit} pts)`}
+          </span>
+        </button>
+      </div>
+
+      <!-- Baidu Link Submit (Domestic China) -->
+      <div class="rounded-xl border border-border bg-surface p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-semibold text-text-main">
+              {isZh ? '百度站长免费主动推送 (国内)' : 'Baidu Link Submit API (China)'}
+            </h2>
+            <p class="text-xs text-text-muted">
+              {isZh
+                ? '使用您自己的百度搜索资源平台免费 Token 实时透传推送，加速百度与文心收录'
+                : 'Pass-through free Baidu Webmaster token submission for faster China indexing'}
+            </p>
+          </div>
+          <span class="font-mono text-xs font-semibold text-primary">
+            -{geoCfg.actionCosts.pushSubmit} {isZh ? '积分' : 'pts'}
+          </span>
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <label for="push-baidu-domain" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '目标域名' : 'Target Domain'}
+            </label>
+            <input
+              id="push-baidu-domain"
+              type="text"
+              value={selectedDomain}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+          </div>
+          <div>
+            <label for="push-baidu-token" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '百度站长 Token（仅本次请求透传，绝不落库保存）' : 'Baidu Token (Pass-through only, never stored)'}
+            </label>
+            <input
+              id="push-baidu-token"
+              type="password"
+              autocomplete="off"
+              placeholder={isZh ? '粘贴百度搜索资源平台免费推送 Token' : 'Paste your free Baidu Webmaster token'}
+              class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+          </div>
+          <div>
+            <label for="push-baidu-urls" class="block text-xs font-medium text-text-muted mb-1">
+              {isZh ? '推送 URL 列表（每行 1 条）' : 'URLs to Submit'}
+            </label>
+            <textarea
+              id="push-baidu-urls"
+              rows="3"
+              class="w-full rounded-lg border border-border bg-background p-2.5 font-mono text-xs text-text-main"
+            >{`https://${selectedDomain}/`}</textarea>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          id="geo-submit-baidu-btn"
+          class="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-primary bg-primary/10 px-4 py-2 text-xs font-semibold text-primary hover:bg-primary/20 transition"
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">rocket_launch</span>
+          <span>
+            {isZh
+              ? `提交百度主动推送 (-${geoCfg.actionCosts.pushSubmit} 积分)`
+              : `Submit Baidu Push (-${geoCfg.actionCosts.pushSubmit} pts)`}
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Push Telemetry Logs & Transparent Points Ledger -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="rounded-xl border border-border bg-surface overflow-hidden">
+        <div class="border-b border-border px-5 py-4 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-text-main">{isZh ? '推送回执与延迟遥测' : 'Push Delivery Telemetry'}</h3>
+          <span class="font-mono text-[11px] text-text-muted">IndexNow &amp; Baidu</span>
+        </div>
+        <div id="geo-push-logs-list" class="divide-y divide-border max-h-80 overflow-y-auto"></div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface overflow-hidden">
+        <div class="border-b border-border px-5 py-4 flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-text-main">{isZh ? '透明积分消耗与发放账本' : 'Transparent Points Ledger'}</h3>
+          <span class="font-mono text-[11px] text-text-muted">{isZh ? '优先扣减周期积分' : 'Cycle bucket first'}</span>
+        </div>
+        <div id="geo-ledger-list" class="divide-y divide-border max-h-80 overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Standardized Credits & Subscription Modal -->
+<Modal
+  id="geo-credits-dialog"
+  title={isZh ? 'GEO / SEO 积分加油包与订阅档位' : 'GEO / SEO Credits & Subscriptions'}
+  subtitle={isZh ? '所有积分消耗标准与额度均由平台动态配置，永久包永不过期' : 'All costs & quotas are dynamically configured; permanent packs never expire'}
+  size="lg"
+  closeLabel={isZh ? '关闭积分与订阅弹窗' : 'Close credits modal'}
+>
+  <div class="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
+    <!-- Action Cost Table -->
+    <div class="space-y-2">
+      <h3 class="text-xs font-semibold uppercase tracking-wider text-text-muted">
+        {isZh ? '动作积分消耗标准（按需透明扣费）' : 'Action Points Cost Table'}
+      </h3>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        {actionKeys.map((k) => (
+          <div class="rounded-lg border border-border bg-background/70 px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-xs text-text-main truncate">
+              {isZh ? GEO_ACTION_META[k].labelZh : GEO_ACTION_META[k].labelEn}
+            </span>
+            <span class="font-mono text-xs font-bold tabular-nums text-primary shrink-0">
+              {geoCfg.actionCosts[k]} {isZh ? '分' : 'pts'}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Permanent Credit Packs -->
+    <div class="space-y-2.5">
+      <h3 class="text-xs font-semibold uppercase tracking-wider text-text-muted">
+        {isZh ? '按需永久积分加油包（永不过期，低频用户首选）' : 'Non-Expiring Pay-As-You-Go Credit Packs'}
+      </h3>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {geoCfg.creditPacks.map((pack) => {
+          const packPrice = resolveLocalizedPrice(pack, lang);
+          return (
+            <div class="rounded-xl border border-border bg-background/70 p-4 flex flex-col justify-between space-y-3">
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-bold text-text-main">{isZh ? pack.nameZh : pack.nameEn}</span>
+                  {(pack.badgeZh || pack.badgeEn) && (
+                    <span class="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-semibold text-success">
+                      {isZh ? pack.badgeZh : pack.badgeEn}
+                    </span>
+                  )}
+                </div>
+                <div class="font-mono text-2xl font-bold tabular-nums text-primary">
+                  +{pack.points} <span class="text-xs font-normal text-text-muted">{isZh ? '积分' : 'pts'}</span>
+                </div>
+                <div class="font-mono text-xs text-text-muted tabular-nums">
+                  {packPrice.formatted} {packPrice.currency}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-buy-pack={pack.id}
+                class="w-full rounded-lg border border-primary bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20 transition"
+              >
+                {isZh ? `立即购入 (${packPrice.formatted})` : `Purchase (${packPrice.formatted})`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+
+    <!-- Monthly Subscription Tiers -->
+    <div class="space-y-2.5">
+      <h3 class="text-xs font-semibold uppercase tracking-wider text-text-muted">
+        {isZh ? '统一会员方案（融合域名配额 + 月度积分 + 边缘托管）' : 'Unified Membership Tiers'}
+      </h3>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {tierOrder.map((tid) => {
+          const t = geoCfg.tiers[tid];
+          const tPrice = resolveLocalizedPrice(t, lang);
+          return (
+            <div class="rounded-xl border border-border bg-background/70 p-4 flex flex-col justify-between space-y-3">
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-sm font-bold text-text-main">{isZh ? t.nameZh : t.nameEn}</span>
+                  <span class="font-mono text-sm font-bold tabular-nums text-text-main">
+                    {tPrice.formatted}<span class="text-[11px] font-normal text-text-muted">{isZh ? '/月' : '/mo'}</span>
+                  </span>
+                </div>
+                <p class="text-[11px] text-text-muted">{isZh ? t.descriptionZh : t.descriptionEn}</p>
+                <div class="flex flex-wrap gap-2 pt-1 font-mono text-[10px] text-text-muted tabular-nums">
+                  <span>+{t.monthlyPointsGrant} pts/mo</span>
+                  <span>·</span>
+                  <span>
+                    {t.maxHostedDomains < 0
+                      ? isZh ? '无限托管' : 'Unlimited Host'
+                      : isZh ? `${t.maxHostedDomains} 托管域名` : `${t.maxHostedDomains} Hosted`}
+                  </span>
+                  {t.allowIndexNow && <span>· IndexNow</span>}
+                  {t.allowBaiduPush && <span>· {isZh ? '百度推送' : 'Baidu'}</span>}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-upgrade-tier={tid}
+                class="w-full rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 transition"
+              >
+                {wallet?.tier === tid
+                  ? isZh ? '当前档位（续费发放积分）' : 'Current Tier (Renew)'
+                  : isZh ? `切换至 ${t.nameZh}` : `Select ${t.nameEn}`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </div>
+</Modal>
+
+<script id="geo-studio-initial-json" type="application/json" set:html={safeJsonLd(initialPayload)} />
+
+<script>
+  import {
+    apiFetch,
+    closeModal,
+    confirmDialog,
+    escapeHtml,
+    hideInlineAlert,
+    openAuthDialog,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+  import {
+    compareBaselineVsLatest,
+    computeMultiSeriesTrend,
+    computeRadarPolygon,
+    simulateRankingLift,
+  } from '../../lib/geo/engine';
+  import { generateGeoAssetBundle } from '../../lib/geo/assets';
+
+  const state = JSON.parse(document.getElementById('geo-studio-initial-json')?.textContent || '{}');
+  const isZh = state.lang !== 'en';
+  const dims = state.registries?.dimensions || [];
+  let activeTab = 'evaluate';
+  let activeIssueFilter = 'all';
+  let activeAssetFile: 'llms' | 'robots' | 'schema' | 'sitemap' = 'llms';
+  let selectedSimIds = new Set<string>();
+  let currentAudit = null as any;
+  let currentBaseline = null as any;
+  let assetBundle = null as any;
+
+  function getDomainAudits(domain: string) {
+    const clean = (domain || '').trim().toLowerCase();
+    return (state.audits || [])
+      .filter((a: any) => (a.domain || '').toLowerCase() === clean)
+      .sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+
+  function initActiveAudit(domain?: string) {
+    const targetDom = (domain || state.selectedDomain || '').toLowerCase();
+    const list = getDomainAudits(targetDom);
+    if (list.length > 0) {
+      currentBaseline = list[0];
+      currentAudit = list[list.length - 1];
+    } else if (state.audits && state.audits.length > 0) {
+      currentAudit = state.audits[0];
+      const same = getDomainAudits(currentAudit.domain);
+      currentBaseline = same[0] || currentAudit;
+    }
+    if (currentAudit) {
+      selectedSimIds = new Set(
+        (currentAudit.issues || [])
+          .filter((i: any) => i.severity !== 'passed' && i.impactPoints > 0)
+          .map((i: any) => i.id)
+      );
+    }
+  }
+
+  function initAssetBundle(domain: string) {
+    const clean = (domain || state.selectedDomain || 'mycool.niux.com').toLowerCase();
+    const hosted = (state.hostedAssets || []).find((h: any) => h.domain.toLowerCase() === clean);
+    if (hosted) {
+      assetBundle = {
+        llmsTxt: hosted.llmsTxt,
+        llmsFullTxt: hosted.llmsFullTxt,
+        robotsTxt: hosted.robotsTxt,
+        schemaJsonLd: hosted.schemaJsonLd,
+        sitemapXml: hosted.sitemapXml,
+        indexNowKey: hosted.indexNowKey,
+        crawlerPolicy: hosted.crawlerPolicy || {},
+      };
+    } else {
+      assetBundle = generateGeoAssetBundle({
+        domain: clean,
+        siteTitle: currentAudit?.signals?.title || `${clean} — Official Portal`,
+        description: currentAudit?.signals?.description || undefined,
+        language: isZh ? 'zh' : 'en',
+      });
+    }
+  }
+
+  function updateWalletUi() {
+    const w = state.wallet;
+    if (!w) return;
+    const totalEl = document.getElementById('geo-wallet-total');
+    if (totalEl) totalEl.textContent = String(w.totalPoints);
+    const subEl = totalEl?.nextElementSibling;
+    if (subEl) {
+      subEl.textContent = isZh
+        ? `周期 ${w.monthlyPoints} · 永久 ${w.permanentPoints}`
+        : `Cycle ${w.monthlyPoints} · Perm ${w.permanentPoints}`;
+    }
+  }
+
+  function renderStages() {
+    const el = document.getElementById('geo-stages-strip');
+    const metaEl = document.getElementById('geo-probe-target-meta');
+    if (!el || !currentAudit) return;
+    if (metaEl) {
+      metaEl.textContent = `${currentAudit.domain} · TTFB ${currentAudit.signals?.ttfbMs || 0}ms · ${String(currentAudit.createdAt || '').slice(0, 16).replace('T', ' ')}`;
+    }
+    el.innerHTML = (currentAudit.stages || [])
+      .map((st: any) => {
+        const dot =
+          st.status === 'passed' ? 'bg-success' : st.status === 'failed' ? 'bg-error' : 'bg-warning';
+        return `<div class="rounded-lg border border-border bg-background/70 p-2.5 space-y-1">
+          <div class="flex items-center justify-between gap-1">
+            <span class="inline-block h-2 w-2 rounded-full ${dot}"></span>
+            <span class="font-mono text-[10px] text-text-muted tabular-nums">${Number(st.latencyMs || 0)}ms</span>
+          </div>
+          <div class="text-[11px] font-semibold text-text-main truncate">${escapeHtml(isZh ? st.labelZh : st.labelEn)}</div>
+          <div class="text-[10px] text-text-muted line-clamp-2">${escapeHtml(isZh ? st.detailZh : st.detailEn)}</div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  function renderScoreAndRadar() {
+    if (!currentAudit) return;
+    const arc = document.getElementById('geo-gauge-arc');
+    const scoreTxt = document.getElementById('geo-gauge-score');
+    const gradeEl = document.getElementById('geo-grade-badge');
+    const geoSub = document.getElementById('geo-subscore-geo');
+    const seoSub = document.getElementById('geo-subscore-seo');
+
+    if (arc) {
+      const offset = 402.12 * (1 - (Number(currentAudit.overallScore) || 0) / 100);
+      arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
+    }
+    if (scoreTxt) scoreTxt.textContent = String(currentAudit.overallScore ?? 0);
+    if (gradeEl) gradeEl.textContent = String(currentAudit.grade || 'B');
+    if (geoSub) geoSub.textContent = String(currentAudit.geoScore ?? 0);
+    if (seoSub) seoSub.textContent = String(currentAudit.seoScore ?? 0);
+
+    const latestPoly = computeRadarPolygon(currentAudit.dimensionScores, 130, 120, 82);
+    const basePoly = computeRadarPolygon((currentBaseline || currentAudit).dimensionScores, 130, 120, 82);
+    document.getElementById('geo-radar-latest-poly')?.setAttribute('points', latestPoly.points);
+    document.getElementById('geo-radar-baseline-poly')?.setAttribute('points', basePoly.points);
+
+    const legendEl = document.getElementById('geo-dim-legend');
+    if (legendEl) {
+      legendEl.innerHTML = dims
+        .map((d: any) => {
+          const val = currentAudit.dimensionScores?.[d.key] ?? 0;
+          return `<div>
+            <div class="text-[10px] text-text-muted truncate">${escapeHtml(isZh ? d.shortZh : d.shortEn)}</div>
+            <div class="font-mono text-xs font-bold tabular-nums text-text-main">${val}</div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  function renderLiftSimulator() {
+    if (!currentAudit) return;
+    const actionable = (currentAudit.issues || []).filter(
+      (i: any) => i.severity !== 'passed' && i.impactPoints > 0
+    );
+    const sim = simulateRankingLift(currentAudit, Array.from(selectedSimIds));
+
+    const setText = (id: string, val: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    setText('sim-before-score', String(sim.currentScore));
+    setText('sim-after-score', String(sim.projectedScore));
+    setText('sim-delta-badge', `(+${sim.scoreGain})`);
+    setText('sim-engines-val', `${sim.currentReadyEngines}/${sim.totalEngines} → ${sim.projectedReadyEngines}/${sim.totalEngines}`);
+    setText('sim-citation-val', `+${sim.estimatedCitationLiftPct}%`);
+    setText('sim-speed-val', `+${sim.estimatedIndexingSpeedupPct}%`);
+
+    const barBefore = document.getElementById('sim-bar-before');
+    const barAfter = document.getElementById('sim-bar-after');
+    if (barBefore) barBefore.style.width = `${sim.currentScore}%`;
+    if (barAfter) barAfter.style.width = `${sim.projectedScore}%`;
+
+    const listEl = document.getElementById('geo-sim-checklist');
+    if (!listEl) return;
+    if (actionable.length === 0) {
+      listEl.innerHTML = `<div class="rounded-lg border border-success/30 bg-success/10 p-3 text-xs text-success font-medium">
+        ${isZh ? '当前站点 5 维核心指标均已达优！可前往监控面板持续追踪变化或推送最新页面。' : 'All core GEO/SEO checks passed! Monitor ongoing trends or submit fresh URLs.'}
+      </div>`;
+      return;
+    }
+
+    listEl.innerHTML = actionable
+      .map((item: any) => {
+        const checked = selectedSimIds.has(item.id) ? 'checked' : '';
+        return `<div class="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-xs">
+          <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+            <input type="checkbox" data-sim-issue="${escapeHtml(item.id)}" ${checked} class="h-3.5 w-3.5 accent-primary shrink-0" />
+            <span class="truncate text-text-main">${escapeHtml(isZh ? item.titleZh : item.titleEn)}</span>
+          </label>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-mono text-[11px] font-bold text-success tabular-nums">+${item.impactPoints}</span>
+            ${
+              item.fixTab
+                ? `<button type="button" data-jump-tab="${escapeHtml(item.fixTab)}" data-jump-asset="${escapeHtml(item.fixAssetKey || '')}" class="text-[11px] font-semibold text-primary hover:underline">${isZh ? '去修复' : 'Fix'}</button>`
+                : ''
+            }
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('[data-sim-issue]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const input = e.currentTarget as HTMLInputElement;
+        const id = input.getAttribute('data-sim-issue') || '';
+        if (input.checked) selectedSimIds.add(id);
+        else selectedSimIds.delete(id);
+        renderLiftSimulator();
+      });
+    });
+
+    listEl.querySelectorAll('[data-jump-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-jump-tab') || 'assets';
+        const assetKey = btn.getAttribute('data-jump-asset') as any;
+        switchTab(nextTab);
+        if (assetKey && ['llms', 'robots', 'schema', 'sitemap'].includes(assetKey)) {
+          switchAssetFile(assetKey);
+        }
+      });
+    });
+  }
+
+  function renderEnginesMatrix() {
+    if (!currentAudit) return;
+    const engines = currentAudit.engines || [];
+    const globalList = engines.filter((e: any) => e.region === 'global');
+    const domesticList = engines.filter((e: any) => e.region === 'domestic');
+    const readyCount = engines.filter((e: any) => e.status === 'ready').length;
+
+    const sumEl = document.getElementById('geo-engine-ready-summary');
+    if (sumEl) {
+      sumEl.textContent = isZh
+        ? `已全面就绪 ${readyCount} / ${engines.length} 个国内外引擎`
+        : `${readyCount} / ${engines.length} Global & China Engines Ready`;
+    }
+
+    const renderGroup = (list: any[]) =>
+      list
+        .map((eng) => {
+          const statusCls =
+            eng.status === 'ready'
+              ? 'border-success/30 bg-success/10 text-success'
+              : eng.status === 'blocked'
+                ? 'border-error/30 bg-error/10 text-error'
+                : 'border-warning/30 bg-warning/10 text-warning';
+          const statusLabel =
+            eng.status === 'ready'
+              ? isZh ? '已就绪' : 'Ready'
+              : eng.status === 'blocked'
+                ? isZh ? '被阻塞' : 'Blocked'
+                : isZh ? '待补全' : 'Partial';
+          return `<div class="rounded-lg border border-border bg-background/60 p-3 flex items-start justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-text-main truncate">${escapeHtml(isZh ? eng.nameZh : eng.nameEn)}</span>
+                <span class="font-mono text-[10px] text-text-muted">${escapeHtml(eng.crawlerBot)}</span>
+              </div>
+              <p class="text-[11px] text-text-muted">${escapeHtml(isZh ? eng.hintZh : eng.hintEn)}</p>
+              <div class="flex flex-wrap gap-2 font-mono text-[10px]">
+                <span class="${eng.crawlerAllowed ? 'text-success' : 'text-error'}">${eng.crawlerAllowed ? '✓' : '×'} Bot</span>
+                <span class="${eng.llmsReady ? 'text-success' : 'text-text-muted'}">${eng.llmsReady ? '✓' : '○'} llms.txt</span>
+                <span class="${eng.schemaReady ? 'text-success' : 'text-text-muted'}">${eng.schemaReady ? '✓' : '○'} Schema</span>
+              </div>
+            </div>
+            <div class="text-right shrink-0 space-y-1">
+              <span class="inline-block rounded border px-2 py-0.5 text-[10px] font-semibold ${statusCls}">${statusLabel}</span>
+              <div class="font-mono text-xs font-bold tabular-nums text-text-main">${eng.score}</div>
+            </div>
+          </div>`;
+        })
+        .join('');
+
+    const gEl = document.getElementById('geo-engines-global');
+    const dEl = document.getElementById('geo-engines-domestic');
+    if (gEl) gEl.innerHTML = renderGroup(globalList);
+    if (dEl) dEl.innerHTML = renderGroup(domesticList);
+  }
+
+  function renderIssuesList() {
+    const el = document.getElementById('geo-issues-list');
+    if (!el || !currentAudit) return;
+    const filtered = (currentAudit.issues || []).filter((i: any) => {
+      if (activeIssueFilter === 'all') return true;
+      if (activeIssueFilter === 'geo' || activeIssueFilter === 'seo') return i.category === activeIssueFilter;
+      return i.severity === activeIssueFilter;
+    });
+
+    if (filtered.length === 0) {
+      el.innerHTML = `<div class="p-6 text-center text-xs text-text-muted">${isZh ? '该筛选条件下暂无诊断条目。' : 'No diagnostic items under this filter.'}</div>`;
+      return;
+    }
+
+    el.innerHTML = filtered
+      .map((item: any) => {
+        const badgeCls =
+          item.severity === 'critical'
+            ? 'text-error border-error/30 bg-error/10'
+            : item.severity === 'warning'
+              ? 'text-warning border-warning/30 bg-warning/10'
+              : 'text-success border-success/30 bg-success/10';
+        const sevLabel =
+          item.severity === 'critical'
+            ? isZh ? '严重' : 'Critical'
+            : item.severity === 'warning'
+              ? isZh ? '警告' : 'Warning'
+              : isZh ? '通过' : 'Passed';
+        return `<div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badgeCls}">${sevLabel}</span>
+              <span class="font-mono text-[10px] uppercase text-text-muted">${escapeHtml(item.category)}</span>
+              <span class="text-xs font-semibold text-text-main">${escapeHtml(isZh ? item.titleZh : item.titleEn)}</span>
+            </div>
+            <p class="text-xs text-text-muted">${escapeHtml(isZh ? item.detailZh : item.detailEn)}</p>
+          </div>
+          <div class="flex items-center gap-3 shrink-0">
+            ${
+              item.impactPoints > 0
+                ? `<span class="font-mono text-xs font-bold text-success tabular-nums">+${item.impactPoints} ${isZh ? '分' : 'pts'}</span>`
+                : ''
+            }
+            ${
+              item.fixTab
+                ? `<button type="button" data-issue-jump="${escapeHtml(item.fixTab)}" data-issue-asset="${escapeHtml(item.fixAssetKey || '')}" class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-semibold text-primary hover:border-primary transition">${escapeHtml(isZh ? '前往优化' : 'Optimize')}</button>`
+                : ''
+            }
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    el.querySelectorAll('[data-issue-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.getAttribute('data-issue-jump') || 'assets';
+        const key = btn.getAttribute('data-issue-asset') as any;
+        switchTab(tab);
+        if (key && ['llms', 'robots', 'schema', 'sitemap'].includes(key)) switchAssetFile(key);
+      });
+    });
+  }
+
+  function renderMonitorDashboard() {
+    const wl = state.watchlist || [];
+    const avgScore = wl.length
+      ? Math.round(wl.reduce((acc: number, r: any) => acc + r.latestScore, 0) / wl.length)
+      : 0;
+    const avgDelta = wl.length
+      ? Math.round(wl.reduce((acc: number, r: any) => acc + r.scoreDelta, 0) / wl.length)
+      : 0;
+    const hostedCnt = (state.hostedAssets || []).filter((h: any) => h.isActive).length;
+    const pushLogs = state.pushLogs || [];
+    const pushOk = pushLogs.filter((p: any) => p.status !== 'failed').length;
+    const pushRate = pushLogs.length ? Math.round((pushOk / pushLogs.length) * 100) : 100;
+
+    const kpiEl = document.getElementById('geo-monitor-kpis');
+    if (kpiEl) {
+      kpiEl.innerHTML = [
+        {
+          label: isZh ? '纳管监控域名' : 'Monitored Domains',
+          val: String(wl.length),
+          sub: isZh ? '站内 + 外部统一追踪' : 'NIUX + External',
+        },
+        {
+          label: isZh ? '平均可见度得分' : 'Avg Visibility Score',
+          val: `${avgScore}`,
+          sub: avgDelta >= 0 ? `▲ +${avgDelta} vs 基线` : `${avgDelta} vs 基线`,
+          accent: avgDelta >= 0 ? 'text-success' : 'text-error',
+        },
+        {
+          label: isZh ? '站内边缘托管生效' : 'Active Edge Hosting',
+          val: `${hostedCnt}`,
+          sub: isZh ? 'llms.txt / robots / sitemap' : 'Live edge files',
+        },
+        {
+          label: isZh ? '主动推送送达率' : 'Push Delivery Rate',
+          val: `${pushRate}%`,
+          sub: isZh ? `共 ${pushLogs.length} 次推送记录` : `${pushLogs.length} submissions`,
+        },
+      ]
+        .map(
+          (k) => `<div class="rounded-xl border border-border bg-surface p-4">
+            <div class="text-xs text-text-muted">${escapeHtml(k.label)}</div>
+            <div class="mt-1 font-mono text-2xl font-bold tabular-nums text-text-main">${escapeHtml(k.val)}</div>
+            <div class="mt-0.5 text-[11px] font-mono ${k.accent || 'text-text-muted'}">${escapeHtml(k.sub)}</div>
+          </div>`
+        )
+        .join('');
+    }
+
+    // Domain Selector for Trend Chart
+    const sel = document.getElementById('geo-monitor-domain-select') as HTMLSelectElement | null;
+    if (sel) {
+      const currentVal = sel.value || state.selectedDomain;
+      sel.innerHTML = wl
+        .map(
+          (r: any) =>
+            `<option value="${escapeHtml(r.domain)}" ${r.domain.toLowerCase() === currentVal.toLowerCase() ? 'selected' : ''}>${escapeHtml(r.domain)}</option>`
+        )
+        .join('');
+    }
+    const targetDomain = (sel?.value || state.selectedDomain || wl[0]?.domain || '').toLowerCase();
+    renderTrendAndComparison(targetDomain);
+
+    // Watchlist Table
+    const body = document.getElementById('geo-watchlist-body');
+    if (body) {
+      body.innerHTML = wl
+        .map((r: any) => {
+          const deltaCls = r.scoreDelta > 0 ? 'text-success' : r.scoreDelta < 0 ? 'text-error' : 'text-text-muted';
+          const deltaTxt = r.scoreDelta > 0 ? `▲ +${r.scoreDelta}` : r.scoreDelta < 0 ? `▼ ${r.scoreDelta}` : '0';
+          return `<tr class="hover:bg-background/40 transition">
+            <td class="px-5 py-3.5 font-mono font-semibold text-text-main">
+              ${escapeHtml(r.domain)}
+              ${r.isOwnedNiuxDomain ? `<span class="ml-1.5 text-[10px] font-normal text-primary">NIUX</span>` : ''}
+            </td>
+            <td class="px-5 py-3.5 font-mono tabular-nums text-text-main">${r.latestScore} <span class="text-text-muted">/ ${r.baselineScore}</span></td>
+            <td class="px-5 py-3.5 font-mono font-bold tabular-nums ${deltaCls}">${deltaTxt}</td>
+            <td class="px-5 py-3.5 font-mono tabular-nums text-text-main">${r.readyEngines}/${r.totalEngines}</td>
+            <td class="px-5 py-3.5 font-mono text-text-muted">${r.hostedVersion > 0 ? `v${r.hostedVersion}` : '—'}</td>
+            <td class="px-5 py-3.5 text-right">
+              <button type="button" data-recheck-domain="${escapeHtml(r.domain)}" class="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary/20 transition">
+                ${isZh ? `复测验收 (-${state.geoConfig.actionCosts.monitorRefresh}分)` : `Re-Check (-${state.geoConfig.actionCosts.monitorRefresh})`}
+              </button>
+            </td>
+          </tr>`;
+        })
+        .join('');
+
+      body.querySelectorAll('[data-recheck-domain]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dom = btn.getAttribute('data-recheck-domain') || '';
+          void triggerAudit(dom, 'monitorRefresh', btn as HTMLButtonElement);
+        });
+      });
+    }
+  }
+
+  function renderTrendAndComparison(domain: string) {
+    const list = getDomainAudits(domain);
+    const ms = [
+      ...(state.hostedAssets || [])
+        .filter((h: any) => h.domain.toLowerCase() === domain.toLowerCase())
+        .map((h: any) => ({
+          id: `ms_pub_${h.id}`,
+          timestamp: h.publishedAt,
+          type: 'publish' as const,
+          label: isZh ? `边缘托管 v${h.version}` : `Edge Host v${h.version}`,
+        })),
+      ...(state.pushLogs || [])
+        .filter((p: any) => p.domain.toLowerCase() === domain.toLowerCase())
+        .slice(0, 3)
+        .map((p: any) => ({
+          id: `ms_push_${p.id}`,
+          timestamp: p.createdAt,
+          type: 'push' as const,
+          label: p.channel === 'baidu' ? (isZh ? '百度推送' : 'Baidu Push') : 'IndexNow',
+        })),
+    ];
+
+    const geom = computeMultiSeriesTrend(list, ms, 620, 210);
+    const svg = document.getElementById('geo-trend-svg');
+    const tooltip = document.getElementById('geo-trend-tooltip');
+    if (svg) {
+      const gridLines = [0, 25, 50, 75, 100]
+        .map((v) => {
+          const y = (24 + (1 - v / 100) * 154).toFixed(1);
+          return `<line x1="36" y1="${y}" x2="596" y2="${y}" stroke="currentColor" stroke-width="1" class="text-border/70" />
+            <text x="30" y="${Number(y) + 3}" text-anchor="end" class="fill-current text-text-muted font-mono text-[10px]">${v}</text>`;
+        })
+        .join('');
+
+      const milestoneSvg = geom.milestones
+        .map(
+          (m) => `<g>
+            <line x1="${m.x}" y1="22" x2="${m.x}" y2="178" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 3" class="text-warning" />
+            <rect x="${m.x - 4}" y="16" width="8" height="8" transform="rotate(45 ${m.x} 20)" fill="currentColor" class="text-warning" />
+            <text x="${m.x}" y="12" text-anchor="middle" class="fill-current text-warning text-[9px] font-semibold">${escapeHtml(m.label)}</text>
+          </g>`
+        )
+        .join('');
+
+      const pointsSvg = geom.points
+        .map(
+          (p, idx) => `<g data-trend-pt="${idx}" class="cursor-pointer">
+            <circle cx="${p.x}" cy="${p.overallY}" r="5" fill="currentColor" class="text-primary" />
+            <circle cx="${p.x}" cy="${p.overallY}" r="9" fill="transparent" />
+            <text x="${p.x}" y="196" text-anchor="middle" class="fill-current text-text-muted font-mono text-[10px]">${escapeHtml(p.dateLabel)}</text>
+          </g>`
+        )
+        .join('');
+
+      svg.innerHTML = `${gridLines}
+        ${geom.areaPath ? `<path d="${geom.areaPath}" fill="currentColor" fill-opacity="0.08" class="text-primary" />` : ''}
+        ${geom.overallPath ? `<path d="${geom.overallPath}" fill="none" stroke="currentColor" stroke-width="2.5" class="text-primary" />` : ''}
+        ${geom.geoPath ? `<path d="${geom.geoPath}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" class="text-info" />` : ''}
+        ${geom.seoPath ? `<path d="${geom.seoPath}" fill="none" stroke="currentColor" stroke-width="1.5" class="text-success" />` : ''}
+        ${milestoneSvg}
+        ${pointsSvg}`;
+
+      svg.querySelectorAll('[data-trend-pt]').forEach((node) => {
+        node.addEventListener('mouseenter', () => {
+          const idx = Number(node.getAttribute('data-trend-pt') || 0);
+          const pt = geom.points[idx];
+          if (!pt || !tooltip) return;
+          tooltip.innerHTML = `<div class="font-mono font-semibold text-text-main">${escapeHtml(pt.dateLabel)}</div>
+            <div class="font-mono text-primary">Overall: ${pt.overallScore}</div>
+            <div class="font-mono text-info">GEO: ${pt.geoScore}</div>
+            <div class="font-mono text-success">SEO: ${pt.seoScore}</div>`;
+          tooltip.classList.remove('hidden');
+        });
+        node.addEventListener('mouseleave', () => tooltip?.classList.add('hidden'));
+      });
+    }
+
+    // Comparison Card
+    const comp =
+      list.length > 0
+        ? compareBaselineVsLatest(list[0], list[list.length - 1])
+        : null;
+    const badgeEl = document.getElementById('geo-comp-badge');
+    const dimsEl = document.getElementById('geo-comp-dims');
+    const flipsEl = document.getElementById('geo-comp-flips');
+    if (badgeEl && comp) {
+      badgeEl.textContent = `${comp.baselineScore} → ${comp.latestScore} (${comp.scoreDelta >= 0 ? '+' : ''}${comp.scoreDelta})`;
+    }
+    if (dimsEl && comp) {
+      dimsEl.innerHTML = dims
+        .map((d: any) => {
+          const dd = comp.dimensionDeltas[d.key] || { before: 0, after: 0, delta: 0 };
+          const deltaCls = dd.delta > 0 ? 'text-success' : dd.delta < 0 ? 'text-error' : 'text-text-muted';
+          return `<div class="space-y-1">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-text-main">${escapeHtml(isZh ? d.labelZh : d.labelEn)}</span>
+              <span class="font-mono tabular-nums">
+                <span class="text-text-muted">${dd.before}</span> → <span class="font-semibold text-text-main">${dd.after}</span>
+                <span class="ml-1 font-bold ${deltaCls}">(${dd.delta >= 0 ? '+' : ''}${dd.delta})</span>
+              </span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-border overflow-hidden relative">
+              <div class="h-full bg-success/50" style="width:${dd.after}%"></div>
+              <div class="h-full bg-primary absolute top-0 left-0" style="width:${dd.before}%"></div>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+    if (flipsEl && comp) {
+      if (comp.flippedEngines.length === 0) {
+        flipsEl.innerHTML = `<div class="text-xs text-text-muted">${isZh ? '执行「边缘托管发布」后点击复测，即可在此验收转绿的国内外引擎清单。' : 'Publish edge assets and re-audit to verify engine green-flips here.'}</div>`;
+      } else {
+        flipsEl.innerHTML = comp.flippedEngines
+          .map(
+            (f) => `<div class="flex items-center justify-between rounded-md border border-success/30 bg-success/10 px-2.5 py-1.5 text-xs">
+              <span class="font-medium text-text-main">${escapeHtml(isZh ? f.nameZh : f.nameEn)}</span>
+              <span class="font-mono text-[11px] font-semibold text-success">${escapeHtml(f.before)} → ${escapeHtml(f.after)}</span>
+            </div>`
+          )
+          .join('');
+      }
+    }
+  }
+
+  function renderAssetEditor() {
+    const editor = document.getElementById('asset-code-editor') as HTMLTextAreaElement | null;
+    if (!editor || !assetBundle) return;
+    if (activeAssetFile === 'llms') editor.value = assetBundle.llmsTxt || '';
+    else if (activeAssetFile === 'robots') editor.value = assetBundle.robotsTxt || '';
+    else if (activeAssetFile === 'schema') editor.value = assetBundle.schemaJsonLd || '';
+    else editor.value = assetBundle.sitemapXml || '';
+
+    const statusBar = document.getElementById('asset-hosted-status-bar');
+    const domInput = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim().toLowerCase() || '';
+    const hosted = (state.hostedAssets || []).find((h: any) => h.domain.toLowerCase() === domInput);
+    if (statusBar) {
+      if (hosted && hosted.isActive) {
+        statusBar.innerHTML = `<span class="text-success font-semibold">${isZh ? `站内边缘托管生效中 (v${hosted.version})` : `Live Edge Hosted (v${hosted.version})`}</span>
+          <div class="flex flex-wrap gap-2 font-mono text-[11px]">
+            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/llms.txt">llms.txt ↗</a>
+            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/robots.txt">robots.txt ↗</a>
+            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/sitemap.xml">sitemap.xml ↗</a>
+          </div>`;
+      } else {
+        statusBar.innerHTML = `<span>${isZh ? '当前为草稿预览：站内域名可 1 键发布至边缘节点，外部域名可直接复制/下载部署。' : 'Draft preview: 1-click edge deploy for NIUX subdomains, or copy/download for external sites.'}</span>`;
+      }
+    }
+  }
+
+  function renderPushAndLedger() {
+    const pushEl = document.getElementById('geo-push-logs-list');
+    if (pushEl) {
+      const logs = state.pushLogs || [];
+      pushEl.innerHTML =
+        logs.length === 0
+          ? `<div class="p-6 text-center text-xs text-text-muted">${isZh ? '暂无主动推送记录。' : 'No push submissions yet.'}</div>`
+          : logs
+              .map((l: any) => {
+                const ok = l.status !== 'failed';
+                return `<div class="px-5 py-3 flex items-start justify-between gap-3 text-xs">
+                  <div class="space-y-0.5 min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-semibold uppercase text-primary">${escapeHtml(l.channel)}</span>
+                      <span class="font-mono text-text-main">${escapeHtml(l.domain)}</span>
+                      <span class="text-text-muted tabular-nums">(${l.urlsCount} URLs)</span>
+                    </div>
+                    <p class="text-[11px] text-text-muted truncate">${escapeHtml(l.responseSnippet || '')}</p>
+                  </div>
+                  <div class="text-right shrink-0 font-mono text-[11px] tabular-nums">
+                    <div class="${ok ? 'text-success' : 'text-error'} font-semibold">HTTP ${l.httpStatus}</div>
+                    <div class="text-text-muted">${l.latencyMs}ms</div>
+                  </div>
+                </div>`;
+              })
+              .join('');
+    }
+
+    const ledgerEl = document.getElementById('geo-ledger-list');
+    if (ledgerEl) {
+      const list = state.ledger || [];
+      ledgerEl.innerHTML =
+        list.length === 0
+          ? `<div class="p-6 text-center text-xs text-text-muted">${isZh ? '登录后查看每笔积分变动明细。' : 'Sign in to view points ledger.'}</div>`
+          : list
+              .map((e: any) => {
+                const pos = Number(e.delta) >= 0;
+                return `<div class="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div class="min-w-0">
+                    <div class="text-text-main truncate">${escapeHtml(e.detail)}</div>
+                    <div class="font-mono text-[10px] text-text-muted tabular-nums">${escapeHtml(String(e.createdAt || '').slice(0, 16).replace('T', ' '))}</div>
+                  </div>
+                  <div class="text-right shrink-0 font-mono tabular-nums">
+                    <div class="font-bold ${pos ? 'text-success' : 'text-text-main'}">${pos ? '+' : ''}${e.delta}</div>
+                    <div class="text-[10px] text-text-muted">${isZh ? '余额' : 'Bal'} ${e.balanceAfter}</div>
+                  </div>
+                </div>`;
+              })
+              .join('');
+    }
+  }
+
+  function switchTab(next: string) {
+    activeTab = next;
+    document.querySelectorAll('[data-geo-tab]').forEach((b) => {
+      const sel = b.getAttribute('data-geo-tab') === next;
+      b.setAttribute('aria-selected', sel ? 'true' : 'false');
+      b.className = sel
+        ? 'inline-flex items-center gap-1.5 rounded-lg border border-primary bg-primary/10 px-3.5 py-2 text-xs font-semibold text-primary transition whitespace-nowrap'
+        : 'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-semibold text-text-muted hover:text-text-main transition whitespace-nowrap';
+    });
+    document.querySelectorAll('[data-geo-panel]').forEach((p) => {
+      p.classList.toggle('hidden', p.getAttribute('data-geo-panel') !== next);
+    });
+    if (next === 'monitor') renderMonitorDashboard();
+    if (next === 'assets') renderAssetEditor();
+    if (next === 'push') renderPushAndLedger();
+  }
+
+  function switchAssetFile(fileKey: 'llms' | 'robots' | 'schema' | 'sitemap') {
+    // Save edits from textarea back into bundle before switching
+    const editor = document.getElementById('asset-code-editor') as HTMLTextAreaElement | null;
+    if (editor && assetBundle) {
+      if (activeAssetFile === 'llms') assetBundle.llmsTxt = editor.value;
+      else if (activeAssetFile === 'robots') assetBundle.robotsTxt = editor.value;
+      else if (activeAssetFile === 'schema') assetBundle.schemaJsonLd = editor.value;
+      else assetBundle.sitemapXml = editor.value;
+    }
+    activeAssetFile = fileKey;
+    document.querySelectorAll('[data-asset-file]').forEach((b) => {
+      const sel = b.getAttribute('data-asset-file') === fileKey;
+      b.className = sel
+        ? 'rounded-md border border-primary bg-primary/10 px-3 py-1.5 font-mono text-xs font-semibold text-primary transition'
+        : 'rounded-md border border-border bg-background px-3 py-1.5 font-mono text-xs font-semibold text-text-muted hover:text-text-main transition';
+    });
+    renderAssetEditor();
+  }
+
+  function showPostActionReceipt(title: string, desc: string, links: Array<{ label: string; href: string }>, domain: string) {
+    const banner = document.getElementById('geo-post-action-banner');
+    const titleEl = document.getElementById('geo-post-action-title');
+    const descEl = document.getElementById('geo-post-action-desc');
+    const linksEl = document.getElementById('geo-post-action-links');
+    const reBtn = document.getElementById('geo-reaudit-now-btn');
+    if (!banner || !titleEl || !descEl || !linksEl) return;
+    titleEl.textContent = title;
+    descEl.textContent = desc;
+    linksEl.innerHTML = links
+      .map(
+        (l) =>
+          `<a href="${escapeHtml(l.href)}" target="_blank" rel="noopener" class="rounded border border-success/40 bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold text-primary hover:underline">${escapeHtml(l.label)} ↗</a>`
+      )
+      .join('');
+    reBtn?.setAttribute('data-domain', domain);
+    banner.classList.remove('hidden');
+  }
+
+  async function refreshOverview() {
+    try {
+      const data = await apiFetch('/api/geo/overview');
+      state.wallet = data.wallet;
+      state.audits = data.audits || [];
+      state.hostedAssets = data.hostedAssets || [];
+      state.pushLogs = data.pushLogs || [];
+      state.ledger = data.ledger || [];
+      state.watchlist = data.watchlist || [];
+      state.comparisons = data.comparisons || {};
+      updateWalletUi();
+    } catch {
+      // keep existing state
+    }
+  }
+
+  async function triggerAudit(
+    targetInput: string,
+    mode: 'liteAudit' | 'deepAudit' | 'monitorRefresh',
+    btn?: HTMLButtonElement | null,
+    demoSelfCheck = false
+  ) {
+    if (!state.authenticated) {
+      openAuthDialog();
+      return;
+    }
+    hideInlineAlert('geo-global-error');
+    setButtonLoading(btn || null, true, isZh ? '实时探测中...' : 'Probing...');
+    try {
+      const res = await apiFetch('/api/geo/audit', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetUrl: targetInput,
+          mode,
+          demoSelfCheck,
+          adminDiagnostic: Boolean(state.adminDiagnostic),
+        }),
+      });
+      state.wallet = res.wallet;
+      const layoutPtsEl = document.querySelector('[data-user-layout-points]');
+      if (layoutPtsEl && res.wallet) {
+        layoutPtsEl.textContent = String(res.wallet.totalPoints);
+      }
+      state.selectedDomain = res.audit.domain;
+      state.audits = [res.audit, ...(state.audits || [])];
+      if (res.ledgerEntry) state.ledger = [res.ledgerEntry, ...(state.ledger || [])];
+      await refreshOverview();
+      initActiveAudit(res.audit.domain);
+      initAssetBundle(res.audit.domain);
+      renderStages();
+      renderScoreAndRadar();
+      renderLiftSimulator();
+      renderEnginesMatrix();
+      renderIssuesList();
+      renderMonitorDashboard();
+      renderPushAndLedger();
+      switchTab('evaluate');
+
+      const delta = res.comparison?.scoreDelta ?? 0;
+      const msg =
+        mode === 'monitorRefresh' && delta > 0
+          ? isZh
+            ? `复测验收完成！${res.audit.domain} 综合分 ${res.audit.overallScore}（较基线 +${delta} 分）`
+            : `Verified! ${res.audit.domain} scored ${res.audit.overallScore} (+${delta} vs baseline)`
+          : isZh
+            ? `探测完成：${res.audit.domain} 得分 ${res.audit.overallScore}/100`
+            : `Audit complete: ${res.audit.domain} scored ${res.audit.overallScore}/100`;
+      showToast(msg, 'success');
+    } catch (err: any) {
+      showInlineAlert('geo-global-error', err?.message || '评测失败');
+      showToast(err?.message || '评测失败', 'error');
+    } finally {
+      setButtonLoading(btn || null, false);
+    }
+  }
+
+  function readCrawlerPolicy(): Record<string, boolean> {
+    const policy: Record<string, boolean> = {};
+    document.querySelectorAll('[data-crawler-bot]').forEach((el) => {
+      const cb = el as HTMLInputElement;
+      const bot = cb.getAttribute('data-crawler-bot');
+      if (bot) policy[bot] = cb.checked;
+    });
+    return policy;
+  }
+
+  // Wire UI Event Listeners
+  document.querySelectorAll('[data-geo-tab]').forEach((b) => {
+    b.addEventListener('click', () => switchTab(b.getAttribute('data-geo-tab') || 'evaluate'));
+  });
+
+  document.querySelectorAll('[data-issue-filter]').forEach((b) => {
+    b.addEventListener('click', () => {
+      activeIssueFilter = b.getAttribute('data-issue-filter') || 'all';
+      document.querySelectorAll('[data-issue-filter]').forEach((other) => {
+        const active = other === b;
+        other.className = active
+          ? 'rounded-md border border-primary bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition'
+          : 'rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-text-muted hover:text-text-main transition';
+      });
+      renderIssuesList();
+    });
+  });
+
+  document.querySelectorAll('[data-asset-file]').forEach((b) => {
+    b.addEventListener('click', () => switchAssetFile((b.getAttribute('data-asset-file') || 'llms') as any));
+  });
+
+  const ownedSel = document.getElementById('geo-owned-select') as HTMLSelectElement | null;
+  const targetInput = document.getElementById('geo-target-input') as HTMLInputElement | null;
+  ownedSel?.addEventListener('change', () => {
+    if (ownedSel.value && targetInput) {
+      targetInput.value = ownedSel.value;
+      const assetDom = document.getElementById('asset-domain-input') as HTMLInputElement | null;
+      if (assetDom) assetDom.value = ownedSel.value;
+      initActiveAudit(ownedSel.value);
+      initAssetBundle(ownedSel.value);
+      renderStages();
+      renderScoreAndRadar();
+      renderLiftSimulator();
+      renderEnginesMatrix();
+      renderIssuesList();
+      renderAssetEditor();
+    }
+  });
+
+  document.getElementById('geo-monitor-domain-select')?.addEventListener('change', (e) => {
+    const val = (e.currentTarget as HTMLSelectElement).value;
+    if (val) renderTrendAndComparison(val);
+  });
+
+  document.getElementById('geo-run-lite-btn')?.addEventListener('click', (e) => {
+    void triggerAudit(targetInput?.value || '', 'liteAudit', e.currentTarget as HTMLButtonElement);
+  });
+  document.getElementById('geo-run-deep-btn')?.addEventListener('click', (e) => {
+    void triggerAudit(targetInput?.value || '', 'deepAudit', e.currentTarget as HTMLButtonElement);
+  });
+  document.getElementById('geo-self-check-btn')?.addEventListener('click', (e) => {
+    void triggerAudit('niux.com', 'liteAudit', e.currentTarget as HTMLButtonElement, true);
+  });
+  document.getElementById('geo-reaudit-now-btn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const dom = btn.getAttribute('data-domain') || targetInput?.value || state.selectedDomain;
+    void triggerAudit(dom, 'monitorRefresh', btn);
+  });
+
+  // Generate Assets
+  document.getElementById('geo-generate-assets-btn')?.addEventListener('click', async (e) => {
+    if (!state.authenticated) {
+      openAuthDialog();
+      return;
+    }
+    const btn = e.currentTarget as HTMLButtonElement;
+    const domain = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim() || '';
+    const siteTitle = (document.getElementById('asset-title-input') as HTMLInputElement)?.value?.trim() || '';
+    const description = (document.getElementById('asset-desc-input') as HTMLTextAreaElement)?.value?.trim() || '';
+    setButtonLoading(btn, true, isZh ? '生成中...' : 'Generating...');
+    try {
+      const res = await apiFetch('/api/geo/assets', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'generate',
+          domain,
+          siteTitle,
+          description,
+          crawlerPolicy: readCrawlerPolicy(),
+          language: state.lang,
+        }),
+      });
+      assetBundle = res.bundle;
+      state.wallet = res.wallet;
+      if (res.ledgerEntry) state.ledger = [res.ledgerEntry, ...(state.ledger || [])];
+      updateWalletUi();
+      renderAssetEditor();
+      renderPushAndLedger();
+      showToast(isZh ? '已生成全套 4 项 GEO/SEO 优化资产！' : 'Generated full GEO/SEO asset bundle!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || '生成失败', 'error');
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+
+  // Publish Edge Hosting (Owned NIUX subdomain)
+  document.getElementById('geo-publish-edge-btn')?.addEventListener('click', async (e) => {
+    if (!state.authenticated) {
+      openAuthDialog();
+      return;
+    }
+    // Sync current editor value into bundle
+    switchAssetFile(activeAssetFile);
+    const btn = e.currentTarget as HTMLButtonElement;
+    const domain = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim() || '';
+    const siteTitle = (document.getElementById('asset-title-input') as HTMLInputElement)?.value?.trim() || '';
+    const description = (document.getElementById('asset-desc-input') as HTMLTextAreaElement)?.value?.trim() || '';
+    setButtonLoading(btn, true, isZh ? '边缘部署中...' : 'Publishing...');
+    try {
+      const res = await apiFetch('/api/geo/assets', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'publish',
+          domain,
+          siteTitle,
+          description,
+          crawlerPolicy: readCrawlerPolicy(),
+          bundle: assetBundle,
+          language: state.lang,
+        }),
+      });
+      state.wallet = res.wallet;
+      await refreshOverview();
+      renderAssetEditor();
+      renderMonitorDashboard();
+      renderPushAndLedger();
+      const urls = res.previewUrls || {};
+      showPostActionReceipt(
+        isZh
+          ? `边缘托管发布成功 (${res.asset.domain} · v${res.asset.version})`
+          : `Edge Hosting Published (${res.asset.domain} · v${res.asset.version})`,
+        isZh
+          ? `已立即向国内外 AI 与搜索引擎开放抓取，预计可见度提升 ${res.liftHint?.estimatedScoreLift || '+25~40'} 分。点击右侧按钮立即复测验收提分！`
+          : `Live at edge immediately (${res.liftHint?.estimatedScoreLift || '+25~40'} projected lift). Click Re-Audit to verify your new score!`,
+        [
+          { label: '/llms.txt', href: urls.llmsTxt || '#' },
+          { label: '/robots.txt', href: urls.robotsTxt || '#' },
+          { label: '/sitemap.xml', href: urls.sitemapXml || '#' },
+          { label: 'Schema JSON-LD', href: urls.schemaJson || '#' },
+        ],
+        res.asset.domain
+      );
+      showToast(isZh ? `站内边缘托管 v${res.asset.version} 已生效！` : `Edge hosting v${res.asset.version} is live!`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || '发布失败', 'error');
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+
+  // Copy & Download Asset
+  document.getElementById('asset-copy-btn')?.addEventListener('click', async () => {
+    const val = (document.getElementById('asset-code-editor') as HTMLTextAreaElement)?.value || '';
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(isZh ? '已复制到剪贴板' : 'Copied to clipboard', 'success');
+    } catch {
+      showToast(isZh ? '复制失败，请手动全选复制' : 'Copy failed', 'warning');
+    }
+  });
+
+  document.getElementById('asset-download-btn')?.addEventListener('click', () => {
+    const val = (document.getElementById('asset-code-editor') as HTMLTextAreaElement)?.value || '';
+    const fileMap = {
+      llms: 'llms.txt',
+      robots: 'robots.txt',
+      schema: 'schema-json-ld.json',
+      sitemap: 'sitemap.xml',
+    };
+    const blob = new Blob([val], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fileMap[activeAssetFile];
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 500);
+  });
+
+  // Push Submissions (IndexNow & Baidu)
+  async function handlePush(channel: 'indexnow' | 'baidu', btn: HTMLButtonElement) {
+    if (!state.authenticated) {
+      openAuthDialog();
+      return;
+    }
+    const domain = (
+      document.getElementById(channel === 'indexnow' ? 'push-indexnow-domain' : 'push-baidu-domain') as HTMLInputElement
+    )?.value?.trim();
+    const rawUrls = (
+      document.getElementById(channel === 'indexnow' ? 'push-indexnow-urls' : 'push-baidu-urls') as HTMLTextAreaElement
+    )?.value || '';
+    const urls = rawUrls
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const indexNowKey = (document.getElementById('push-indexnow-key') as HTMLInputElement)?.value?.trim();
+    const baiduToken = (document.getElementById('push-baidu-token') as HTMLInputElement)?.value?.trim();
+
+    setButtonLoading(btn, true, isZh ? '推送中...' : 'Submitting...');
+    try {
+      const res = await apiFetch('/api/geo/push', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel,
+          domain,
+          urls,
+          ...(channel === 'indexnow' ? { indexNowKey } : { baiduToken }),
+        }),
+      });
+      state.wallet = res.wallet;
+      await refreshOverview();
+      renderPushAndLedger();
+      renderMonitorDashboard();
+      showToast(
+        isZh
+          ? `${channel === 'baidu' ? '百度' : 'IndexNow'} 推送已提交（HTTP ${res.log.httpStatus} · ${res.log.latencyMs}ms）`
+          : `${channel} push submitted (HTTP ${res.log.httpStatus})`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || '推送失败', 'error');
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  document.getElementById('geo-submit-indexnow-btn')?.addEventListener('click', (e) => {
+    void handlePush('indexnow', e.currentTarget as HTMLButtonElement);
+  });
+  document.getElementById('geo-submit-baidu-btn')?.addEventListener('click', (e) => {
+    void handlePush('baidu', e.currentTarget as HTMLButtonElement);
+  });
+
+  // Wallet Actions: Claim Free Monthly Credits, Open Credits Modal, Buy Pack, Upgrade Tier
+  document.getElementById('geo-claim-free-btn')?.addEventListener('click', async (e) => {
+    if (!state.authenticated) {
+      openAuthDialog();
+      return;
+    }
+    const btn = e.currentTarget as HTMLButtonElement;
+    setButtonLoading(btn, true, isZh ? '领取中...' : 'Claiming...');
+    try {
+      const res = await apiFetch('/api/geo/credits', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'claim_free' }),
+      });
+      state.wallet = res.wallet;
+      if (res.ledgerEntry) state.ledger = [res.ledgerEntry, ...(state.ledger || [])];
+      updateWalletUi();
+      renderPushAndLedger();
+      showToast(isZh ? `已领取本月免费 GEO 积分 +${res.granted}！` : `Claimed +${res.granted} free points!`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || '领取失败', 'warning');
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+
+  const creditsModal = document.getElementById('geo-credits-dialog');
+  document.getElementById('geo-open-credits-btn')?.addEventListener('click', () => {
+    openModal(creditsModal);
+  });
+
+  document.querySelectorAll('[data-buy-pack]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.authenticated) {
+        openAuthDialog();
+        return;
+      }
+      const packId = btn.getAttribute('data-buy-pack') || '';
+      const ok = await confirmDialog({
+        title: isZh ? '确认购入永久积分加油包' : 'Purchase Permanent Credit Pack',
+        message: isZh
+          ? '永久积分加油包永不过期，将通过模拟支付通道立即充入您的 GEO 积分账户。'
+          : 'Permanent credit packs never expire and will be credited immediately via simulated checkout.',
+        confirmLabel: isZh ? '确认购入' : 'Confirm Purchase',
+      });
+      if (!ok) return;
+      setButtonLoading(btn as HTMLButtonElement, true, isZh ? '处理中...' : 'Processing...');
+      try {
+        const res = await apiFetch('/api/geo/credits', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'buy_pack', packId, lang: isZh ? 'zh' : 'en' }),
+        });
+        state.wallet = res.wallet;
+        if (res.ledgerEntry) state.ledger = [res.ledgerEntry, ...(state.ledger || [])];
+        updateWalletUi();
+        renderPushAndLedger();
+        await closeModal(creditsModal, { force: true });
+        showToast(isZh ? '永久积分加油包已到账！' : 'Credit pack added to your wallet!', 'success');
+      } catch (err: any) {
+        showToast(err?.message || '购入失败', 'error');
+      } finally {
+        setButtonLoading(btn as HTMLButtonElement, false);
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-upgrade-tier]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!state.authenticated) {
+        openAuthDialog();
+        return;
+      }
+      const tierId = btn.getAttribute('data-upgrade-tier') || '';
+      const ok = await confirmDialog({
+        title: isZh ? '确认开通/切换 GEO 订阅档位' : 'Confirm GEO Subscription Tier',
+        message: isZh
+          ? '将通过模拟支付通道立即生效并按档位发放周期积分与边缘托管配额。'
+          : 'Activate this tier immediately with monthly points and edge hosting quotas.',
+        confirmLabel: isZh ? '确认开通' : 'Confirm',
+      });
+      if (!ok) return;
+      setButtonLoading(btn as HTMLButtonElement, true, isZh ? '开通中...' : 'Activating...');
+      try {
+        const res = await apiFetch('/api/geo/credits', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'upgrade_tier', tierId, lang: isZh ? 'zh' : 'en' }),
+        });
+        state.wallet = res.wallet;
+        if (res.ledgerEntry) state.ledger = [res.ledgerEntry, ...(state.ledger || [])];
+        updateWalletUi();
+        renderPushAndLedger();
+        await closeModal(creditsModal, { force: true });
+        showToast(isZh ? 'GEO 订阅档位已生效，积分已发放！' : 'GEO tier activated and points credited!', 'success');
+      } catch (err: any) {
+        showToast(err?.message || '开通失败', 'error');
+      } finally {
+        setButtonLoading(btn as HTMLButtonElement, false);
+      }
+    });
+  });
+
+  // Initial client hydration
+  initActiveAudit(state.selectedDomain);
+  initAssetBundle(state.selectedDomain);
+  renderStages();
+  renderScoreAndRadar();
+  renderLiftSimulator();
+  renderEnginesMatrix();
+  renderIssuesList();
+  renderMonitorDashboard();
+  renderAssetEditor();
+  renderPushAndLedger();
+</script>

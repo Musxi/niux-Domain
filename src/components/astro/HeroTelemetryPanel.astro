@@ -1,0 +1,711 @@
+---
+import type { Language } from '../../types';
+import { safeJsonLd } from '../../lib/seo';
+import {
+  computeCurveGeometry,
+  formatCompactCount,
+  type NetworkTelemetrySnapshot,
+  type TelemetryRegionKey,
+} from '../../lib/telemetry';
+
+interface Props {
+  lang: Language;
+  telemetry: NetworkTelemetrySnapshot;
+  defaultSuffix: string;
+}
+
+const { lang, telemetry, defaultSuffix } = Astro.props;
+const isZh = lang === 'zh';
+
+const CHART_W = 420;
+const CHART_H = 144;
+const geometry = computeCurveGeometry(telemetry.series, CHART_W, CHART_H, 8, 14);
+const lastCoord = geometry.coords[geometry.coords.length - 1] || { x: CHART_W - 8, y: CHART_H / 2 };
+
+// Stylized compact dot-matrix world map coordinates (viewBox 0 0 420 110)
+const continentDots: Array<[number, number]> = [
+  // North America
+  [44, 24], [54, 22], [64, 22], [74, 24], [84, 26], [94, 28], [104, 26],
+  [52, 32], [62, 32], [72, 32], [82, 34], [92, 34], [102, 34], [112, 32],
+  [60, 42], [70, 42], [80, 42], [90, 44], [100, 44], [108, 42],
+  [68, 52], [78, 52], [88, 54], [96, 52],
+  [78, 62], [86, 62],
+  // South America
+  [104, 68], [114, 70], [122, 74], [110, 78], [118, 82], [112, 90], [108, 98],
+  // Europe
+  [186, 24], [196, 22], [206, 22], [216, 24], [226, 24],
+  [184, 34], [194, 32], [204, 32], [214, 34], [224, 34], [234, 34],
+  [188, 42], [198, 42], [208, 42], [218, 44], [228, 42],
+  // Africa
+  [188, 54], [198, 54], [208, 54], [218, 56], [228, 58],
+  [196, 64], [206, 64], [216, 66], [224, 68],
+  [204, 76], [214, 78], [210, 88],
+  // Asia
+  [248, 24], [258, 22], [268, 22], [278, 22], [288, 24], [298, 24], [308, 24], [318, 26], [328, 26], [338, 28],
+  [244, 34], [254, 34], [264, 34], [274, 34], [284, 34], [294, 34], [304, 34], [314, 36], [324, 36], [334, 36], [344, 38],
+  [254, 44], [264, 44], [274, 44], [284, 44], [294, 44], [304, 44], [314, 44], [324, 46], [334, 46], [346, 46],
+  [272, 54], [282, 54], [292, 54], [302, 54], [312, 54], [322, 54], [332, 54],
+  [304, 64], [314, 64], [324, 66], [334, 66],
+  // Oceania
+  [334, 80], [344, 80], [354, 82], [364, 84], [342, 90], [352, 90], [362, 92],
+];
+
+const regionHubs: Array<{
+  key: TelemetryRegionKey;
+  x: number;
+  y: number;
+  labelZh: string;
+  labelEn: string;
+  align: 'start' | 'middle' | 'end';
+  dy: number;
+}> = [
+  { key: 'north-america', x: 88, y: 40, labelZh: '北美', labelEn: 'NA', align: 'middle', dy: -11 },
+  { key: 'europe', x: 206, y: 34, labelZh: '欧洲', labelEn: 'EU', align: 'middle', dy: -11 },
+  { key: 'east-asia', x: 326, y: 44, labelZh: '东亚', labelEn: 'EA', align: 'start', dy: -10 },
+  { key: 'southeast-asia', x: 314, y: 64, labelZh: '东南亚', labelEn: 'SEA', align: 'start', dy: 16 },
+];
+---
+
+<div
+  id="hero-telemetry-panel"
+  data-hero-telemetry
+  data-lang={lang}
+  class="rounded-xl border border-border bg-surface shadow-sm overflow-hidden"
+>
+  <!-- Top Header + Segmented View Switcher -->
+  <div class="flex items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-2.5">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+        <span class="absolute inline-flex h-full w-full rounded-full bg-success opacity-75 animate-ping motion-reduce:animate-none"></span>
+        <span class="relative inline-flex h-2 w-2 rounded-full bg-success"></span>
+      </span>
+      <span class="text-xs font-semibold text-text-main truncate">
+        {isZh ? '实时网络态势' : 'Live Network Telemetry'}
+      </span>
+      <span class="hidden sm:inline font-mono text-[11px] text-text-muted whitespace-nowrap">
+        · {telemetry.refreshIntervalSec}s
+      </span>
+    </div>
+
+    <div
+      role="tablist"
+      aria-label={isZh ? '切换实时数据视图' : 'Switch telemetry view'}
+      class="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5 text-[11px]"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected="true"
+        data-telemetry-tab="traffic"
+        class="rounded-md bg-primary/12 px-2.5 py-1 font-semibold text-primary transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      >
+        {isZh ? '流量与域名' : 'Traffic'}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="false"
+        data-telemetry-tab="regions"
+        class="rounded-md px-2.5 py-1 font-medium text-text-muted hover:text-text-main transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      >
+        {isZh ? '国家分布' : 'Regions'}
+      </button>
+    </div>
+  </div>
+
+  <!-- View A: Traffic & Active Domains Live Curve -->
+  <div data-telemetry-panel="traffic" class="p-4 space-y-3.5">
+    <!-- 3 Compact Hairline-Divided Live KPIs -->
+    <div class="grid grid-cols-3 divide-x divide-border border-b border-border pb-3">
+      <div class="pr-2.5">
+        <div class="text-[11px] text-text-muted truncate">
+          {isZh ? '在线活跃域名' : 'Active Domains'}
+        </div>
+        <div
+          id="telemetry-kpi-domains"
+          class="mt-0.5 font-mono text-base sm:text-lg font-bold tabular-nums text-text-main leading-tight"
+        >
+          {telemetry.activeDomains.toLocaleString('en-US')}
+        </div>
+        <div id="telemetry-kpi-domains-sub" class="mt-0.5 font-mono text-[11px] text-success tabular-nums truncate">
+          +{telemetry.registrationsToday} {isZh ? '今日' : 'today'}
+        </div>
+      </div>
+
+      <div class="px-2.5">
+        <div class="text-[11px] text-text-muted truncate">
+          {isZh ? '实时解析流量' : 'Live DNS Traffic'}
+        </div>
+        <div class="mt-0.5 flex items-baseline gap-1 leading-tight">
+          <span
+            id="telemetry-kpi-qps"
+            class="font-mono text-base sm:text-lg font-bold tabular-nums text-primary"
+          >
+            {telemetry.currentQps.toLocaleString('en-US')}
+          </span>
+          <span class="font-mono text-[10px] text-text-muted">req/s</span>
+        </div>
+        <div id="telemetry-kpi-req24h" class="mt-0.5 font-mono text-[11px] text-text-muted tabular-nums truncate">
+          24h {formatCompactCount(telemetry.requests24h)}
+        </div>
+      </div>
+
+      <div class="pl-2.5">
+        <div class="text-[11px] text-text-muted truncate">
+          {isZh ? '全球平均响应' : 'Avg Latency'}
+        </div>
+        <div class="mt-0.5 flex items-baseline gap-1 leading-tight">
+          <span
+            id="telemetry-kpi-latency"
+            class="font-mono text-base sm:text-lg font-bold tabular-nums text-text-main"
+          >
+            {telemetry.avgLatencyMs.toFixed(1)}
+          </span>
+          <span class="font-mono text-[10px] text-text-muted">ms</span>
+        </div>
+        <div class="mt-0.5 font-mono text-[11px] text-text-muted tabular-nums truncate">
+          SLA {telemetry.uptimePct.toFixed(2)}%
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Smooth SVG Area Curve -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between text-[11px] text-text-muted">
+        <span>{isZh ? '近 60 分钟解析吞吐趋势' : '60-Min DNS Query Throughput'}</span>
+        <span class="font-mono tabular-nums">
+          {isZh ? '峰值' : 'Peak'}{' '}
+          <strong id="telemetry-peak-qps" class="font-semibold text-text-main">
+            {telemetry.peakQps.toLocaleString('en-US')}
+          </strong>{' '}
+          req/s
+        </span>
+      </div>
+
+      <div id="telemetry-chart-wrap" class="relative select-none">
+        <svg
+          id="telemetry-curve-svg"
+          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+          class="block h-[144px] w-full overflow-visible"
+          role="img"
+          aria-label={isZh ? '近 60 分钟实时域名解析流量曲线图' : 'Real-time 60-minute DNS query throughput chart'}
+        >
+          <defs>
+            <linearGradient id="niux-telemetry-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.22"></stop>
+              <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0.0"></stop>
+            </linearGradient>
+          </defs>
+
+          <!-- Subtle horizontal hairline grid -->
+          {geometry.gridYs.map((gy) => (
+            <line
+              x1="8"
+              x2={CHART_W - 8}
+              y1={gy}
+              y2={gy}
+              stroke="var(--color-border)"
+              stroke-width="1"
+              stroke-dasharray="3 3"
+              opacity="0.85"
+            />
+          ))}
+
+          <!-- Gradient area fill -->
+          <path id="telemetry-area-path" d={geometry.areaPath} fill="url(#niux-telemetry-area)" />
+
+          <!-- Crisp curve stroke -->
+          <path
+            id="telemetry-line-path"
+            d={geometry.linePath}
+            fill="none"
+            stroke="var(--color-primary)"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+
+          <!-- Hover crosshair & point marker (hidden until pointer interaction) -->
+          <line
+            id="telemetry-crosshair"
+            x1="0"
+            x2="0"
+            y1="10"
+            y2={CHART_H - 4}
+            stroke="var(--color-primary)"
+            stroke-width="1"
+            stroke-dasharray="2 2"
+            opacity="0"
+          />
+          <circle
+            id="telemetry-hover-dot"
+            cx="0"
+            cy="0"
+            r="4"
+            fill="var(--color-surface)"
+            stroke="var(--color-primary)"
+            stroke-width="2"
+            opacity="0"
+          />
+
+          <!-- Latest live data beacon -->
+          <circle
+            id="telemetry-live-ring"
+            cx={lastCoord.x}
+            cy={lastCoord.y}
+            r="6"
+            fill="var(--color-primary)"
+            opacity="0.2"
+          />
+          <circle
+            id="telemetry-live-dot"
+            cx={lastCoord.x}
+            cy={lastCoord.y}
+            r="3"
+            fill="var(--color-primary)"
+          />
+
+          <!-- Full-area pointer scrub target -->
+          <rect
+            id="telemetry-hit-area"
+            x="0"
+            y="0"
+            width={CHART_W}
+            height={CHART_H}
+            fill="transparent"
+            class="cursor-crosshair"
+          />
+        </svg>
+
+        <!-- Floating Hover Tooltip -->
+        <div
+          id="telemetry-tooltip"
+          class="pointer-events-none absolute top-1 left-0 z-10 hidden rounded-lg border border-border bg-surface/95 px-2.5 py-2 text-[11px] shadow-md backdrop-blur-sm"
+        >
+          <div id="telemetry-tt-time" class="font-mono font-semibold text-text-main">Now</div>
+          <div class="mt-1 space-y-0.5 font-mono tabular-nums text-text-muted">
+            <div class="flex items-center justify-between gap-3">
+              <span>{isZh ? '吞吐' : 'Traffic'}</span>
+              <span id="telemetry-tt-qps" class="font-semibold text-primary">--</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span>{isZh ? '活跃域名' : 'Domains'}</span>
+              <span id="telemetry-tt-domains" class="font-semibold text-text-main">--</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span>{isZh ? '延迟' : 'Latency'}</span>
+              <span id="telemetry-tt-latency" class="font-semibold text-text-main">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Time Axis -->
+      <div class="flex items-center justify-between font-mono text-[10px] text-text-muted pt-0.5">
+        <span>-60m</span>
+        <span>-40m</span>
+        <span>-20m</span>
+        <span class="font-semibold text-primary">{isZh ? '实时' : 'Now'}</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- View B: Global Country & Region Distribution -->
+  <div data-telemetry-panel="regions" class="hidden p-4 space-y-3">
+    <!-- Lightweight SVG World Node Dot-Matrix Map -->
+    <div class="rounded-lg border border-border bg-background/50 px-2 py-1.5">
+      <svg
+        id="telemetry-world-svg"
+        viewBox="0 0 420 110"
+        class="block h-[96px] w-full"
+        role="img"
+        aria-label={isZh ? '全球边缘解析节点与区域流量分布图' : 'Global edge DNS node and regional traffic topology'}
+      >
+        <!-- Stylized world continent dot matrix -->
+        <g fill="var(--color-text-muted)" opacity="0.28">
+          {continentDots.map(([x, y]) => (
+            <circle cx={x} cy={y} r="1.5" />
+          ))}
+        </g>
+
+        <!-- Inter-region backbone curves -->
+        <g fill="none" stroke="var(--color-primary)" stroke-width="1" stroke-dasharray="2.5 3" opacity="0.32">
+          <path d="M 88 40 Q 147 16 206 34" />
+          <path d="M 206 34 Q 266 18 326 44" />
+          <path d="M 326 44 Q 324 55 314 64" />
+          <path d="M 88 40 Q 204 72 314 64" />
+        </g>
+
+        <!-- Regional hub markers -->
+        {regionHubs.map((hub) => (
+          <g data-map-region={hub.key} class="transition-opacity duration-150">
+            <circle
+              data-hub-ring
+              cx={hub.x}
+              cy={hub.y}
+              r="7.5"
+              fill="var(--color-primary)"
+              opacity="0.18"
+            />
+            <circle
+              data-hub-dot
+              cx={hub.x}
+              cy={hub.y}
+              r="3.2"
+              fill="var(--color-primary)"
+            />
+            <text
+              x={hub.x + (hub.align === 'start' ? 6 : 0)}
+              y={hub.y + hub.dy}
+              text-anchor={hub.align}
+              fill="var(--color-text-muted)"
+              font-size="9"
+              font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            >
+              {isZh ? hub.labelZh : hub.labelEn}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </div>
+
+    <!-- Top 5 Country/Region Live Breakdown -->
+    <div id="telemetry-region-list" class="divide-y divide-border">
+      {telemetry.regions.map((reg, idx) => (
+        <div
+          data-region-row={reg.regionKey}
+          data-country-code={reg.code}
+          class="group flex items-center gap-2.5 py-1.5 text-xs transition hover:bg-background/50 rounded px-1 -mx-1 cursor-default"
+        >
+          <span class="w-4 shrink-0 font-mono text-[11px] text-text-muted tabular-nums">
+            0{idx + 1}
+          </span>
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium text-text-main truncate">
+                {isZh ? reg.nameZh : reg.nameEn}
+              </span>
+              <span
+                data-region-domains
+                class="font-mono text-[11px] text-text-muted tabular-nums whitespace-nowrap"
+              >
+                {reg.domains.toLocaleString('en-US')} {isZh ? '域名' : 'domains'}
+              </span>
+            </div>
+            <div class="h-1 w-full overflow-hidden rounded-full bg-border/70">
+              <div
+                data-region-bar
+                class="h-full rounded-full bg-primary transition-all duration-300"
+                style={`width: ${Math.min(100, Math.max(4, reg.sharePct))}%`}
+              />
+            </div>
+          </div>
+          <div class="w-[74px] shrink-0 text-right font-mono tabular-nums">
+            <div data-region-share class="text-xs font-semibold text-text-main leading-tight">
+              {reg.sharePct.toFixed(1)}%
+            </div>
+            <div data-region-latency class="text-[10px] text-text-muted leading-tight">
+              {reg.latencyMs.toFixed(1)}ms
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+
+  <!-- Bottom Linkage Bar: Live FQDN Preview from Hero Search Box -->
+  <div class="flex items-center justify-between gap-2 border-t border-border bg-background/60 px-4 py-2.5">
+    <div class="flex items-center gap-2 min-w-0 text-xs">
+      <span class="material-symbols-outlined text-[15px] text-primary shrink-0" aria-hidden="true">language</span>
+      <span id="preview-fqdn" class="font-mono font-semibold text-text-main truncate">
+        alex{defaultSuffix}
+      </span>
+      <span class="hidden sm:inline text-text-muted" aria-hidden="true">·</span>
+      <span class="hidden sm:inline text-[11px] text-success font-medium whitespace-nowrap">
+        {isZh ? '自动 HTTPS 就绪' : 'Auto HTTPS Ready'}
+      </span>
+    </div>
+
+    <button
+      type="button"
+      id="telemetry-quick-check"
+      class="shrink-0 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-primary hover:border-primary hover:bg-primary/5 transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    >
+      {isZh ? '立即查注 →' : 'Check →'}
+    </button>
+  </div>
+</div>
+
+<script id="hero-telemetry-seed" type="application/json" set:html={safeJsonLd(telemetry)} />
+
+<script>
+  import {
+    computeCurveGeometry,
+    formatCompactCount,
+    type ChartPointCoord,
+    type NetworkTelemetrySnapshot,
+  } from '../../lib/telemetry';
+  import { openDomainSearchModal } from '../../scripts/ui';
+
+  const panel = document.getElementById('hero-telemetry-panel');
+  const seedEl = document.getElementById('hero-telemetry-seed');
+
+  if (panel && seedEl) {
+    const isZh = panel.dataset.lang !== 'en';
+    const CHART_W = 420;
+    const CHART_H = 144;
+
+    let currentSnapshot: NetworkTelemetrySnapshot | null = null;
+    let currentCoords: ChartPointCoord[] = [];
+    let activeTab: 'traffic' | 'regions' = 'traffic';
+
+    try {
+      currentSnapshot = JSON.parse(seedEl.textContent || 'null') as NetworkTelemetrySnapshot | null;
+    } catch {
+      currentSnapshot = null;
+    }
+
+    // Tab switching
+    const tabBtns = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-telemetry-tab]'));
+    const tabPanels = Array.from(panel.querySelectorAll<HTMLElement>('[data-telemetry-panel]'));
+
+    const setActiveTab = (target: 'traffic' | 'regions') => {
+      activeTab = target;
+      tabBtns.forEach((btn) => {
+        const isActive = btn.dataset.telemetryTab === target;
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        btn.className = isActive
+          ? 'rounded-md bg-primary/12 px-2.5 py-1 font-semibold text-primary transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50'
+          : 'rounded-md px-2.5 py-1 font-medium text-text-muted hover:text-text-main transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50';
+      });
+      tabPanels.forEach((el) => {
+        el.classList.toggle('hidden', el.dataset.telemetryPanel !== target);
+      });
+    };
+
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.telemetryTab === 'regions' ? 'regions' : 'traffic';
+        setActiveTab(next);
+      });
+    });
+
+    // DOM handles for live updates
+    const kpiDomains = document.getElementById('telemetry-kpi-domains');
+    const kpiDomainsSub = document.getElementById('telemetry-kpi-domains-sub');
+    const kpiQps = document.getElementById('telemetry-kpi-qps');
+    const kpiReq24h = document.getElementById('telemetry-kpi-req24h');
+    const kpiLatency = document.getElementById('telemetry-kpi-latency');
+    const peakQpsEl = document.getElementById('telemetry-peak-qps');
+
+    const areaPath = document.getElementById('telemetry-area-path');
+    const linePath = document.getElementById('telemetry-line-path');
+    const liveRing = document.getElementById('telemetry-live-ring');
+    const liveDot = document.getElementById('telemetry-live-dot');
+    const crosshair = document.getElementById('telemetry-crosshair');
+    const hoverDot = document.getElementById('telemetry-hover-dot');
+    const hitArea = document.getElementById('telemetry-hit-area');
+    const chartWrap = document.getElementById('telemetry-chart-wrap');
+    const tooltip = document.getElementById('telemetry-tooltip');
+    const ttTime = document.getElementById('telemetry-tt-time');
+    const ttQps = document.getElementById('telemetry-tt-qps');
+    const ttDomains = document.getElementById('telemetry-tt-domains');
+    const ttLatency = document.getElementById('telemetry-tt-latency');
+
+    const renderSnapshot = (snap: NetworkTelemetrySnapshot) => {
+      currentSnapshot = snap;
+      const geo = computeCurveGeometry(snap.series, CHART_W, CHART_H, 8, 14);
+      currentCoords = geo.coords;
+
+      if (kpiDomains) kpiDomains.textContent = snap.activeDomains.toLocaleString('en-US');
+      if (kpiDomainsSub) {
+        kpiDomainsSub.textContent = `+${snap.registrationsToday} ${isZh ? '今日' : 'today'}`;
+      }
+      if (kpiQps) kpiQps.textContent = snap.currentQps.toLocaleString('en-US');
+      if (kpiReq24h) kpiReq24h.textContent = `24h ${formatCompactCount(snap.requests24h)}`;
+      if (kpiLatency) kpiLatency.textContent = snap.avgLatencyMs.toFixed(1);
+      if (peakQpsEl) peakQpsEl.textContent = snap.peakQps.toLocaleString('en-US');
+
+      if (areaPath) areaPath.setAttribute('d', geo.areaPath);
+      if (linePath) linePath.setAttribute('d', geo.linePath);
+      const last = geo.coords[geo.coords.length - 1];
+      if (last) {
+        liveRing?.setAttribute('cx', String(last.x));
+        liveRing?.setAttribute('cy', String(last.y));
+        liveDot?.setAttribute('cx', String(last.x));
+        liveDot?.setAttribute('cy', String(last.y));
+      }
+
+      // Update regional rows in-place
+      snap.regions.forEach((reg) => {
+        const row = panel.querySelector<HTMLElement>(`[data-country-code="${reg.code}"]`);
+        if (!row) return;
+        const domEl = row.querySelector<HTMLElement>('[data-region-domains]');
+        const barEl = row.querySelector<HTMLElement>('[data-region-bar]');
+        const shareEl = row.querySelector<HTMLElement>('[data-region-share]');
+        const latEl = row.querySelector<HTMLElement>('[data-region-latency]');
+
+        if (domEl) {
+          domEl.textContent = `${reg.domains.toLocaleString('en-US')} ${isZh ? '域名' : 'domains'}`;
+        }
+        if (barEl) {
+          barEl.style.width = `${Math.min(100, Math.max(4, reg.sharePct))}%`;
+        }
+        if (shareEl) shareEl.textContent = `${reg.sharePct.toFixed(1)}%`;
+        if (latEl) latEl.textContent = `${reg.latencyMs.toFixed(1)}ms`;
+      });
+    };
+
+    if (currentSnapshot) {
+      currentCoords = computeCurveGeometry(currentSnapshot.series, CHART_W, CHART_H, 8, 14).coords;
+    }
+
+    // Interactive curve hover / touch scrub tooltip
+    const hideTooltip = () => {
+      crosshair?.setAttribute('opacity', '0');
+      hoverDot?.setAttribute('opacity', '0');
+      tooltip?.classList.add('hidden');
+    };
+
+    const showTooltipAtClientX = (clientX: number) => {
+      if (!hitArea || !chartWrap || !tooltip || currentCoords.length === 0) return;
+      const rect = hitArea.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const idx = Math.min(
+        currentCoords.length - 1,
+        Math.max(0, Math.round(relX * (currentCoords.length - 1)))
+      );
+      const coord = currentCoords[idx];
+      if (!coord) return;
+
+      crosshair?.setAttribute('x1', String(coord.x));
+      crosshair?.setAttribute('x2', String(coord.x));
+      crosshair?.setAttribute('opacity', '0.75');
+      hoverDot?.setAttribute('cx', String(coord.x));
+      hoverDot?.setAttribute('cy', String(coord.y));
+      hoverDot?.setAttribute('opacity', '1');
+
+      if (ttTime) {
+        ttTime.textContent =
+          coord.point.minutesAgo <= 0
+            ? isZh
+              ? '实时'
+              : 'Now'
+            : isZh
+              ? `${Math.round(coord.point.minutesAgo)} 分钟前`
+              : coord.point.label;
+      }
+      if (ttQps) ttQps.textContent = `${coord.point.qps.toLocaleString('en-US')} req/s`;
+      if (ttDomains) ttDomains.textContent = coord.point.activeDomains.toLocaleString('en-US');
+      if (ttLatency) ttLatency.textContent = `${coord.point.latencyMs.toFixed(1)} ms`;
+
+      tooltip.classList.remove('hidden');
+      const wrapWidth = chartWrap.clientWidth || rect.width;
+      const tipWidth = tooltip.offsetWidth || 136;
+      const pxX = (coord.x / CHART_W) * wrapWidth;
+      const leftPx =
+        pxX + tipWidth + 14 > wrapWidth
+          ? Math.max(4, pxX - tipWidth - 10)
+          : Math.min(wrapWidth - tipWidth - 4, pxX + 10);
+      tooltip.style.left = `${Math.round(leftPx)}px`;
+    };
+
+    hitArea?.addEventListener('pointermove', (e) => {
+      showTooltipAtClientX(e.clientX);
+    });
+    hitArea?.addEventListener('pointerdown', (e) => {
+      showTooltipAtClientX(e.clientX);
+    });
+    hitArea?.addEventListener('pointerleave', hideTooltip);
+
+    // Country row hover -> highlight corresponding world map region hub
+    const mapHubs = Array.from(panel.querySelectorAll<SVGGElement>('[data-map-region]'));
+    const highlightRegion = (regionKey: string | null) => {
+      mapHubs.forEach((hub) => {
+        const key = hub.getAttribute('data-map-region');
+        const ring = hub.querySelector<SVGCircleElement>('[data-hub-ring]');
+        const dot = hub.querySelector<SVGCircleElement>('[data-hub-dot]');
+        if (!regionKey) {
+          hub.style.opacity = '1';
+          ring?.setAttribute('r', '7.5');
+          ring?.setAttribute('opacity', '0.18');
+          dot?.setAttribute('r', '3.2');
+        } else if (key === regionKey) {
+          hub.style.opacity = '1';
+          ring?.setAttribute('r', '11');
+          ring?.setAttribute('opacity', '0.32');
+          dot?.setAttribute('r', '4.2');
+        } else {
+          hub.style.opacity = '0.35';
+          ring?.setAttribute('r', '6');
+          ring?.setAttribute('opacity', '0.12');
+          dot?.setAttribute('r', '2.8');
+        }
+      });
+    };
+
+    panel.querySelectorAll<HTMLElement>('[data-region-row]').forEach((row) => {
+      const regionKey = row.getAttribute('data-region-row');
+      row.addEventListener('mouseenter', () => highlightRegion(regionKey));
+      row.addEventListener('mouseleave', () => highlightRegion(null));
+    });
+
+    // Quick-check linkage button -> opens domain search modal using Hero search inputs
+    const quickCheckBtn = document.getElementById('telemetry-quick-check');
+    quickCheckBtn?.addEventListener('click', () => {
+      const input = document.getElementById('hero-prefix-input') as HTMLInputElement | null;
+      const suffixSelect = document.getElementById('hero-suffix-select') as HTMLSelectElement | null;
+      const prefix = (input?.value || 'alex').trim() || 'alex';
+      const suffix = suffixSelect?.value || '.niux.com';
+      openDomainSearchModal(prefix, suffix);
+    });
+
+    // 5-second live heartbeat polling (auto-paused when tab is hidden)
+    let pollTimer: number | null = null;
+    let isFetching = false;
+
+    const refreshTelemetry = async () => {
+      if (isFetching || document.hidden || !document.body.contains(panel)) return;
+      isFetching = true;
+      try {
+        const res = await fetch('/api/telemetry', {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as NetworkTelemetrySnapshot;
+        if (data && Array.isArray(data.series) && data.series.length > 0) {
+          renderSnapshot(data);
+        }
+      } catch {
+        // Silently keep last known snapshot on transient network error
+      } finally {
+        isFetching = false;
+      }
+    };
+
+    const startPolling = () => {
+      if (pollTimer !== null) return;
+      const intervalMs = Math.max(3000, (currentSnapshot?.refreshIntervalSec || 5) * 1000);
+      pollTimer = window.setInterval(() => {
+        if (!document.body.contains(panel)) {
+          if (pollTimer !== null) window.clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
+        if (!document.hidden && activeTab) {
+          void refreshTelemetry();
+        }
+      }, intervalMs);
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && document.body.contains(panel)) {
+        void refreshTelemetry();
+      }
+    });
+
+    startPolling();
+  }
+</script>

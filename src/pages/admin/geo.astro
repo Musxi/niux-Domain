@@ -1,0 +1,901 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
+import { GEO_ACTION_META } from '../../lib/geo/registry';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const isAdmin = Astro.locals.user?.role === 'admin';
+const config = await ServerStore.getConfig(Astro.locals.env);
+
+if (!isAdmin) {
+  Astro.response.status = Astro.locals.user ? 403 : 401;
+}
+
+const [regs, dnsData, inquiries, geoOverview] = isAdmin
+  ? await Promise.all([
+      ServerStore.getRegistrations(Astro.locals.env),
+      ServerStore.getGlobalDnsRecords(Astro.locals.env),
+      ServerStore.getInquiries(Astro.locals.env),
+      ServerStore.getAdminGeoOverview(Astro.locals.env),
+    ])
+  : [
+      [],
+      { records: [], summary: { total: 0, synced: 0, failed: 0, paused: 0, pending: 0 } },
+      [],
+      {
+        summary: {
+          totalAudits: 0,
+          totalHosted: 0,
+          activeHosted: 0,
+          totalPushes: 0,
+          deliveredPushes: 0,
+          pushSuccessRate: 100,
+          totalPointsConsumed: 0,
+          totalPointsGranted: 0,
+          totalActiveBalance: 0,
+        },
+        userWallets: [],
+        hostedAssets: [],
+        recentLedger: [],
+        recentPushes: [],
+        recentAudits: [],
+        dailySeries: [],
+      },
+    ];
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const geoCfg = config.geoConfig;
+
+const requestedTab = Astro.url.searchParams.get('tab') || 'hosted';
+const activeTab = ['hosted', 'wallets', 'ledger', 'pushes'].includes(requestedTab)
+  ? requestedTab
+  : 'hosted';
+const adjustUserParam = Astro.url.searchParams.get('adjustUser') || '';
+
+// Native SVG 7-day GEO audits & points spent chart
+const maxSpent = Math.max(10, ...geoOverview.dailySeries.map((d) => d.spent));
+const maxAudits = Math.max(4, ...geoOverview.dailySeries.map((d) => d.audits));
+const svgSeries = geoOverview.dailySeries.map((d, idx) => {
+  const x = 44 + idx * 74;
+  const barH = Math.round((d.spent / maxSpent) * 96);
+  const barY = 140 - barH;
+  const lineY = 140 - Math.round((d.audits / maxAudits) * 104);
+  return { ...d, x, barH, barY, lineY };
+});
+const auditLinePoints = svgSeries.map((p) => `${p.x},${p.lineY}`).join(' ');
+
+const actionLabelMap: Record<string, string> = {
+  ...Object.fromEntries(Object.values(GEO_ACTION_META).map((m) => [m.key, m.labelZh])),
+  signup_bonus: '注册赠送',
+  free_monthly_claim: '月度免费领取',
+  tier_upgrade: '套餐订阅发放',
+  pack_purchase: '永久积分包充值',
+  admin_adjust: '管理员人工调账',
+};
+
+const hostedPreviewMap = Object.fromEntries(
+  geoOverview.hostedAssets.map((h) => [
+    h.domain,
+    {
+      domain: h.domain,
+      version: h.version,
+      isActive: h.isActive,
+      llmsTxt: h.llmsTxt,
+      robotsTxt: h.robotsTxt,
+      schemaJsonLd: h.schemaJsonLd,
+      sitemapXml: h.sitemapXml,
+    },
+  ])
+);
+---
+
+<AdminLayout
+  title="GEO 业务与积分运维"
+  activeNav="geo"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div
+    id="admin-geo-root"
+    data-initial-tab={activeTab}
+    data-adjust-user={adjustUserParam}
+    class="space-y-6"
+  >
+    <!-- Top 4 Global GEO Operations KPI Cards -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="rounded-xl border border-border bg-surface p-5">
+        <div class="text-xs text-text-muted">全站累计 GEO 体检</div>
+        <div class="mt-2 flex items-baseline justify-between gap-2">
+          <span class="font-mono text-2xl font-bold tabular-nums text-text-main">
+            {geoOverview.summary.totalAudits}
+          </span>
+          <span class="font-mono text-xs text-primary tabular-nums">
+            {geoOverview.userWallets.length} 位用户
+          </span>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface p-5">
+        <div class="text-xs text-text-muted">边缘托管资产（活跃 / 总计）</div>
+        <div class="mt-2 flex items-baseline justify-between gap-2">
+          <span class="font-mono text-2xl font-bold tabular-nums text-text-main">
+            {geoOverview.summary.activeHosted}
+            <span class="text-sm font-normal text-text-muted"> / {geoOverview.summary.totalHosted}</span>
+          </span>
+          <span class="font-mono text-xs text-success">
+            {geoCfg.enabled ? '服务运行中' : '维护暂停'}
+          </span>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface p-5">
+        <div class="text-xs text-text-muted">平台累计积分消耗 / 流通余额</div>
+        <div class="mt-2 flex items-baseline justify-between gap-2">
+          <span class="font-mono text-2xl font-bold tabular-nums text-text-main">
+            {geoOverview.summary.totalPointsConsumed}
+          </span>
+          <span class="font-mono text-xs text-text-muted tabular-nums">
+            余 {geoOverview.summary.totalActiveBalance}
+          </span>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface p-5">
+        <div class="text-xs text-text-muted">双通道推送成功率</div>
+        <div class="mt-2 flex items-baseline justify-between gap-2">
+          <span class="font-mono text-2xl font-bold tabular-nums text-text-main">
+            {geoOverview.summary.pushSuccessRate}%
+          </span>
+          <span class="font-mono text-xs text-text-muted tabular-nums">
+            {geoOverview.summary.deliveredPushes}/{geoOverview.summary.totalPushes} 次
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Second Row: 7-Day Telemetry Chart + Pricing Policy & Admin Dual-Mode Panel -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-7 rounded-xl border border-border bg-surface p-6 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-text-main">近 7 日 GEO 体检次数与积分消耗</h2>
+            <p class="text-xs text-text-muted mt-0.5">柱状为日消耗积分，折线为日探测次数（实时聚合 D1 / 内存账本）</p>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] text-text-muted shrink-0">
+            <span class="inline-flex items-center gap-1">
+              <span class="h-2 w-2 rounded-sm bg-primary/30 inline-block"></span>消耗积分
+            </span>
+            <span class="inline-flex items-center gap-1">
+              <span class="h-2 w-2 rounded-full bg-primary inline-block"></span>体检次数
+            </span>
+          </div>
+        </div>
+
+        <svg viewBox="0 0 540 175" class="w-full h-44 overflow-visible" role="img" aria-label="7-day GEO telemetry">
+          {[36, 70, 105, 140].map((y) => (
+            <line x1="24" y1={y} x2="520" y2={y} stroke="currentColor" class="text-border" stroke-dasharray="3 3" />
+          ))}
+          {svgSeries.map((p) => (
+            <rect
+              x={p.x - 14}
+              y={p.barY}
+              width="28"
+              height={Math.max(2, p.barH)}
+              rx="3"
+              fill="rgb(var(--color-primary) / 0.22)"
+            />
+          ))}
+          {svgSeries.length > 1 && (
+            <polyline
+              fill="none"
+              stroke="rgb(var(--color-primary))"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              points={auditLinePoints}
+            />
+          )}
+          {svgSeries.map((p) => (
+            <g>
+              <circle
+                cx={p.x}
+                cy={p.lineY}
+                r="3.5"
+                fill="rgb(var(--color-surface))"
+                stroke="rgb(var(--color-primary))"
+                stroke-width="2.2"
+              />
+              <text x={p.x} y={p.lineY - 9} text-anchor="middle" class="fill-text-main font-mono text-[10px]">
+                {p.audits}
+              </text>
+              <text x={p.x} y="160" text-anchor="middle" class="fill-text-muted font-mono text-[10px]">
+                {p.label}
+              </text>
+            </g>
+          ))}
+        </svg>
+      </div>
+
+      <div class="lg:col-span-5 rounded-xl border border-border bg-surface p-6 flex flex-col justify-between space-y-4">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-text-main">当前积分权重与双视角运维</h2>
+            <a href="/admin/settings" class="text-xs font-medium text-primary hover:underline whitespace-nowrap">
+              编辑定价规则 →
+            </a>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            {Object.values(GEO_ACTION_META).map((item) => (
+              <div class="flex items-center justify-between rounded-lg border border-border bg-background/50 px-3 py-2">
+                <span class="text-text-muted truncate">{item.labelZh}</span>
+                <span class="font-mono font-semibold tabular-nums text-text-main">
+                  {geoCfg.actionCosts[item.key]} 积分
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div class="border-t border-border pt-4 space-y-2">
+          <div class="text-[11px] text-text-muted">
+            管理员快捷通道（零消耗代客诊断或直接以用户视角管理名下站点）：
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <a
+              href="/dashboard/geo?adminDiag=1"
+              class="rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            >
+              零消耗代客探测 →
+            </a>
+            <a
+              href="/dashboard"
+              class="rounded-lg border border-border bg-background px-3 py-2 text-center text-xs font-medium text-text-main hover:border-primary transition whitespace-nowrap"
+            >
+              切换到用户控制台
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Segmented Operations Navigation -->
+    <div class="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-surface p-1.5" role="tablist">
+      {[
+        { id: 'hosted', label: `边缘托管管控 (${geoOverview.hostedAssets.length})`, icon: 'cloud_done' },
+        { id: 'wallets', label: `用户积分与调账 (${geoOverview.userWallets.length})`, icon: 'account_balance_wallet' },
+        { id: 'ledger', label: `全站积分流水 (${geoOverview.recentLedger.length})`, icon: 'receipt_long' },
+        { id: 'pushes', label: `推送回执监控 (${geoOverview.recentPushes.length})`, icon: 'send' },
+      ].map((t) => (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === t.id ? 'true' : 'false'}
+          data-admin-geo-tab={t.id}
+          class={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap ${
+            activeTab === t.id
+              ? 'bg-primary text-white'
+              : 'text-text-muted hover:bg-background hover:text-text-main'
+          }`}
+        >
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">{t.icon}</span>
+          <span>{t.label}</span>
+        </button>
+      ))}
+    </div>
+
+    <!-- Panel 1: Hosted Edge Assets Oversight -->
+    <div
+      data-admin-geo-panel="hosted"
+      class={`rounded-xl border border-border bg-surface overflow-hidden ${activeTab === 'hosted' ? '' : 'hidden'}`}
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border px-6 py-4">
+        <div>
+          <h3 class="text-sm font-semibold text-text-main">全平台 GEO 边缘托管资产目录</h3>
+          <p class="text-xs text-text-muted mt-0.5">支持实时查看任意站点托管的 llms.txt / robots.txt / Schema，一键暂停/恢复或零消耗代客复测</p>
+        </div>
+      </div>
+
+      {geoOverview.hostedAssets.length === 0 ? (
+        <div class="p-6">
+          <EmptyState
+            compact
+            icon="cloud_off"
+            title="尚无已发布的边缘托管域名"
+            description="用户在 GEO 工作台为站内域名启用一键边缘托管后，将自动出现在此监控列表中。"
+          />
+        </div>
+      ) : (
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-border bg-background/60 text-text-muted">
+              <tr>
+                <th class="px-5 py-3 font-semibold">托管域名</th>
+                <th class="px-5 py-3 font-semibold">所属用户</th>
+                <th class="px-5 py-3 font-semibold">版本 / 状态</th>
+                <th class="px-5 py-3 font-semibold">最近更新</th>
+                <th class="px-5 py-3 font-semibold text-right">运维操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {geoOverview.hostedAssets.map((asset) => (
+                <tr class="hover:bg-background/40 transition-colors">
+                  <td class="px-5 py-3.5 font-mono font-semibold text-text-main">{asset.domain}</td>
+                  <td class="px-5 py-3.5">
+                    <div class="font-medium text-text-main">{asset.ownerName}</div>
+                    <div class="font-mono text-[11px] text-text-muted">{asset.ownerEmail || asset.ownerId}</div>
+                  </td>
+                  <td class="px-5 py-3.5 font-mono">
+                    <span class="text-text-main">v{asset.version}</span>
+                    <span class="mx-1.5 text-text-muted">·</span>
+                    <span class={asset.isActive ? 'font-semibold text-success' : 'font-semibold text-warning'}>
+                      {asset.isActive ? '运行中' : '已暂停'}
+                    </span>
+                  </td>
+                  <td class="px-5 py-3.5 font-mono text-text-muted tabular-nums">
+                    {asset.updatedAt.slice(0, 16).replace('T', ' ')}
+                  </td>
+                  <td class="px-5 py-3.5 text-right">
+                    <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        data-preview-hosted={asset.domain}
+                        class="inline-flex h-8 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-text-main hover:border-primary hover:text-primary transition whitespace-nowrap"
+                      >
+                        预览资产
+                      </button>
+                      <button
+                        type="button"
+                        data-toggle-hosted={asset.domain}
+                        data-next-active={asset.isActive ? '0' : '1'}
+                        class={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition whitespace-nowrap ${
+                          asset.isActive
+                            ? 'border-warning/40 bg-warning/10 text-warning hover:bg-warning hover:text-white'
+                            : 'border-success/40 bg-success/10 text-success hover:bg-success hover:text-white'
+                        }`}
+                      >
+                        {asset.isActive ? '暂停托管' : '恢复托管'}
+                      </button>
+                      <a
+                        href={`/dashboard/geo?domain=${encodeURIComponent(asset.domain)}&adminDiag=1`}
+                        class="inline-flex h-8 items-center rounded-md bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                      >
+                        代客体检
+                      </a>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+
+    <!-- Panel 2: User Points Directory & Manual Credit Adjustment -->
+    <div
+      data-admin-geo-panel="wallets"
+      class={`rounded-xl border border-border bg-surface overflow-hidden ${activeTab === 'wallets' ? '' : 'hidden'}`}
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border px-6 py-4">
+        <div>
+          <h3 class="text-sm font-semibold text-text-main">全平台用户积分钱包与人工调账台</h3>
+          <p class="text-xs text-text-muted mt-0.5">支持向指定用户的周期池或永久池赠予/扣减积分，自动写入用户账本与系统审计日志</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/60 text-text-muted">
+            <tr>
+              <th class="px-5 py-3 font-semibold">用户</th>
+              <th class="px-5 py-3 font-semibold">角色 / GEO 等级</th>
+              <th class="px-5 py-3 font-semibold text-right">周期积分</th>
+              <th class="px-5 py-3 font-semibold text-right">永久积分</th>
+              <th class="px-5 py-3 font-semibold text-right">可用总计</th>
+              <th class="px-5 py-3 font-semibold text-right">累计消耗 / 体检</th>
+              <th class="px-5 py-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            {geoOverview.userWallets.map((item) => (
+              <tr class="hover:bg-background/40 transition-colors">
+                <td class="px-5 py-3.5">
+                  <div class="font-semibold text-text-main">{item.user.name}</div>
+                  <div class="font-mono text-[11px] text-text-muted">{item.user.email}</div>
+                </td>
+                <td class="px-5 py-3.5 font-mono text-text-muted">
+                  <span>{item.user.role}</span>
+                  <span class="mx-1.5">·</span>
+                  <span class="uppercase text-text-main">{item.wallet.tier}</span>
+                </td>
+                <td class="px-5 py-3.5 font-mono tabular-nums text-right text-text-main">
+                  {item.wallet.monthlyPoints}
+                </td>
+                <td class="px-5 py-3.5 font-mono tabular-nums text-right text-text-main">
+                  {item.wallet.permanentPoints}
+                </td>
+                <td class="px-5 py-3.5 font-mono font-bold tabular-nums text-right text-primary">
+                  {item.wallet.totalPoints}
+                </td>
+                <td class="px-5 py-3.5 font-mono tabular-nums text-right text-text-muted">
+                  -{item.totalSpent} · {item.auditCount} 次
+                </td>
+                <td class="px-5 py-3.5 text-right">
+                  <button
+                    type="button"
+                    data-open-adjust-user={item.user.id}
+                    data-adjust-user-name={`${item.user.name} (${item.user.email})`}
+                    data-adjust-user-balance={`周期 ${item.wallet.monthlyPoints} · 永久 ${item.wallet.permanentPoints}`}
+                    class="inline-flex h-8 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                  >
+                    积分调账
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Panel 3: Global Consumption & Adjustment Ledger -->
+    <div
+      data-admin-geo-panel="ledger"
+      class={`rounded-xl border border-border bg-surface overflow-hidden ${activeTab === 'ledger' ? '' : 'hidden'}`}
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border px-6 py-4">
+        <div>
+          <h3 class="text-sm font-semibold text-text-main">全平台积分变动流水 ({geoOverview.recentLedger.length})</h3>
+          <p class="text-xs text-text-muted mt-0.5">只追加不可篡改账本，实时追踪消耗、月领、充值与管理员调账</p>
+        </div>
+        <input
+          id="admin-ledger-search"
+          type="search"
+          placeholder="搜索用户、域名或明细..."
+          class="h-8 w-56 rounded-md border border-border bg-background px-2.5 text-xs text-text-main placeholder:text-text-muted/70 focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      {geoOverview.recentLedger.length === 0 ? (
+        <div class="p-6">
+          <EmptyState compact icon="receipt_long" title="暂无全站积分流水" description="用户执行 GEO 操作或管理员调账后将在此显示。" />
+        </div>
+      ) : (
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-border bg-background/60 text-text-muted">
+              <tr>
+                <th class="px-5 py-3 font-semibold">时间</th>
+                <th class="px-5 py-3 font-semibold">用户</th>
+                <th class="px-5 py-3 font-semibold">动作类型</th>
+                <th class="px-5 py-3 font-semibold">详情 / 域名</th>
+                <th class="px-5 py-3 font-semibold text-right">变动</th>
+                <th class="px-5 py-3 font-semibold text-right">余额</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {geoOverview.recentLedger.map((l) => (
+                <tr
+                  data-admin-ledger-row
+                  data-search={`${l.userName} ${l.userEmail} ${l.domain || ''} ${l.detail} ${actionLabelMap[l.action] || l.action}`.toLowerCase()}
+                  class="hover:bg-background/40 transition-colors"
+                >
+                  <td class="px-5 py-3 font-mono text-text-muted tabular-nums whitespace-nowrap">
+                    {l.createdAt.slice(0, 16).replace('T', ' ')}
+                  </td>
+                  <td class="px-5 py-3">
+                    <div class="font-medium text-text-main">{l.userName}</div>
+                    <div class="font-mono text-[11px] text-text-muted">{l.userEmail || l.userId}</div>
+                  </td>
+                  <td class="px-5 py-3 font-semibold text-text-main whitespace-nowrap">
+                    {actionLabelMap[l.action] || l.action}
+                  </td>
+                  <td class="px-5 py-3 text-text-muted max-w-md">
+                    {l.domain && <span class="font-mono text-text-main mr-1.5">{l.domain}</span>}
+                    <span>{l.detail}</span>
+                  </td>
+                  <td
+                    class={`px-5 py-3 font-mono font-semibold tabular-nums text-right whitespace-nowrap ${
+                      l.delta >= 0 ? 'text-success' : 'text-text-main'
+                    }`}
+                  >
+                    {l.delta >= 0 ? `+${l.delta}` : l.delta}
+                  </td>
+                  <td class="px-5 py-3 font-mono tabular-nums text-right text-text-main whitespace-nowrap">
+                    {l.balanceAfter}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+
+    <!-- Panel 4: Push Delivery Logs Monitor -->
+    <div
+      data-admin-geo-panel="pushes"
+      class={`rounded-xl border border-border bg-surface overflow-hidden ${activeTab === 'pushes' ? '' : 'hidden'}`}
+    >
+      <div class="border-b border-border px-6 py-4">
+        <h3 class="text-sm font-semibold text-text-main">IndexNow 与百度主动推送回执监控</h3>
+        <p class="text-xs text-text-muted mt-0.5">监控全站推送渠道的 HTTP 状态码、响应延迟与异常诊断摘要</p>
+      </div>
+
+      {geoOverview.recentPushes.length === 0 ? (
+        <div class="p-6">
+          <EmptyState compact icon="send" title="暂无主动推送回执" description="用户在工作台触发 IndexNow 或百度链接推送后将记录在此。" />
+        </div>
+      ) : (
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-border bg-background/60 text-text-muted">
+              <tr>
+                <th class="px-5 py-3 font-semibold">时间</th>
+                <th class="px-5 py-3 font-semibold">域名 / 用户</th>
+                <th class="px-5 py-3 font-semibold">渠道</th>
+                <th class="px-5 py-3 font-semibold">状态 / 延迟</th>
+                <th class="px-5 py-3 font-semibold">回执摘要</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {geoOverview.recentPushes.map((p) => (
+                <tr class="hover:bg-background/40 transition-colors">
+                  <td class="px-5 py-3 font-mono text-text-muted tabular-nums whitespace-nowrap">
+                    {p.createdAt.slice(0, 16).replace('T', ' ')}
+                  </td>
+                  <td class="px-5 py-3">
+                    <div class="font-mono font-semibold text-text-main">{p.domain}</div>
+                    <div class="text-[11px] text-text-muted">{p.ownerName} · {p.urlsCount} URL</div>
+                  </td>
+                  <td class="px-5 py-3 font-mono uppercase text-text-main">{p.channel}</td>
+                  <td class="px-5 py-3 font-mono tabular-nums whitespace-nowrap">
+                    <span class={p.status === 'failed' ? 'font-semibold text-error' : 'font-semibold text-success'}>
+                      HTTP {p.httpStatus}
+                    </span>
+                    <span class="text-text-muted ml-1.5">{p.latencyMs}ms</span>
+                  </td>
+                  <td class="px-5 py-3 text-text-muted max-w-md truncate">{p.responseSnippet}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  </div>
+
+  <!-- Standardized Manual Credit Adjustment Modal -->
+  <Modal
+    id="admin-geo-adjust-modal"
+    title="管理员积分人工调账"
+    subtitle="原子更新用户积分池，并同步记录到用户账本与系统审计日志"
+    size="sm"
+    dirtyGuard={true}
+    closeLabel="关闭积分调账弹窗"
+  >
+    <form id="admin-geo-adjust-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4">
+        <Alert variant="error" hidden id="admin-adjust-error" />
+
+        <input type="hidden" id="adjust-user-id" name="userId" />
+
+        <div class="rounded-lg border border-border bg-background/60 p-3.5 text-xs space-y-1">
+          <div class="font-semibold text-text-main" id="adjust-user-label">—</div>
+          <div class="font-mono text-text-muted tabular-nums" id="adjust-user-balance">—</div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="adjust-direction" class="block text-xs font-medium text-text-muted mb-1">调账方向</label>
+            <select
+              id="adjust-direction"
+              name="direction"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            >
+              <option value="grant">赠予积分 (+)</option>
+              <option value="deduct">扣减积分 (-)</option>
+            </select>
+          </div>
+          <div>
+            <label for="adjust-bucket" class="block text-xs font-medium text-text-muted mb-1">目标积分池</label>
+            <select
+              id="adjust-bucket"
+              name="bucket"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            >
+              <option value="permanent">永久积分池</option>
+              <option value="monthly">周期积分池</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="adjust-amount" class="block text-xs font-medium text-text-muted mb-1">积分数量（正整数）</label>
+          <input
+            id="adjust-amount"
+            name="amount"
+            type="number"
+            min="1"
+            max="1000000"
+            required
+            placeholder="例如 200"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label for="adjust-reason" class="block text-xs font-medium text-text-muted mb-1">调账原因（必填，用户账本可见）</label>
+          <textarea
+            id="adjust-reason"
+            name="reason"
+            required
+            rows="2"
+            maxlength="200"
+            placeholder="例如：VIP 客户体验赠予 / 故障工单补偿 / 异常扣费回退"
+            class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="bg-background/60 px-6 py-3.5">
+        <FormActionBar
+          submitLabel="确认执行调账"
+          cancelLabel="取消"
+          submitId="admin-adjust-submit-btn"
+          cancelAction="close-dialog"
+          borderTop={false}
+        />
+      </div>
+    </form>
+  </Modal>
+
+  <!-- Hosted Edge Asset Preview Modal -->
+  <Modal
+    id="admin-hosted-preview-modal"
+    title="边缘托管资产内容预览"
+    subtitle="只读审阅当前边缘节点实时下发的协议文件"
+    size="lg"
+    dirtyGuard={false}
+    closeLabel="关闭托管预览弹窗"
+    bodyClass="p-6 space-y-4"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="font-mono text-sm font-bold text-text-main" id="hosted-preview-domain"></div>
+      <div class="inline-flex items-center gap-1 rounded-lg border border-border bg-background p-1">
+        {[
+          { key: 'llmsTxt', label: 'llms.txt' },
+          { key: 'robotsTxt', label: 'robots.txt' },
+          { key: 'schemaJsonLd', label: 'JSON-LD' },
+          { key: 'sitemapXml', label: 'sitemap.xml' },
+        ].map((f, idx) => (
+          <button
+            type="button"
+            data-preview-file-tab={f.key}
+            class={`rounded px-2.5 py-1 font-mono text-xs transition whitespace-nowrap ${
+              idx === 0 ? 'bg-primary text-white' : 'text-text-muted hover:text-text-main'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+    </div>
+    <pre
+      id="hosted-preview-code"
+      class="max-h-[420px] overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-text-main whitespace-pre-wrap"
+    ></pre>
+  </Modal>
+
+  <script id="admin-hosted-preview-json" type="application/json" set:html={safeJsonLd(hostedPreviewMap)} />
+</AdminLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    confirmDialog,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const root = document.getElementById('admin-geo-root');
+  if (root) {
+    // 1. Segmented tab switcher
+    const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-admin-geo-tab]'));
+    const panels = Array.from(document.querySelectorAll<HTMLElement>('[data-admin-geo-panel]'));
+
+    function activateTab(tabId: string) {
+      tabBtns.forEach((btn) => {
+        const selected = btn.getAttribute('data-admin-geo-tab') === tabId;
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.classList.toggle('bg-primary', selected);
+        btn.classList.toggle('text-white', selected);
+        btn.classList.toggle('text-text-muted', !selected);
+      });
+      panels.forEach((panel) => {
+        panel.classList.toggle('hidden', panel.getAttribute('data-admin-geo-panel') !== tabId);
+      });
+    }
+
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-admin-geo-tab') || 'hosted';
+        activateTab(id);
+      });
+    });
+
+    // 2. Global ledger live search
+    const ledgerSearch = document.getElementById('admin-ledger-search') as HTMLInputElement | null;
+    const ledgerRows = Array.from(document.querySelectorAll<HTMLTableRowElement>('[data-admin-ledger-row]'));
+    ledgerSearch?.addEventListener('input', () => {
+      const q = ledgerSearch.value.trim().toLowerCase();
+      ledgerRows.forEach((r) => {
+        const hay = r.getAttribute('data-search') || '';
+        r.classList.toggle('hidden', Boolean(q) && !hay.includes(q));
+      });
+    });
+
+    // 3. Hosted asset preview modal
+    const previewJsonEl = document.getElementById('admin-hosted-preview-json');
+    const previewMap: Record<string, any> = previewJsonEl ? JSON.parse(previewJsonEl.textContent || '{}') : {};
+    const previewModal = document.getElementById('admin-hosted-preview-modal');
+    const previewDomainEl = document.getElementById('hosted-preview-domain');
+    const previewCodeEl = document.getElementById('hosted-preview-code');
+    const fileTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-preview-file-tab]'));
+    let activePreviewAsset: any = null;
+
+    function renderPreviewFile(fileKey: string) {
+      if (!activePreviewAsset || !previewCodeEl) return;
+      fileTabs.forEach((b) => {
+        const active = b.getAttribute('data-preview-file-tab') === fileKey;
+        b.classList.toggle('bg-primary', active);
+        b.classList.toggle('text-white', active);
+        b.classList.toggle('text-text-muted', !active);
+      });
+      previewCodeEl.textContent = String(activePreviewAsset[fileKey] || '(空)');
+    }
+
+    fileTabs.forEach((b) => {
+      b.addEventListener('click', () => {
+        const key = b.getAttribute('data-preview-file-tab') || 'llmsTxt';
+        renderPreviewFile(key);
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-preview-hosted]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dom = btn.getAttribute('data-preview-hosted') || '';
+        const asset = previewMap[dom];
+        if (!asset) return;
+        activePreviewAsset = asset;
+        if (previewDomainEl) {
+          previewDomainEl.textContent = `${asset.domain} · v${asset.version} (${asset.isActive ? '运行中' : '已暂停'})`;
+        }
+        renderPreviewFile('llmsTxt');
+        openModal(previewModal);
+      });
+    });
+
+    // 4. Pause / Resume hosted edge asset
+    document.querySelectorAll<HTMLButtonElement>('[data-toggle-hosted]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const domain = btn.getAttribute('data-toggle-hosted') || '';
+        const nextActive = btn.getAttribute('data-next-active') === '1';
+        const ok = await confirmDialog({
+          title: nextActive ? `恢复 ${domain} 的边缘托管？` : `暂停 ${domain} 的边缘托管？`,
+          message: nextActive
+            ? '恢复后，边缘节点将重新实时响应此域名的 llms.txt、robots.txt 与 sitemap.xml。'
+            : '暂停后，边缘节点将立即停止接管该域名的托管文件，直至管理员或用户重新启用。',
+          confirmLabel: nextActive ? '确认恢复' : '确认暂停',
+          danger: !nextActive,
+        });
+        if (!ok) return;
+
+        setButtonLoading(btn, true, '处理中...');
+        try {
+          await apiFetch('/api/admin/geo/hosted', {
+            method: 'PUT',
+            body: JSON.stringify({ domain, isActive: nextActive }),
+          });
+          showToast(nextActive ? `已恢复 ${domain} 边缘托管` : `已暂停 ${domain} 边缘托管`, 'success');
+          await navigateWithPreviewSession(window.location.href, {
+            replace: true,
+            keepScroll: true,
+            skipDirtyCheck: true,
+          });
+        } catch (err: any) {
+          showToast(err?.message || '操作失败', 'error');
+          setButtonLoading(btn, false);
+        }
+      });
+    });
+
+    // 5. Manual credit adjustment modal
+    const adjustModal = document.getElementById('admin-geo-adjust-modal');
+    const adjustForm = document.getElementById('admin-geo-adjust-form') as HTMLFormElement | null;
+    const adjustSubmitBtn = document.getElementById('admin-adjust-submit-btn') as HTMLButtonElement | null;
+    const adjustUserIdInput = document.getElementById('adjust-user-id') as HTMLInputElement | null;
+    const adjustUserLabel = document.getElementById('adjust-user-label');
+    const adjustUserBalance = document.getElementById('adjust-user-balance');
+    const adjustGuard = attachFormGuard(adjustForm, { pageScope: false, resetToast: '' });
+
+    function openAdjustForButton(btn: HTMLElement) {
+      const uid = btn.getAttribute('data-open-adjust-user') || '';
+      const label = btn.getAttribute('data-adjust-user-name') || uid;
+      const balance = btn.getAttribute('data-adjust-user-balance') || '';
+      if (adjustUserIdInput) adjustUserIdInput.value = uid;
+      if (adjustUserLabel) adjustUserLabel.textContent = label;
+      if (adjustUserBalance) adjustUserBalance.textContent = `当前余额：${balance}`;
+      hideInlineAlert('admin-adjust-error');
+      adjustGuard?.commit();
+      openModal(adjustModal, { focusSelector: '#adjust-amount' });
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-open-adjust-user]').forEach((btn) => {
+      btn.addEventListener('click', () => openAdjustForButton(btn));
+    });
+
+    // Auto-open adjustment modal if deep-linked from /admin/users?adjustUser=...
+    const preselectUser = root.getAttribute('data-adjust-user');
+    if (preselectUser) {
+      activateTab('wallets');
+      const targetBtn = document.querySelector<HTMLButtonElement>(
+        `[data-open-adjust-user="${CSS.escape(preselectUser)}"]`
+      );
+      if (targetBtn) {
+        setTimeout(() => openAdjustForButton(targetBtn), 120);
+      }
+    }
+
+    adjustForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      hideInlineAlert('admin-adjust-error');
+      const fd = new FormData(adjustForm);
+      const userId = String(fd.get('userId') || '').trim();
+      const direction = String(fd.get('direction') || 'grant');
+      const bucket = fd.get('bucket') === 'monthly' ? 'monthly' : 'permanent';
+      const rawAmount = Math.abs(Math.trunc(Number(fd.get('amount') || 0)));
+      const delta = direction === 'deduct' ? -rawAmount : rawAmount;
+      const reason = String(fd.get('reason') || '').trim();
+
+      setButtonLoading(adjustSubmitBtn, true, '提交中...');
+      try {
+        await apiFetch('/api/admin/geo/credits', {
+          method: 'POST',
+          body: JSON.stringify({ userId, bucket, delta, reason }),
+        });
+        adjustForm.reset();
+        adjustGuard?.commit();
+        await closeModal(adjustModal, { force: true });
+        showToast(`人工调账已生效（${delta > 0 ? `+${delta}` : delta} 积分）`, 'success');
+        await navigateWithPreviewSession('/admin/geo?tab=wallets', {
+          replace: true,
+          keepScroll: true,
+          skipDirtyCheck: true,
+        });
+      } catch (err: any) {
+        const msg = err?.message || '调账失败，请检查表单输入';
+        showInlineAlert('admin-adjust-error', msg);
+        showToast(msg, 'error');
+      } finally {
+        setButtonLoading(adjustSubmitBtn, false);
+      }
+    });
+  }
+</script>

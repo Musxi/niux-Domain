@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import HomeView from '../../components/views/HomeView.astro';
+import { ServerStore } from '../../lib/server/store';
+import { PLATFORM_FAQS } from '../../lib/guides';
+import { buildHomeJsonLd } from '../../lib/seo';
+import { buildNetworkTelemetrySnapshot } from '../../lib/telemetry';
+
+const lang = 'en';
+const [config, zones, marketplaceDomains, showcaseItems, posts, stats, dnsGlobal] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+  ServerStore.getDomains(Astro.locals.env, { marketplaceOnly: true }),
+  ServerStore.getShowcase(Astro.locals.env, { status: 'approved' }),
+  ServerStore.getPosts(Astro.locals.env),
+  ServerStore.getStats(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+]);
+
+const telemetry = buildNetworkTelemetrySnapshot({
+  totalRegistered: stats.totalRegistered,
+  registrationsToday: stats.registrationsToday,
+  activeZones: Math.max(1, zones.filter((z) => z.allowRegistration).length),
+  syncedRecords: dnsGlobal.summary.synced,
+  nowMs: Date.now(),
+});
+
+const jsonLd = buildHomeJsonLd(Astro.locals.origin, config, lang, PLATFORM_FAQS.en);
+---
+
+<BaseLayout
+  title={`${config.branding.siteName} — ${config.content.en.heroTitle}`}
+  description={config.content.en.heroSubtitle}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <HomeView
+    lang={lang}
+    config={config}
+    zones={zones}
+    marketplaceDomains={marketplaceDomains}
+    showcaseItems={showcaseItems}
+    posts={posts}
+    stats={stats}
+    telemetry={telemetry}
+  />
+</BaseLayout>

@@ -1,0 +1,858 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import { safeJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, regs, dnsData, inquiries, auditLogs] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getRegistrations(Astro.locals.env),
+  ServerStore.getGlobalDnsRecords(Astro.locals.env),
+  ServerStore.getInquiries(Astro.locals.env),
+  ServerStore.getAuditLogs(Astro.locals.env, 80),
+]);
+
+const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
+const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
+---
+
+<AdminLayout
+  title="系统与安全配置"
+  activeNav="settings"
+  config={config}
+  user={Astro.locals.user}
+  pendingRegCount={pendingRegs.length}
+  failedDnsCount={dnsData.summary.failed}
+  pendingInqCount={pendingInqs.length}
+>
+  <div class="space-y-6">
+    <!-- Tab Bar -->
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-border pb-3" id="settings-tabs" role="tablist">
+      {[
+        { id: 'security', label: '安全风控与审核策略' },
+        { id: 'cms', label: '品牌与 CMS 文案' },
+        { id: 'plans', label: '融合套餐与双币种定价' },
+        { id: 'geo', label: 'GEO 积分规则与加油包' },
+        { id: 'audit', label: `系统审计日志 (${auditLogs.length})` },
+      ].map((tab, idx) => (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={idx === 0 ? 'true' : 'false'}
+          data-stab={tab.id}
+          class={`rounded-md border px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition ${
+            idx === 0
+              ? 'border-primary bg-primary/10 text-primary'
+              : 'border-border bg-surface text-text-muted hover:text-text-main'
+          }`}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+
+    <!-- Tab 1: Security & Risk Center -->
+    <section data-spanel="security" class="space-y-6">
+      <div id="settings-security-panel" class="rounded-xl border border-border bg-surface p-6 space-y-6">
+        <Alert id="sec-form-error" variant="error" title="配置保存失败" hidden />
+
+        <div class="space-y-2">
+          <h2 class="text-base font-semibold text-text-main">全局注册默认审核模式</h2>
+          <p class="text-xs text-text-muted">
+            当后缀区域的审核策略设置为「跟随全局策略 (inherit)」时将应用此设置；在「后缀与域名资产」页可对特定后缀单独覆写。
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <label class="flex items-start gap-3 rounded-lg border border-border bg-background/50 p-4 cursor-pointer">
+              <input
+                type="radio"
+                name="globalApprovalMode"
+                value="auto"
+                checked={config.security.registrationApprovalMode !== 'manual'}
+                class="mt-0.5"
+              />
+              <div class="text-xs">
+                <div class="font-semibold text-text-main">自动通过并即时同步 (Auto)</div>
+                <p class="mt-0.5 text-text-muted">用户提交注册后立即写入 Cloudflare DNS / 边缘 KV 生效。</p>
+              </div>
+            </label>
+            <label class="flex items-start gap-3 rounded-lg border border-border bg-background/50 p-4 cursor-pointer">
+              <input
+                type="radio"
+                name="globalApprovalMode"
+                value="manual"
+                checked={config.security.registrationApprovalMode === 'manual'}
+                class="mt-0.5"
+              />
+              <div class="text-xs">
+                <div class="font-semibold text-text-main">人工审核通过后生效 (Manual)</div>
+                <p class="mt-0.5 text-text-muted">提交后进入待审核队列并暂存解析快照，审批通过后自动推送。</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Reserved Prefixes Chip Editor -->
+        <div class="space-y-2.5 border-t border-border pt-5">
+          <h3 class="text-sm font-semibold text-text-main">系统保留词黑名单（禁止普通用户注册）</h3>
+          <div class="flex gap-2">
+            <input
+              id="add-reserved-input"
+              type="text"
+              data-ignore-dirty="true"
+              placeholder="输入保留前缀（如 internal、official）回车添加"
+              class="h-9 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+            <Button variant="secondary" size="sm" id="add-reserved-btn">
+              添加保留词
+            </Button>
+          </div>
+          <div id="reserved-chips" class="flex flex-wrap gap-1.5 pt-1"></div>
+        </div>
+
+        <!-- Blocked Targets Chip Editor -->
+        <div class="space-y-2.5 border-t border-border pt-5">
+          <h3 class="text-sm font-semibold text-text-main">违规解析目标黑名单（拦截钓鱼域名与恶意 IP）</h3>
+          <div class="flex gap-2">
+            <input
+              id="add-blocked-input"
+              type="text"
+              data-ignore-dirty="true"
+              placeholder="输入禁止指向的主机名或 IP（如 evil.example）"
+              class="h-9 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+            <Button variant="secondary" size="sm" id="add-blocked-btn">
+              添加黑名单
+            </Button>
+          </div>
+          <div id="blocked-chips" class="flex flex-wrap gap-1.5 pt-1"></div>
+        </div>
+
+        <!-- Captcha Public Config -->
+        <div class="space-y-3 border-t border-border pt-5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">人机防刷验证 (Turnstile / hCaptcha)</h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                此处仅保存公开 Site Key；对应 Secret Key 严格保留在 Cloudflare 服务端环境变量（TURNSTILE_SECRET_KEY / HCAPTCHA_SECRET_KEY）。
+              </p>
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-semibold text-text-main cursor-pointer">
+              <input id="sec-captcha-enabled" type="checkbox" checked={config.security.captcha.enabled} />
+              <span>启用验证</span>
+            </label>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <select id="sec-captcha-provider" class="h-10 rounded-lg border border-border bg-background px-3 text-xs text-text-main">
+              <option value="turnstile" selected={config.security.captcha.provider !== 'hcaptcha'}>Cloudflare Turnstile</option>
+              <option value="hcaptcha" selected={config.security.captcha.provider === 'hcaptcha'}>hCaptcha</option>
+            </select>
+            <input
+              id="sec-captcha-sitekey"
+              type="text"
+              value={config.security.captcha.siteKey}
+              placeholder="Public Site Key (0x4AAA...)"
+              class="sm:col-span-2 h-10 rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main"
+            />
+          </div>
+        </div>
+
+        <FormActionBar
+          submitLabel="保存安全与风控配置"
+          submitId="save-security-btn"
+          submitType="button"
+          cancelLabel="重置更改"
+          cancelId="reset-security-btn"
+          cancelAction="reset"
+          cancelDisabledInitially={true}
+          showDirtyHint={true}
+          size="sm"
+        />
+      </div>
+    </section>
+
+    <!-- Tab 2: Branding & CMS -->
+    <section data-spanel="cms" class="hidden">
+      <div id="settings-cms-panel" class="rounded-xl border border-border bg-surface p-6 space-y-5 text-xs">
+        <Alert id="cms-form-error" variant="error" title="配置保存失败" hidden />
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-text-muted mb-1">站点品牌名</label>
+            <input id="cms-sitename" value={config.branding.siteName} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">默认主题</label>
+            <select id="cms-theme" class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
+              {['light', 'dark', 'system', 'midnight', 'forest', 'ocean'].map((th) => (
+                <option value={th} selected={config.branding.defaultTheme === th}>{th}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label class="block text-text-muted mb-1">页脚版权声明</label>
+            <input id="cms-copyright" value={config.branding.copyright} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border pt-4">
+          <div class="space-y-3">
+            <div class="font-semibold text-text-main">中文首屏文案 (ZH)</div>
+            <input id="cms-zh-title" value={config.content.zh.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+            <textarea id="cms-zh-sub" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main">{config.content.zh.heroSubtitle}</textarea>
+          </div>
+          <div class="space-y-3">
+            <div class="font-semibold text-text-main">英文首屏文案 (EN)</div>
+            <input id="cms-en-title" value={config.content.en.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+            <textarea id="cms-en-sub" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main">{config.content.en.heroSubtitle}</textarea>
+          </div>
+        </div>
+
+        <FormActionBar
+          submitLabel="保存品牌与 CMS 配置"
+          submitId="save-cms-btn"
+          submitType="button"
+          cancelLabel="重置更改"
+          cancelId="reset-cms-btn"
+          cancelAction="reset"
+          cancelDisabledInitially={true}
+          showDirtyHint={true}
+          size="sm"
+        />
+      </div>
+    </section>
+
+    <!-- Tab 3: Unified 3-Tier Plans & Dual-Currency Pricing -->
+    <section data-spanel="plans" class="hidden">
+      <div id="settings-plans-panel" class="rounded-xl border border-border bg-surface p-6 space-y-6 text-xs">
+        <Alert id="plans-form-error" variant="error" title="配置保存失败" hidden />
+
+        <div class="space-y-1">
+          <h2 class="text-base font-semibold text-text-main">三档融合会员配额与双币种定价（域名 + GEO）</h2>
+          <p class="text-xs text-text-muted">
+            统一管理免费基础版、专业版与企业旗舰版的域名配额、DNS 记录权限、GEO 月度积分及中英文独立定价（中文站显示 ¥ CNY，英文站显示 $ USD）。
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-5">
+          {[
+            { id: 'free' as const, title: '免费基础版 (Free)', accent: 'border-border bg-background/40' },
+            { id: 'pro' as const, title: '专业版 (Pro)', accent: 'border-primary/40 bg-primary/5' },
+            { id: 'enterprise' as const, title: '企业旗舰版 (Enterprise)', accent: 'border-border bg-background/40' },
+          ].map((meta) => {
+            const p = config.plans[meta.id];
+            const gt = config.geoConfig.tiers[meta.id];
+            return (
+              <div class={`rounded-lg border p-4 space-y-3.5 ${meta.accent}`}>
+                <h3 class="text-sm font-semibold text-text-main">{meta.title}</h3>
+
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label for={`plan-${meta.id}-cny`} class="block text-text-muted mb-1">中文月价 (¥ CNY)</label>
+                    <input
+                      id={`plan-${meta.id}-cny`}
+                      type="number"
+                      min="0"
+                      value={p.priceCny ?? gt.priceCny ?? 0}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                  <div>
+                    <label for={`plan-${meta.id}-usd`} class="block text-text-muted mb-1">英文月价 ($ USD)</label>
+                    <input
+                      id={`plan-${meta.id}-usd`}
+                      type="number"
+                      min="0"
+                      value={p.priceUsd ?? gt.priceUsd ?? p.price ?? 0}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label for={`plan-${meta.id}-max`} class="block text-text-muted mb-1">最大域名数 (-1 不限)</label>
+                    <input
+                      id={`plan-${meta.id}-max`}
+                      type="number"
+                      value={p.maxDomainsPerUser}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                  <div>
+                    <label for={`plan-${meta.id}-geo-pts`} class="block text-text-muted mb-1">GEO 月度积分</label>
+                    <input
+                      id={`plan-${meta.id}-geo-pts`}
+                      type="number"
+                      min="0"
+                      value={gt.monthlyPointsGrant}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 items-end">
+                  <div>
+                    <label for={`plan-${meta.id}-hosted`} class="block text-text-muted mb-1">GEO 托管域名 (-1 不限)</label>
+                    <input
+                      id={`plan-${meta.id}-hosted`}
+                      type="number"
+                      min="-1"
+                      value={gt.maxHostedDomains}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                  <div class="flex flex-col gap-1.5 pb-1">
+                    <label class="inline-flex items-center gap-1.5 text-text-main cursor-pointer">
+                      <input id={`plan-${meta.id}-indexnow`} type="checkbox" checked={gt.allowIndexNow} />
+                      <span>IndexNow 推送</span>
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 text-text-main cursor-pointer">
+                      <input id={`plan-${meta.id}-baidu`} type="checkbox" checked={gt.allowBaiduPush} />
+                      <span>百度站长推送</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="border-t border-border/70 pt-3">
+                  <label class="block text-text-muted mb-1.5">允许的 DNS 记录类型</label>
+                  <div class="flex flex-wrap gap-3">
+                    {allRecTypes.map((rt) => (
+                      <label class="inline-flex items-center gap-1.5 font-mono text-text-main cursor-pointer">
+                        <input
+                          type="checkbox"
+                          name={`plan_${meta.id}_rt_${rt}`}
+                          class={`plan-${meta.id}-rt`}
+                          value={rt}
+                          checked={p.allowedRecordTypes.includes(rt as any)}
+                        />
+                        <span>{rt}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <FormActionBar
+          submitLabel="保存融合套餐与双币种定价"
+          submitId="save-plans-btn"
+          submitType="button"
+          cancelLabel="重置更改"
+          cancelId="reset-plans-btn"
+          cancelAction="reset"
+          cancelDisabledInitially={true}
+          showDirtyHint={true}
+          size="sm"
+        />
+      </div>
+    </section>
+
+    <!-- Tab 4: Audit Logs -->
+    <section data-spanel="audit" class="hidden">
+      <div class="rounded-xl border border-border bg-surface overflow-hidden">
+        <div class="flex items-center justify-between border-b border-border px-6 py-4">
+          <h2 class="text-base font-semibold text-text-main">系统操作审计日志</h2>
+          <Button variant="secondary" size="sm" icon="download" id="export-audit-csv">
+            导出 CSV
+          </Button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-border bg-background/70 text-text-muted">
+              <tr>
+                <th class="px-5 py-3 font-semibold">时间</th>
+                <th class="px-5 py-3 font-semibold">级别</th>
+                <th class="px-5 py-3 font-semibold">动作</th>
+                <th class="px-5 py-3 font-semibold">操作人</th>
+                <th class="px-5 py-3 font-semibold">详情</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {auditLogs.map((l) => (
+                <tr class="hover:bg-background/40">
+                  <td class="px-5 py-3 font-mono text-[11px] text-text-muted whitespace-nowrap tabular-nums">
+                    {l.timestamp.slice(0, 19).replace('T', ' ')}
+                  </td>
+                  <td class="px-5 py-3 font-mono">{l.status}</td>
+                  <td class="px-5 py-3 font-semibold text-text-main">{l.action}</td>
+                  <td class="px-5 py-3 font-mono text-text-muted">{l.operator}</td>
+                  <td class="px-5 py-3 text-text-muted">{l.details}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: GEO/SEO Points Economy & Pricing Config (Zero Hardcoding) -->
+    <section data-spanel="geo" class="hidden space-y-6">
+      <div id="settings-geo-panel" class="rounded-xl border border-border bg-surface p-6 space-y-6">
+        <Alert id="geo-form-error" variant="error" title="GEO 积分配置保存失败" hidden />
+
+        <div class="space-y-1">
+          <h2 class="text-base font-semibold text-text-main">GEO / SEO 动作积分消耗与免费额度控制</h2>
+          <p class="text-xs text-text-muted">
+            所有前端展示与后端扣减均实时读取此处配置，无需重新发版即可动态调控成本与定价。
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-border pt-5">
+          <div>
+            <label for="geo-free-signup" class="block text-xs font-medium text-text-muted mb-1">新用户注册赠送积分</label>
+            <input id="geo-free-signup" type="number" min="0" max="1000" value={config.geoConfig.freeSignupBonus} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+          </div>
+          <div>
+            <label for="geo-free-monthly" class="block text-xs font-medium text-text-muted mb-1">每月免费领取积分</label>
+            <input id="geo-free-monthly" type="number" min="0" max="1000" value={config.geoConfig.freeMonthlyGrant} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+          </div>
+          <div>
+            <label for="geo-free-cap" class="block text-xs font-medium text-text-muted mb-1">免费积分结余上限</label>
+            <input id="geo-free-cap" type="number" min="0" max="5000" value={config.geoConfig.freeBalanceCap} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+          </div>
+        </div>
+
+        <div class="space-y-3 border-t border-border pt-5">
+          <h3 class="text-sm font-semibold text-text-main">各核心动作单次消耗积分</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            <div>
+              <label for="geo-cost-lite" class="block text-xs text-text-muted mb-1">轻量实时评测 (liteAudit)</label>
+              <input id="geo-cost-lite" type="number" min="0" max="100" value={config.geoConfig.actionCosts.liteAudit} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+            <div>
+              <label for="geo-cost-deep" class="block text-xs text-text-muted mb-1">深度诊断推演 (deepAudit)</label>
+              <input id="geo-cost-deep" type="number" min="0" max="100" value={config.geoConfig.actionCosts.deepAudit} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+            <div>
+              <label for="geo-cost-monitor" class="block text-xs text-text-muted mb-1">监控复测验收 (monitorRefresh)</label>
+              <input id="geo-cost-monitor" type="number" min="0" max="100" value={config.geoConfig.actionCosts.monitorRefresh} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+            <div>
+              <label for="geo-cost-asset" class="block text-xs text-text-muted mb-1">资产包生成 (assetGenerate)</label>
+              <input id="geo-cost-asset" type="number" min="0" max="100" value={config.geoConfig.actionCosts.assetGenerate} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+            <div>
+              <label for="geo-cost-publish" class="block text-xs text-text-muted mb-1">边缘托管发布 (edgePublish)</label>
+              <input id="geo-cost-publish" type="number" min="0" max="100" value={config.geoConfig.actionCosts.edgePublish} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+            <div>
+              <label for="geo-cost-push" class="block text-xs text-text-muted mb-1">双通道主动推送 (pushSubmit)</label>
+              <input id="geo-cost-push" type="number" min="0" max="100" value={config.geoConfig.actionCosts.pushSubmit} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-3 border-t border-border pt-5">
+          <div class="space-y-0.5">
+            <h3 class="text-sm font-semibold text-text-main">按需永久积分加油包（双币种独立定价）</h3>
+            <p class="text-xs text-text-muted">订阅档位价格请在「融合套餐与双币种定价」标签页统一配置；此处配置永久加油包的积分额度与 ¥ / $ 定价。</p>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {config.geoConfig.creditPacks.map((pack, idx) => (
+              <div class="rounded-lg border border-border bg-background/60 p-4 space-y-2.5" data-pack-row={pack.id}>
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold text-text-main">{pack.nameZh}</span>
+                  <span class="font-mono text-[11px] text-text-muted">{pack.id}</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label for={`geo-pack-pts-${idx}`} class="block text-[11px] text-text-muted mb-1">积分数</label>
+                    <input
+                      id={`geo-pack-pts-${idx}`}
+                      type="number"
+                      min="1"
+                      value={pack.points}
+                      class="h-9 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-text-main tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label for={`geo-pack-cny-${idx}`} class="block text-[11px] text-text-muted mb-1">中文价 (¥)</label>
+                    <input
+                      id={`geo-pack-cny-${idx}`}
+                      type="number"
+                      min="1"
+                      value={pack.priceCny ?? pack.priceUsd}
+                      class="h-9 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-text-main tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label for={`geo-pack-usd-${idx}`} class="block text-[11px] text-text-muted mb-1">英文价 ($)</label>
+                    <input
+                      id={`geo-pack-usd-${idx}`}
+                      type="number"
+                      min="1"
+                      value={pack.priceUsd}
+                      class="h-9 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-xs text-text-main tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <FormActionBar
+          submitLabel="保存 GEO 积分与定价"
+          submitId="save-geo-btn"
+          submitType="button"
+          cancelLabel="还原更改"
+          cancelId="reset-geo-btn"
+          cancelAction="reset"
+          cancelDisabledInitially={true}
+          showDirtyHint={true}
+          size="sm"
+        />
+      </div>
+    </section>
+  </div>
+
+  <script id="settings-config-json" type="application/json" set:html={safeJsonLd(config)} />
+  <script id="settings-audit-json" type="application/json" set:html={safeJsonLd(auditLogs)} />
+</AdminLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    confirmDiscardIfDirty,
+    downloadCsv,
+    escapeHtml,
+    hideInlineAlert,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const currentConfig = JSON.parse(document.getElementById('settings-config-json')?.textContent || '{}');
+  let savedReservedList: string[] = [...(currentConfig.security?.reservedPrefixes || [])];
+  let savedBlockedList: string[] = [...(currentConfig.security?.blockedTargets || [])];
+  let reservedList: string[] = [...savedReservedList];
+  let blockedList: string[] = [...savedBlockedList];
+  let activeTabId = 'security';
+
+  // Render chip lists
+  const renderChips = (containerId: string, list: string[], onRemove: (val: string) => void) => {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    el.innerHTML = list
+      .map(
+        (item) =>
+          `<span class="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-1 font-mono text-xs text-text-main">
+            <span>${escapeHtml(item)}</span>
+            <button type="button" data-rm="${escapeHtml(item)}" aria-label="移除 ${escapeHtml(item)}" class="text-text-muted hover:text-error">×</button>
+          </span>`
+      )
+      .join('');
+    el.querySelectorAll('[data-rm]').forEach((btn) => {
+      btn.addEventListener('click', () => onRemove(btn.getAttribute('data-rm') || ''));
+    });
+  };
+
+  let secGuard: ReturnType<typeof attachFormGuard> = null;
+
+  const syncChips = (notifyGuard = true) => {
+    renderChips('reserved-chips', reservedList, (val) => {
+      reservedList = reservedList.filter((x) => x !== val);
+      syncChips(true);
+    });
+    renderChips('blocked-chips', blockedList, (val) => {
+      blockedList = blockedList.filter((x) => x !== val);
+      syncChips(true);
+    });
+    if (notifyGuard) {
+      secGuard?.sync();
+    }
+  };
+  syncChips(false);
+
+  // Attach standardized dirty-state guards to all 3 configuration panels
+  secGuard = attachFormGuard('settings-security-panel', {
+    getExtraState: () => ({
+      reserved: [...reservedList],
+      blocked: [...blockedList],
+    }),
+    applyExtraReset: () => {
+      reservedList = [...savedReservedList];
+      blockedList = [...savedBlockedList];
+      syncChips(false);
+    },
+    resetToast: '已恢复上次保存的安全与风控配置',
+  });
+
+  const cmsGuard = attachFormGuard('settings-cms-panel', {
+    resetToast: '已恢复上次保存的品牌与 CMS 配置',
+  });
+
+  const plansGuard = attachFormGuard('settings-plans-panel', {
+    resetToast: '已恢复上次保存的套餐配额配置',
+  });
+
+  const geoGuard = attachFormGuard('settings-geo-panel', {
+    resetToast: '已恢复上次保存的 GEO 积分与定价配置',
+  });
+
+  // Tab switcher with dirty-state guard
+  const tabBtns = document.querySelectorAll('[data-stab]');
+  const panels = document.querySelectorAll('[data-spanel]');
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextId = btn.getAttribute('data-stab') || 'security';
+      if (nextId === activeTabId) return;
+
+      const currentPanel = document.querySelector(`[data-spanel="${activeTabId}"]`) as HTMLElement | null;
+      const ok = await confirmDiscardIfDirty(
+        currentPanel,
+        '当前配置页存在未保存的更改，切换标签页将放弃这些修改。'
+      );
+      if (!ok) return;
+
+      activeTabId = nextId;
+      tabBtns.forEach((b) => {
+        const isSelected = b === btn;
+        b.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        b.className = isSelected
+          ? 'rounded-md border border-primary bg-primary/10 px-3.5 py-2 text-xs font-semibold text-primary whitespace-nowrap transition'
+          : 'rounded-md border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-text-muted hover:text-text-main whitespace-nowrap transition';
+      });
+      panels.forEach((p) => p.classList.toggle('hidden', p.getAttribute('data-spanel') !== nextId));
+    });
+  });
+
+  const addReserved = () => {
+    const inp = document.getElementById('add-reserved-input') as HTMLInputElement;
+    const val = (inp?.value || '').trim().toLowerCase();
+    if (val && /^[a-z0-9-]+$/.test(val) && !reservedList.includes(val)) {
+      reservedList.push(val);
+      inp.value = '';
+      syncChips(true);
+    }
+  };
+  document.getElementById('add-reserved-btn')?.addEventListener('click', addReserved);
+  document.getElementById('add-reserved-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addReserved();
+    }
+  });
+
+  const addBlocked = () => {
+    const inp = document.getElementById('add-blocked-input') as HTMLInputElement;
+    const val = (inp?.value || '').trim().toLowerCase();
+    if (val && !blockedList.includes(val)) {
+      blockedList.push(val);
+      inp.value = '';
+      syncChips(true);
+    }
+  };
+  document.getElementById('add-blocked-btn')?.addEventListener('click', addBlocked);
+  document.getElementById('add-blocked-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addBlocked();
+    }
+  });
+
+  // Save Security Config
+  const saveSecBtn = document.getElementById('save-security-btn') as HTMLButtonElement | null;
+  saveSecBtn?.addEventListener('click', async () => {
+    hideInlineAlert('sec-form-error');
+    const mode = (document.querySelector('input[name="globalApprovalMode"]:checked') as HTMLInputElement)?.value || 'auto';
+    const captchaEnabled = (document.getElementById('sec-captcha-enabled') as HTMLInputElement)?.checked || false;
+    const captchaProvider = (document.getElementById('sec-captcha-provider') as HTMLSelectElement)?.value || 'turnstile';
+    const captchaSiteKey = (document.getElementById('sec-captcha-sitekey') as HTMLInputElement)?.value || '';
+    setButtonLoading(saveSecBtn, true, '保存中...');
+    try {
+      await apiFetch('/api/system/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          security: {
+            registrationApprovalMode: mode,
+            reservedPrefixes: reservedList,
+            blockedTargets: blockedList,
+            captcha: { enabled: captchaEnabled, provider: captchaProvider, siteKey: captchaSiteKey },
+          },
+        }),
+      });
+      savedReservedList = [...reservedList];
+      savedBlockedList = [...blockedList];
+      secGuard?.commit();
+      showToast('安全风控与审核策略已保存', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('sec-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(saveSecBtn, false);
+    }
+  });
+
+  // Save CMS Config
+  const saveCmsBtn = document.getElementById('save-cms-btn') as HTMLButtonElement | null;
+  saveCmsBtn?.addEventListener('click', async () => {
+    hideInlineAlert('cms-form-error');
+    setButtonLoading(saveCmsBtn, true, '保存中...');
+    try {
+      await apiFetch('/api/system/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          branding: {
+            ...currentConfig.branding,
+            siteName: (document.getElementById('cms-sitename') as HTMLInputElement).value,
+            defaultTheme: (document.getElementById('cms-theme') as HTMLSelectElement).value,
+            copyright: (document.getElementById('cms-copyright') as HTMLInputElement).value,
+          },
+          content: {
+            zh: {
+              ...currentConfig.content.zh,
+              heroTitle: (document.getElementById('cms-zh-title') as HTMLInputElement).value,
+              heroSubtitle: (document.getElementById('cms-zh-sub') as HTMLTextAreaElement).value,
+            },
+            en: {
+              ...currentConfig.content.en,
+              heroTitle: (document.getElementById('cms-en-title') as HTMLInputElement).value,
+              heroSubtitle: (document.getElementById('cms-en-sub') as HTMLTextAreaElement).value,
+            },
+          },
+        }),
+      });
+      cmsGuard?.commit();
+      showToast('品牌与 CMS 文案已更新', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('cms-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(saveCmsBtn, false);
+    }
+  });
+
+  // Save Unified 3-Tier Plans & Dual-Currency Pricing
+  const savePlansBtn = document.getElementById('save-plans-btn') as HTMLButtonElement | null;
+  savePlansBtn?.addEventListener('click', async () => {
+    hideInlineAlert('plans-form-error');
+    const tierIds = ['free', 'pro', 'enterprise'] as const;
+    const nextPlans: Record<string, any> = { ...(currentConfig.plans || {}) };
+    const baseGeo = currentConfig.geoConfig || {};
+    const nextGeoTiers: Record<string, any> = { ...(baseGeo.tiers || {}) };
+
+    for (const tid of tierIds) {
+      const priceCny = Number((document.getElementById(`plan-${tid}-cny`) as HTMLInputElement).value);
+      const priceUsd = Number((document.getElementById(`plan-${tid}-usd`) as HTMLInputElement).value);
+      const maxDomainsPerUser = Number((document.getElementById(`plan-${tid}-max`) as HTMLInputElement).value);
+      const monthlyPointsGrant = Number((document.getElementById(`plan-${tid}-geo-pts`) as HTMLInputElement).value);
+      const maxHostedDomains = Number((document.getElementById(`plan-${tid}-hosted`) as HTMLInputElement).value);
+      const allowIndexNow = Boolean((document.getElementById(`plan-${tid}-indexnow`) as HTMLInputElement).checked);
+      const allowBaiduPush = Boolean((document.getElementById(`plan-${tid}-baidu`) as HTMLInputElement).checked);
+      const allowedRecordTypes = Array.from(document.querySelectorAll(`.plan-${tid}-rt:checked`)).map(
+        (el: any) => el.value
+      );
+
+      nextPlans[tid] = {
+        ...(currentConfig.plans?.[tid] || {}),
+        maxDomainsPerUser,
+        price: priceUsd,
+        priceCny,
+        priceUsd,
+        allowedRecordTypes,
+      };
+      nextGeoTiers[tid] = {
+        ...(baseGeo.tiers?.[tid] || {}),
+        id: tid,
+        priceMonthly: priceUsd,
+        priceCny,
+        priceUsd,
+        monthlyPointsGrant,
+        maxHostedDomains,
+        allowIndexNow,
+        allowBaiduPush,
+      };
+    }
+
+    setButtonLoading(savePlansBtn, true, '保存中...');
+    try {
+      await apiFetch('/api/system/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          plans: nextPlans,
+          geoConfig: {
+            ...baseGeo,
+            tiers: nextGeoTiers,
+          },
+        }),
+      });
+      currentConfig.plans = nextPlans;
+      currentConfig.geoConfig = { ...baseGeo, tiers: nextGeoTiers };
+      plansGuard?.commit();
+      showToast('融合套餐配额与双币种定价已更新', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('plans-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(savePlansBtn, false);
+    }
+  });
+
+  // Save GEO Points Economy & Credit Packs Config
+  const saveGeoBtn = document.getElementById('save-geo-btn') as HTMLButtonElement | null;
+  saveGeoBtn?.addEventListener('click', async () => {
+    hideInlineAlert('geo-form-error');
+    setButtonLoading(saveGeoBtn, true, '保存中...');
+    try {
+      const baseGeo = currentConfig.geoConfig || {};
+      const nextPacks = (baseGeo.creditPacks || []).map((pack: any, idx: number) => ({
+        ...pack,
+        points: Number((document.getElementById(`geo-pack-pts-${idx}`) as HTMLInputElement)?.value ?? pack.points),
+        priceCny: Number((document.getElementById(`geo-pack-cny-${idx}`) as HTMLInputElement)?.value ?? pack.priceCny),
+        priceUsd: Number((document.getElementById(`geo-pack-usd-${idx}`) as HTMLInputElement)?.value ?? pack.priceUsd),
+      }));
+      const nextGeoConfig = {
+        ...baseGeo,
+        freeSignupBonus: Number((document.getElementById('geo-free-signup') as HTMLInputElement).value),
+        freeMonthlyGrant: Number((document.getElementById('geo-free-monthly') as HTMLInputElement).value),
+        freeBalanceCap: Number((document.getElementById('geo-free-cap') as HTMLInputElement).value),
+        actionCosts: {
+          liteAudit: Number((document.getElementById('geo-cost-lite') as HTMLInputElement).value),
+          deepAudit: Number((document.getElementById('geo-cost-deep') as HTMLInputElement).value),
+          monitorRefresh: Number((document.getElementById('geo-cost-monitor') as HTMLInputElement).value),
+          assetGenerate: Number((document.getElementById('geo-cost-asset') as HTMLInputElement).value),
+          edgePublish: Number((document.getElementById('geo-cost-publish') as HTMLInputElement).value),
+          pushSubmit: Number((document.getElementById('geo-cost-push') as HTMLInputElement).value),
+        },
+        creditPacks: nextPacks,
+      };
+      await apiFetch('/api/system/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          geoConfig: nextGeoConfig,
+        }),
+      });
+      currentConfig.geoConfig = nextGeoConfig;
+      geoGuard?.commit();
+      showToast('GEO 积分规则与加油包定价已保存', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('geo-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(saveGeoBtn, false);
+    }
+  });
+
+  // Export Audit Logs CSV
+  document.getElementById('export-audit-csv')?.addEventListener('click', () => {
+    const logs = JSON.parse(document.getElementById('settings-audit-json')?.textContent || '[]');
+    downloadCsv('niux-audit-logs.csv', logs, [
+      { header: '时间', accessor: (l: any) => l.timestamp },
+      { header: '级别', accessor: (l: any) => l.status },
+      { header: '动作', accessor: (l: any) => l.action },
+      { header: '操作人', accessor: (l: any) => l.operator },
+      { header: '详情', accessor: (l: any) => l.details },
+    ]);
+  });
+</script>

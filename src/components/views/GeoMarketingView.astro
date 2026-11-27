@@ -1,0 +1,801 @@
+---
+import type { Language, SystemConfig, User } from '../../types';
+import Alert from '../ui/Alert.astro';
+import Button from '../ui/Button.astro';
+import {
+  GEO_DIMENSION_REGISTRY,
+  GEO_ENGINE_REGISTRY,
+} from '../../lib/geo/registry';
+import { localizedPath } from '../../lib/i18n';
+
+interface Props {
+  lang: Language;
+  config: SystemConfig;
+  user: User | null;
+  initialDomain?: string;
+}
+
+const { lang, config, user, initialDomain = '' } = Astro.props;
+const isZh = lang === 'zh';
+const geoCfg = config.geoConfig;
+
+const globalEngines = GEO_ENGINE_REGISTRY.filter((e) => e.region === 'global');
+const domesticEngines = GEO_ENGINE_REGISTRY.filter((e) => e.region === 'domestic');
+const defaultRedirectTarget = initialDomain
+  ? `/dashboard/geo?domain=${encodeURIComponent(initialDomain)}`
+  : '/dashboard/geo';
+---
+
+<div
+  id="geo-marketing-root"
+  data-lang={lang}
+  data-logged-in={user ? '1' : '0'}
+  class="space-y-16 pb-20"
+>
+  <!-- Logged-in Direct Bridge Banner -->
+  {user && (
+    <div class="border-b border-border bg-primary/[0.05]">
+      <div class="mx-auto flex max-w-7xl flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div class="flex items-center gap-2.5 text-sm text-text-main">
+          <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">verified_user</span>
+          <span>
+            {isZh
+              ? `欢迎回来，${user.name}。完整 10 引擎诊断、提排推演与一键边缘托管已整合至用户后台工作台。`
+              : `Welcome back, ${user.name}. Your full 10-engine workbench, lift simulator, and edge hosting live in the User Console.`}
+          </span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <Button variant="primary" size="sm" href={defaultRedirectTarget} icon="radar">
+            {isZh ? '进入 GEO 优化工作台' : 'Open GEO Workbench'}
+          </Button>
+          <Button variant="secondary" size="sm" href="/dashboard">
+            {isZh ? '数据看板' : 'Dashboard'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )}
+
+  <!-- Section 1: Proposition + Zero-Cost Guest Quick-Check -->
+  <section class="mx-auto max-w-7xl px-4 pt-12 sm:px-6 lg:px-8">
+    <div class="mx-auto max-w-4xl text-center space-y-5">
+      <div class="text-xs font-medium text-text-muted">
+        <span>{isZh ? 'GEO · 生成式引擎优化' : 'GEO · Generative Engine Optimization'}</span>
+        <span class="mx-2" aria-hidden="true">/</span>
+        <span>{isZh ? '国内外 10 大搜索与大模型覆盖' : '10 Global & China AI + Search Engines'}</span>
+        <span class="mx-2" aria-hidden="true">/</span>
+        <span>{isZh ? `注册即赠 ${geoCfg.freeSignupBonus} 免费积分` : `${geoCfg.freeSignupBonus} Free Starter Points`}</span>
+      </div>
+
+      <h1
+        class="text-3xl sm:text-5xl font-bold tracking-tight text-text-main leading-tight"
+        style="text-wrap: balance;"
+      >
+        {isZh
+          ? '让你的网站在 ChatGPT、DeepSeek 与 Google 中被准确引用'
+          : 'Make your site citable across ChatGPT, Perplexity, DeepSeek & Google'}
+      </h1>
+
+      <p class="mx-auto max-w-2xl text-base text-text-muted leading-relaxed">
+        {isZh
+          ? '输入任意域名，免费体验零消耗基础合规快照。登录用户控制台后，立即解锁 5 维雷达深诊、国内外 10 引擎可见度矩阵、What-If 排名提升推演以及站内域名一键边缘托管。'
+          : 'Run a zero-cost baseline signal check on any domain right now. Sign in to unlock the full 5D radar audit, 10-engine citation matrix, What-If lift simulator, and one-click edge hosting.'}
+      </p>
+    </div>
+
+    <!-- Guest Quick-Check Input Card -->
+    <div class="mx-auto mt-8 max-w-3xl rounded-xl border border-border bg-surface p-5 sm:p-6 space-y-4">
+      <form id="guest-geo-check-form" class="flex flex-col sm:flex-row gap-2.5">
+        <div class="relative flex-1">
+          <span
+            class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[19px] text-text-muted"
+            aria-hidden="true"
+          >
+            language
+          </span>
+          <input
+            id="guest-geo-domain-input"
+            name="targetUrl"
+            type="text"
+            value={initialDomain}
+            required
+            placeholder={isZh ? '输入域名进行免费基础体检，例如 example.com 或 mycool.niux.com' : 'Enter a domain for a free baseline check, e.g. example.com'}
+            class="h-11 w-full rounded-lg border border-border bg-background pl-10 pr-3 font-mono text-sm text-text-main placeholder:text-text-muted/70 focus:border-primary focus:outline-none"
+          />
+        </div>
+        <Button id="guest-geo-submit-btn" type="submit" variant="primary" size="md" class="h-11 px-5 shrink-0">
+          {isZh ? '免费基础检测' : 'Run Free Check'}
+        </Button>
+      </form>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+        <div class="flex flex-wrap items-center gap-2">
+          <span>{isZh ? '快速体验：' : 'Quick try:'}</span>
+          <button
+            type="button"
+            id="guest-geo-self-check-btn"
+            class="font-mono text-primary hover:underline transition whitespace-nowrap"
+          >
+            {isZh ? '检测当前站点 (niux.com)' : 'Check current site (niux.com)'}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            data-guest-sample="example.com"
+            class="font-mono text-text-muted hover:text-text-main hover:underline transition whitespace-nowrap"
+          >
+            example.com
+          </button>
+        </div>
+        <span class="tabular-nums">
+          {isZh ? '零消耗基础探测 · 仅检查 TDK / robots.txt / llms.txt 信号' : 'Zero-cost baseline probe · TDK / robots.txt / llms.txt'}
+        </span>
+      </div>
+
+      <Alert variant="error" hidden id="guest-geo-error" />
+    </div>
+
+    <!-- Real Zero-Cost Snapshot Output (populated dynamically on submit) -->
+    <div id="guest-geo-result-panel" class="hidden mx-auto mt-6 max-w-5xl space-y-6">
+      <!-- Real Free Signals Card -->
+      <div class="rounded-xl border border-border bg-surface p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 text-xs text-text-muted">
+              <span class="font-semibold text-success">{isZh ? '免费基础实测结果' : 'Live Free Baseline Result'}</span>
+              <span aria-hidden="true">·</span>
+              <span id="guest-res-meta" class="font-mono tabular-nums"></span>
+            </div>
+            <h2 id="guest-res-domain" class="font-mono text-xl font-bold text-text-main break-all"></h2>
+          </div>
+
+          <div class="flex items-center gap-4 shrink-0">
+            <div class="text-right">
+              <div class="text-xs text-text-muted">{isZh ? '基础信号评分' : 'Baseline Score'}</div>
+              <div class="font-mono text-3xl font-bold tabular-nums text-primary">
+                <span id="guest-res-score">--</span>
+                <span class="text-sm font-normal text-text-muted">/100</span>
+              </div>
+            </div>
+            {user ? (
+              <a
+                id="guest-unlock-primary-link"
+                href="/dashboard/geo"
+                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              >
+                <span>{isZh ? '进入完整深度诊断' : 'Run Full Audit'}</span>
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            ) : (
+              <button
+                id="guest-unlock-primary-btn"
+                type="button"
+                data-action="open-auth"
+                data-auth-redirect="/dashboard/geo"
+                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              >
+                <span>{isZh ? '登录解锁完整报告' : 'Sign In for Full Report'}</span>
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">lock_open</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <!-- 5 Real Free Checks Grid -->
+        <div id="guest-res-checks" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+        <!-- Extracted TDK Snippet -->
+        <div class="rounded-lg border border-border bg-background/60 p-4 space-y-1.5 text-xs">
+          <div class="flex items-center justify-between text-text-muted">
+            <span class="font-semibold text-text-main">{isZh ? '实测首页 Title & Description 快照' : 'Detected Homepage Title & Meta'}</span>
+            <span id="guest-res-remaining" class="font-mono tabular-nums"></span>
+          </div>
+          <div id="guest-res-title" class="font-medium text-text-main truncate"></div>
+          <div id="guest-res-desc" class="text-text-muted line-clamp-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 1.5: Complete Report Template Preview (Always Visible — Blurred/Masked Locked Preview) -->
+    <div class="mx-auto mt-10 max-w-6xl space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-text-main">
+            {isZh ? '登录用户后台后，完整报告包含以下全部深度能力' : 'What your full authenticated report & workbench includes'}
+          </h2>
+          <p class="mt-1 text-sm text-text-muted">
+            {isZh
+              ? '以下为平台标准完整报告模板预览（示例数据已脱敏隐藏）。登录后消耗积分或使用新用户免费赠送积分，即可基于您的真实站点实时生成并一键修复。'
+              : 'Preview of the complete authenticated report structure (sample data masked). Sign in with free starter points to run live diagnostics and deploy fixes.'}
+          </p>
+        </div>
+        {!user && (
+          <button
+            type="button"
+            data-action="open-auth"
+            data-auth-redirect={defaultRedirectTarget}
+            data-guest-unlock-trigger
+            class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-4 text-sm font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap shrink-0"
+          >
+            <span class="material-symbols-outlined text-[17px]" aria-hidden="true">key</span>
+            {isZh ? `免费登录领 ${geoCfg.freeSignupBonus} 积分解锁` : `Sign In · Get ${geoCfg.freeSignupBonus} Free Points`}
+          </button>
+        )}
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Locked Template 1: 5D Radar & Deep Diagnostic Checklist -->
+        <div class="lg:col-span-5 relative overflow-hidden rounded-xl border border-border bg-surface p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">
+                {isZh ? '01. 5 维 GEO / SEO 雷达深诊' : '01. 5-Dimension GEO / SEO Radar'}
+              </h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                {isZh ? '技术 SEO · AI 语料 · Schema 实体 · 爬虫放行 · 推送覆盖' : 'Technical SEO · AI Corpus · Schema · Crawlers · Push'}
+              </p>
+            </div>
+            <span class="font-mono text-xs text-text-muted">{isZh ? '模板预览' : 'Template'}</span>
+          </div>
+
+          <!-- Blurred preview skeleton with real structure -->
+          <div class="space-y-3 select-none blur-[4px] opacity-65 pointer-events-none" aria-hidden="true">
+            <div class="flex items-center justify-center py-2">
+              <svg viewBox="0 0 220 170" class="h-36 w-48">
+                <polygon points="110,20 185,68 156,148 64,148 35,68" fill="none" stroke="currentColor" class="text-border" stroke-width="1" />
+                <polygon points="110,48 155,78 138,128 82,128 65,78" fill="none" stroke="currentColor" class="text-border" stroke-width="1" />
+                <polygon points="110,32 170,74 148,136 74,132 52,72" fill="rgb(var(--color-primary) / 0.18)" stroke="rgb(var(--color-primary))" stroke-width="2" />
+              </svg>
+            </div>
+            <div class="space-y-2 text-xs">
+              {GEO_DIMENSION_REGISTRY.map((dim, idx) => (
+                <div class="flex items-center justify-between">
+                  <span class="text-text-main">{isZh ? dim.labelZh : dim.labelEn}</span>
+                  <span class="font-mono tabular-nums text-text-muted">{62 + idx * 6} / 100</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
+            <span class="text-xs text-text-muted">
+              {isZh ? '含逐条扣分定位与优先级排序' : 'Includes prioritized issue fixes'}
+            </span>
+            {user ? (
+              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+                {isZh ? '去工作台查看 →' : 'Open Workbench →'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                data-action="open-auth"
+                data-auth-redirect={defaultRedirectTarget}
+                data-guest-unlock-trigger
+                class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                {isZh ? '登录解锁' : 'Sign in to unlock'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <!-- Locked Template 2: 10-Engine Global & China AI Visibility Matrix -->
+        <div class="lg:col-span-7 relative overflow-hidden rounded-xl border border-border bg-surface p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">
+                {isZh ? '02. 国内外 10 大 AI 与搜索引擎可见度矩阵' : '02. 10 Global & China AI Visibility Matrix'}
+              </h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                {isZh ? '独立校验各平台爬虫放行状态、语料可读性与引用准备度' : 'Per-platform bot policy, corpus readiness, and citation score'}
+              </p>
+            </div>
+            <span class="font-mono text-xs text-text-muted tabular-nums">5 Global / 5 China</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-10">
+            {[...globalEngines, ...domesticEngines].map((eng) => (
+              <div class="flex items-center justify-between rounded-lg border border-border bg-background/50 px-3.5 py-2.5 text-xs">
+                <div class="min-w-0">
+                  <div class="font-semibold text-text-main truncate">{isZh ? eng.nameZh : eng.nameEn}</div>
+                  <div class="font-mono text-[11px] text-text-muted truncate">{eng.crawlerBot}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0 select-none blur-[4px] opacity-65" aria-hidden="true">
+                  <div class="h-1.5 w-14 rounded-full bg-border overflow-hidden">
+                    <div class="h-full w-3/4 bg-primary"></div>
+                  </div>
+                  <span class="font-mono tabular-nums text-text-main">84%</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
+            <span class="text-xs text-text-muted">
+              {isZh ? '精准识别被误拦的 GPTBot / ClaudeBot / Bytespider / Baiduspider' : 'Detects blocked GPTBot, ClaudeBot, Bytespider & Baiduspider'}
+            </span>
+            {user ? (
+              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+                {isZh ? '立即检测 →' : 'Inspect Now →'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                data-action="open-auth"
+                data-auth-redirect={defaultRedirectTarget}
+                data-guest-unlock-trigger
+                class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                {isZh ? '登录后查看真实得分' : 'Sign in to view scores'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <!-- Locked Template 3: What-If Lift Simulator & Trend Verification -->
+        <div class="lg:col-span-6 relative overflow-hidden rounded-xl border border-border bg-surface p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">
+                {isZh ? '03. What-If 排名提升推演与前后对比曲线' : '03. What-If Lift Simulator & Before/After Verification'}
+              </h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                {isZh ? '勾选待修复项即时预估分值增幅，复测自动对比基线变化' : 'Preview score gain before deploying; verify real lift after re-audit'}
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-3 pb-10 select-none blur-[4px] opacity-65 pointer-events-none" aria-hidden="true">
+            <div class="grid grid-cols-3 gap-3 text-center">
+              <div class="rounded-lg border border-border bg-background/60 p-3">
+                <div class="text-[11px] text-text-muted">{isZh ? '当前基线' : 'Baseline'}</div>
+                <div class="mt-1 font-mono text-xl font-bold tabular-nums text-text-main">58</div>
+              </div>
+              <div class="rounded-lg border border-border bg-background/60 p-3">
+                <div class="text-[11px] text-text-muted">{isZh ? '优化后预估' : 'Projected'}</div>
+                <div class="mt-1 font-mono text-xl font-bold tabular-nums text-success">91</div>
+              </div>
+              <div class="rounded-lg border border-border bg-background/60 p-3">
+                <div class="text-[11px] text-text-muted">{isZh ? 'AI 引用预估增益' : 'Est. Lift'}</div>
+                <div class="mt-1 font-mono text-xl font-bold tabular-nums text-primary">+38%</div>
+              </div>
+            </div>
+            <svg viewBox="0 0 420 96" class="w-full h-24">
+              <polyline
+                fill="none"
+                stroke="rgb(var(--color-primary))"
+                stroke-width="2.5"
+                points="20,76 110,68 200,52 300,30 400,18"
+              />
+            </svg>
+          </div>
+
+          <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
+            <span class="text-xs text-text-muted">
+              {isZh ? '每次优化托管与推送自动打点，提排效果可视化可追溯' : 'Tracks score milestones after every hosting publish & push'}
+            </span>
+            {user ? (
+              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+                {isZh ? '进入模拟器 →' : 'Open Simulator →'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                data-action="open-auth"
+                data-auth-redirect={defaultRedirectTarget}
+                data-guest-unlock-trigger
+                class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                {isZh ? '登录解锁推演' : 'Unlock simulator'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <!-- Locked Template 4: Deterministic Asset Factory & Edge Hosting + Push -->
+        <div class="lg:col-span-6 relative overflow-hidden rounded-xl border border-border bg-surface p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">
+                {isZh ? '04. 合规资产自动生成、边缘托管与主动推送' : '04. Asset Studio, Edge Hosting & Search Push'}
+              </h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                {isZh ? '零幻觉生成 llms.txt / robots.txt / JSON-LD / sitemap.xml 并 1 键边缘生效' : 'Deterministic llms.txt, robots.txt, JSON-LD & IndexNow/Baidu push'}
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pb-10 select-none blur-[4px] opacity-65 pointer-events-none font-mono text-xs" aria-hidden="true">
+            <div class="rounded-lg border border-border bg-background/70 p-3 text-text-muted leading-relaxed">
+              <div># llms.txt — Generated for your-site.niux.com</div>
+              <div>&gt; Structured brand entity &amp; canonical citations</div>
+              <div>- https://your-site.niux.com/docs</div>
+              <div>- https://your-site.niux.com/pricing</div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-text-muted">
+              <span>IndexNow (Bing / ChatGPT Search) · HTTP 200</span>
+              <span>Baidu Link Submit · Ready</span>
+            </div>
+          </div>
+
+          <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
+            <span class="text-xs text-text-muted">
+              {isZh ? '站内二级域名支持边缘直出，外部域名支持一键导出部署' : 'Native edge hosting for platform subdomains + export for external sites'}
+            </span>
+            {user ? (
+              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+                {isZh ? '打开资产中心 →' : 'Open Asset Studio →'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                data-action="open-auth"
+                data-auth-redirect={defaultRedirectTarget}
+                data-guest-unlock-trigger
+                class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap"
+              >
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">lock</span>
+                {isZh ? '登录解锁生成与托管' : 'Unlock generator'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: GEO Business Introduction (What is GEO, SEO vs GEO, 10-Engine Ecosystem & Closed Loop) -->
+  <section class="border-y border-border bg-surface/50 py-16">
+    <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-12">
+      <!-- Intro Header & Asymmetric Bento Comparison -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div class="lg:col-span-5 space-y-3">
+          <p class="font-mono text-xs font-semibold text-primary">
+            {isZh ? 'GEO 业务介绍' : 'ABOUT GEO OPTIMIZATION'}
+          </p>
+          <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-text-main [text-wrap:balance]">
+            {isZh
+              ? '什么是 GEO？让国内外 AI 引擎主动读懂并优先引用你的站点'
+              : 'What is GEO? Make Global & China AI engines read, trust, and cite your site'}
+          </h2>
+          <p class="text-sm text-text-muted leading-relaxed">
+            {isZh
+              ? '传统 SEO 争夺的是搜索引擎的「蓝色链接排名」，而生成式引擎优化（GEO）决定的是用户在 ChatGPT、Perplexity、DeepSeek、Kimi、豆包与百度 AI 提问时，你的品牌与文档能否作为权威信源被直接生成与引用。'
+              : 'Traditional SEO competes for ten blue links. Generative Engine Optimization (GEO) ensures ChatGPT Search, Perplexity, Claude, DeepSeek, Kimi, Doubao, and Baidu AI parse your canonical knowledge and cite your domain directly in answers.'}
+          </p>
+          <div class="pt-2">
+            <a
+              href={localizedPath('/help/geo-fundamentals', lang)}
+              class="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+            >
+              <span>{isZh ? '阅读 GEO 原理与优化指南' : 'Read the GEO Fundamentals Guide'}</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="rounded-xl border border-border bg-surface p-6 space-y-3">
+            <div class="text-xs font-semibold text-text-muted">
+              {isZh ? '传统 SEO · 链接索引时代' : 'Traditional SEO'}
+            </div>
+            <h3 class="text-base font-bold text-text-main">
+              {isZh ? '依赖关键词匹配与人工点击' : 'Keyword Matching & Click-Throughs'}
+            </h3>
+            <ul class="space-y-2 text-xs text-text-muted leading-relaxed">
+              <li>• {isZh ? '关注网页 TDK、外链权重与传统蜘蛛抓取' : 'Focuses on meta tags, backlinks, and classic web spiders'}</li>
+              <li>• {isZh ? '大模型抓取常因 robots 误拦截或 HTML 噪声丢失核心事实' : 'LLMs miss key facts due to blocked retrieval bots or noisy DOM'}</li>
+              <li>• {isZh ? '缺少面向机器的摘要入口，品牌信息容易被张冠李戴' : 'No machine-readable corpus summary causes brand hallucinations'}</li>
+            </ul>
+          </div>
+
+          <div class="rounded-xl border border-primary/40 bg-surface p-6 space-y-3">
+            <div class="text-xs font-semibold text-primary">
+              {isZh ? 'NIUX GEO + SEO 双轨优化' : 'NIUX GEO + SEO Dual-Track'}
+            </div>
+            <h3 class="text-base font-bold text-text-main">
+              {isZh ? '面向 AI 检索与搜索引擎的权威引用工程' : 'Citation-Ready Engineering for AI & Search'}
+            </h3>
+            <ul class="space-y-2 text-xs text-text-main leading-relaxed">
+              <li>• {isZh ? '精准区分检索爬虫（OAI-SearchBot / PerplexityBot）与训练爬虫' : 'Separates live retrieval crawlers from model training bots cleanly'}</li>
+              <li>• {isZh ? '自动合成标准 /llms.txt、JSON-LD 实体与 sitemap 机器语料' : 'Synthesizes compliant /llms.txt, Schema JSON-LD & XML sitemaps'}</li>
+              <li>• {isZh ? '站内域名支持边缘节点免改造托管，外部域名支持一键导出部署' : 'Zero-origin-change edge hosting for platform subdomains + export for external domains'}</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3-Step Engineering Loop -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6 border-t border-border pt-10">
+        <div class="rounded-xl border border-border bg-surface p-6 space-y-2.5">
+          <div class="font-mono text-xs font-semibold text-primary">01</div>
+          <h3 class="text-base font-semibold text-text-main">
+            {isZh ? '10 引擎实测与短板定位' : '10-Engine Readiness Audit'}
+          </h3>
+          <p class="text-sm text-text-muted leading-relaxed">
+            {isZh
+              ? '覆盖 Google、Bing/ChatGPT、Perplexity、Claude 与百度、DeepSeek、Kimi、豆包、元宝等 10 大平台，定位阻碍引用的技术与语料短板。'
+              : 'Audits readiness across 5 Global and 5 China AI/search engines to uncover technical, crawler, and corpus bottlenecks.'}
+          </p>
+        </div>
+
+        <div class="rounded-xl border border-border bg-surface p-6 space-y-2.5">
+          <div class="font-mono text-xs font-semibold text-primary">02</div>
+          <h3 class="text-base font-semibold text-text-main">
+            {isZh ? '一键合成并边缘原生托管' : 'Synthesize & Native Edge Hosting'}
+          </h3>
+          <p class="text-sm text-text-muted leading-relaxed">
+            {isZh
+              ? '自动生成 llms.txt、AI 友好 robots.txt、Schema JSON-LD 与 sitemap.xml；站内域名无需改动源站代码，一键发布边缘节点秒级生效。'
+              : 'Generates compliant llms.txt, robots.txt, JSON-LD, and sitemaps with zero-code edge deployment for hosted subdomains.'}
+          </p>
+        </div>
+
+        <div class="rounded-xl border border-border bg-surface p-6 space-y-2.5">
+          <div class="font-mono text-xs font-semibold text-primary">03</div>
+          <h3 class="text-base font-semibold text-text-main">
+            {isZh ? '主动推送与量化提排验效' : 'Active Push & Measurable Lift'}
+          </h3>
+          <p class="text-sm text-text-muted leading-relaxed">
+            {isZh
+              ? '通过 IndexNow 与百度站长主动推送加速索引，并在控制台历史趋势图中直观对比优化前后的分值增幅与引擎就绪度变化。'
+              : 'Accelerate discovery via IndexNow and Baidu Link Submit, then track verified Before/After score deltas over time.'}
+          </p>
+        </div>
+      </div>
+
+      <!-- Global + China Ecosystem Summary Strip -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-xl border border-border bg-surface p-5 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-text-main">{isZh ? '海外核心 AI 与搜索引擎覆盖' : 'Global AI & Search Engines'}</span>
+            <span class="font-mono text-text-muted tabular-nums">{globalEngines.length} {isZh ? '大引擎' : 'Engines'}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+            {globalEngines.map((eng, i) => (
+              <>
+                <span class="text-text-main font-medium">{isZh ? eng.nameZh : eng.nameEn}</span>
+                {i < globalEngines.length - 1 && <span aria-hidden="true">·</span>}
+              </>
+            ))}
+          </div>
+        </div>
+        <div class="rounded-xl border border-border bg-surface p-5 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-text-main">{isZh ? '国内主流 AI 与搜索引擎覆盖' : 'China AI & Search Engines'}</span>
+            <span class="font-mono text-text-muted tabular-nums">{domesticEngines.length} {isZh ? '大引擎' : 'Engines'}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+            {domesticEngines.map((eng, i) => (
+              <>
+                <span class="text-text-main font-medium">{isZh ? eng.nameZh : eng.nameEn}</span>
+                {i < domesticEngines.length - 1 && <span aria-hidden="true">·</span>}
+              </>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Free Experience & Unlock CTA (No Points Cost Clutter on Marketing Page) -->
+  <section class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <div class="rounded-2xl border border-border bg-surface p-8 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+      <div class="max-w-2xl space-y-3">
+        <p class="font-mono text-xs font-semibold text-primary">
+          {isZh ? '零门槛免费体验' : 'START FREE · NO CARD REQUIRED'}
+        </p>
+        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-text-main [text-wrap:balance]">
+          {isZh
+            ? '登录即可免费解锁完整 10 引擎 GEO 工作台'
+            : 'Sign in free to unlock the full 10-engine GEO workbench'}
+        </h2>
+        <p class="text-sm text-text-muted leading-relaxed">
+          {isZh
+            ? `新账号注册即享免费起步体验额度（含首月赠送与每月可续领免费额度），无需绑卡即可运行深度诊断、提排模拟与资产包生成；需要多域名原生托管或团队协作时，可随时升级融合会员方案。`
+            : `Every new account starts with free starter credits and renewable monthly free quota—no credit card required. Run full audits, simulate lift, and export GEO assets right away, then scale anytime with our unified plans.`}
+        </p>
+        <div class="pt-1 flex flex-wrap items-center gap-4 text-xs text-text-muted">
+          <a href={localizedPath('/pricing', lang)} class="font-semibold text-primary hover:underline">
+            {isZh ? '查看融合会员价格方案 →' : 'Explore Unified Pricing →'}
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href={localizedPath('/help', lang)} class="font-medium text-text-main hover:text-primary transition">
+            {isZh ? '浏览 GEO 帮助中心与文档 →' : 'Browse GEO Help Center →'}
+          </a>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0 lg:min-w-[240px]">
+        {user ? (
+          <Button variant="primary" size="lg" href={defaultRedirectTarget} icon="radar" fullWidth>
+            {isZh ? '进入 GEO 优化工作台' : 'Open GEO Workbench'}
+          </Button>
+        ) : (
+          <button
+            type="button"
+            data-action="open-auth"
+            data-auth-redirect={defaultRedirectTarget}
+            data-guest-unlock-trigger
+            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+          >
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">lock_open</span>
+            <span>{isZh ? '免费登录并解锁完整报告' : 'Sign In Free to Unlock'}</span>
+          </button>
+        )}
+        <Button variant="secondary" size="md" href={localizedPath('/pricing', lang)} fullWidth>
+          {isZh ? '对比免费 / 专业 / 企业方案' : 'Compare Free / Pro / Enterprise'}
+        </Button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  import { apiFetch, hideInlineAlert, setButtonLoading, showInlineAlert, showToast } from '../../scripts/ui';
+
+  interface GuestCheckItem {
+    key: string;
+    labelZh: string;
+    labelEn: string;
+    passed: boolean;
+    detailZh: string;
+    detailEn: string;
+  }
+
+  interface GuestCheckResponse {
+    ok: boolean;
+    domain: string;
+    targetUrl: string;
+    remainingGuestChecks: number;
+    reachable: boolean;
+    httpStatus: number;
+    ttfbMs: number;
+    basicScore: number;
+    grade: string;
+    signals: {
+      title: string;
+      description: string;
+      canonical: string;
+      h1Count: number;
+      hasOpenGraph: boolean;
+      hasJsonLd: boolean;
+      hasRobotsTxt: boolean;
+      hasLlmsTxt: boolean;
+    };
+    checks: GuestCheckItem[];
+  }
+
+  const root = document.getElementById('geo-marketing-root');
+  if (root) {
+    const isZh = root.dataset.lang !== 'en';
+    const form = document.getElementById('guest-geo-check-form') as HTMLFormElement | null;
+    const input = document.getElementById('guest-geo-domain-input') as HTMLInputElement | null;
+    const submitBtn = document.getElementById('guest-geo-submit-btn') as HTMLButtonElement | null;
+    const selfBtn = document.getElementById('guest-geo-self-check-btn') as HTMLButtonElement | null;
+    const resultPanel = document.getElementById('guest-geo-result-panel');
+    const checksGrid = document.getElementById('guest-res-checks');
+    const domainEl = document.getElementById('guest-res-domain');
+    const scoreEl = document.getElementById('guest-res-score');
+    const metaEl = document.getElementById('guest-res-meta');
+    const titleEl = document.getElementById('guest-res-title');
+    const descEl = document.getElementById('guest-res-desc');
+    const remainingEl = document.getElementById('guest-res-remaining');
+    const unlockPrimaryBtn = document.getElementById('guest-unlock-primary-btn');
+    const unlockPrimaryLink = document.getElementById('guest-unlock-primary-link') as HTMLAnchorElement | null;
+
+    function updateUnlockTargets(domain: string) {
+      const targetPath = `/dashboard/geo?domain=${encodeURIComponent(domain)}`;
+      if (unlockPrimaryBtn) {
+        unlockPrimaryBtn.setAttribute('data-auth-redirect', targetPath);
+      }
+      if (unlockPrimaryLink) {
+        unlockPrimaryLink.href = targetPath;
+      }
+      root?.querySelectorAll('[data-guest-unlock-trigger]').forEach((el) => {
+        el.setAttribute('data-auth-redirect', targetPath);
+      });
+    }
+
+    function renderGuestResult(data: GuestCheckResponse) {
+      if (!resultPanel || !checksGrid) return;
+      resultPanel.classList.remove('hidden');
+      if (domainEl) domainEl.textContent = data.domain;
+      if (scoreEl) scoreEl.textContent = String(data.basicScore);
+      if (metaEl) {
+        metaEl.textContent = `HTTP ${data.httpStatus || 0} · ${data.ttfbMs}ms · Grade ${data.grade}`;
+      }
+      if (titleEl) {
+        titleEl.textContent = data.signals.title || (isZh ? '未检测到 <title>' : 'No <title> detected');
+      }
+      if (descEl) {
+        descEl.textContent =
+          data.signals.description ||
+          (isZh ? '未检测到 Meta Description（建议补充 80–160 字摘要以提升搜索点击与 AI 摘要精度）' : 'No meta description detected');
+      }
+      if (remainingEl) {
+        remainingEl.textContent = isZh
+          ? `本窗口剩余免费基础检测：${data.remainingGuestChecks} 次`
+          : `Remaining free checks: ${data.remainingGuestChecks}`;
+      }
+
+      checksGrid.replaceChildren();
+      for (const item of data.checks) {
+        const card = document.createElement('div');
+        card.className = 'rounded-lg border border-border bg-background/50 p-3.5 space-y-1.5';
+
+        const top = document.createElement('div');
+        top.className = 'flex items-center justify-between gap-2 text-xs';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'font-semibold text-text-main truncate';
+        lbl.textContent = isZh ? item.labelZh : item.labelEn;
+
+        const st = document.createElement('span');
+        st.className = `font-semibold shrink-0 ${item.passed ? 'text-success' : 'text-warning'}`;
+        st.textContent = item.passed ? (isZh ? '已就绪' : 'Pass') : isZh ? '待优化' : 'Needs Fix';
+
+        const detail = document.createElement('div');
+        detail.className = 'text-xs text-text-muted leading-relaxed';
+        detail.textContent = isZh ? item.detailZh : item.detailEn;
+
+        top.append(lbl, st);
+        card.append(top, detail);
+        checksGrid.appendChild(card);
+      }
+
+      updateUnlockTargets(data.domain);
+      resultPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function runGuestCheck(targetUrl: string, demoSelfCheck = false) {
+      hideInlineAlert('guest-geo-error');
+      setButtonLoading(submitBtn, true, isZh ? '零消耗检测中...' : 'Checking...');
+      try {
+        const res = await apiFetch<GuestCheckResponse>('/api/geo/guest-check', {
+          method: 'POST',
+          body: JSON.stringify({ targetUrl, demoSelfCheck }),
+        });
+        renderGuestResult(res);
+        showToast(
+          isZh
+            ? `基础检测完成：${res.domain}（基础分 ${res.basicScore}/100）`
+            : `Baseline check complete for ${res.domain} (${res.basicScore}/100)`,
+          'success'
+        );
+      } catch (err: any) {
+        const msg = err?.message || (isZh ? '检测失败，请检查域名格式' : 'Check failed. Please verify the domain.');
+        showInlineAlert('guest-geo-error', msg);
+        showToast(msg, 'error');
+      } finally {
+        setButtonLoading(submitBtn, false);
+      }
+    }
+
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = (input?.value || '').trim();
+      if (!val) {
+        input?.focus();
+        return;
+      }
+      void runGuestCheck(val, false);
+    });
+
+    selfBtn?.addEventListener('click', () => {
+      if (input) input.value = 'niux.com';
+      void runGuestCheck('niux.com', true);
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-guest-sample]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sample = btn.getAttribute('data-guest-sample') || 'example.com';
+        if (input) input.value = sample;
+        void runGuestCheck(sample, false);
+      });
+    });
+  }
+</script>

@@ -1,0 +1,85 @@
+---
+export interface Props {
+  id: string;
+  title: string;
+  subtitle?: string;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  dirtyGuard?: boolean;
+  closeLabel?: string;
+  zIndexClass?: string;
+  bodyClass?: string;
+  [key: string]: any;
+}
+
+const {
+  id,
+  title,
+  subtitle,
+  size = 'md',
+  dirtyGuard = true,
+  closeLabel = '关闭弹窗',
+  zIndexClass = 'z-[75]',
+  bodyClass = '',
+  ...rest
+} = Astro.props;
+
+const sizeClasses: Record<string, string> = {
+  sm: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-3xl',
+};
+
+const titleId = `${id}-title`;
+const hasFooter = Astro.slots.has('footer');
+---
+
+<div
+  id={id}
+  data-modal-backdrop
+  data-ui-modal
+  data-dirty-guard={dirtyGuard ? 'true' : 'false'}
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby={titleId}
+  aria-hidden="true"
+  tabindex="-1"
+  class={`fixed inset-0 ${zIndexClass} hidden items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]`}
+  {...rest}
+>
+  <div
+    data-modal-panel
+    class={`w-full ${sizeClasses[size] || sizeClasses.md} max-h-[90vh] flex flex-col overflow-hidden rounded-xl border border-border bg-surface text-text-main shadow-2xl`}
+  >
+    <div class="flex items-start justify-between gap-4 border-b border-border px-6 py-4 shrink-0">
+      <div class="min-w-0">
+        <h3 id={titleId} data-modal-title class="text-base font-semibold text-text-main leading-snug">
+          {title}
+        </h3>
+        {subtitle && (
+          <p data-modal-subtitle class="mt-1 text-xs text-text-muted leading-relaxed">
+            {subtitle}
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        data-close-dialog
+        aria-label={closeLabel}
+        class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-transparent text-text-muted hover:border-border hover:bg-background hover:text-text-main transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      >
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+      </button>
+    </div>
+
+    <div class:list={['flex-1 overflow-y-auto custom-scrollbar', bodyClass]}>
+      <slot />
+    </div>
+
+    {hasFooter && (
+      <div class="border-t border-border bg-background/40 px-6 py-3.5 shrink-0">
+        <slot name="footer" />
+      </div>
+    )}
+  </div>
+</div>

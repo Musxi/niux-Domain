@@ -1,0 +1,33 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PricingView from '../../components/views/PricingView.astro';
+import { PLATFORM_FAQS } from '../../lib/guides';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'en';
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: 'Home', path: '/en/' },
+    { name: 'Pricing', path: '/en/pricing' },
+  ]),
+  buildFaqJsonLd(PLATFORM_FAQS.en.slice(0, 4)),
+];
+---
+
+<BaseLayout
+  title={config.content.en.pricingPageTitle}
+  description={config.content.en.pricingPageSubtitle}
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  jsonLd={jsonLd}
+>
+  <PricingView lang={lang} config={config} user={Astro.locals.user} />
+</BaseLayout>

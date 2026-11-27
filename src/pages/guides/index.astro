@@ -1,0 +1,34 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import GuidesIndexView from '../../components/views/GuidesIndexView.astro';
+import { PLATFORM_FAQS } from '../../lib/guides';
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../lib/seo';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'zh';
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const jsonLd = [
+  buildBreadcrumbJsonLd(Astro.locals.origin, [
+    { name: '首页', path: '/' },
+    { name: '帮助中心', path: '/help' },
+  ]),
+  buildFaqJsonLd(PLATFORM_FAQS.zh),
+];
+---
+
+<BaseLayout
+  title="帮助中心 — GEO 实战文档、域名接入与常见问题"
+  description="涵盖国内外 10 大 AI 引擎 GEO 优化指南、llms.txt 规范、GitHub Pages / Vercel 二级域名接入与三档融合会员计费说明。"
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+  canonicalPath="/help"
+  jsonLd={jsonLd}
+>
+  <GuidesIndexView lang={lang} />
+</BaseLayout>

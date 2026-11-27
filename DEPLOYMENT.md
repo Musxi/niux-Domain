@@ -39,3 +39,18 @@ npm run deploy
 * **错误**: `Missing entry-point to Worker script`
   * **原因**: 您可能直接运行了 `wrangler deploy` 或 `npx wrangler deploy`。
   * **解决**: 请务必使用 **`npm run deploy`** 或 **`wrangler pages deploy dist`**。本项目是 Pages 应用，不是纯 Worker。
+
+---
+
+## 💻 macOS 11 (Big Sur) 本地编译说明
+
+项目已锁定兼容 macOS 11 的原生编译工具链（`esbuild@0.25.12` 与 `wrangler@3.78.9` / `workerd@1.20240909.0`），并配置了 Safari 14 构建目标：
+
+1. 推荐使用 **Node.js 20 LTS**（原生支持 macOS 11）。
+2. 如之前在 macOS 11 上安装失败，请清理旧依赖后重新安装：
+   ```bash
+   rm -rf node_modules
+   SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install
+   npm run build
+   ```
+

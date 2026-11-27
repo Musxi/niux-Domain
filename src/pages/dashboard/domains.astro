@@ -1,0 +1,362 @@
+---
+import UserLayout from '../../layouts/UserLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import Button from '../../components/ui/Button.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const user = Astro.locals.user;
+const config = await ServerStore.getConfig(Astro.locals.env);
+
+const [myDomains, myRegistrations, myShowcase, myInquiries, myOrders, geoWallet, myHostedGeo] = user
+  ? await Promise.all([
+      ServerStore.getDomains(Astro.locals.env, { ownerId: user.id }),
+      ServerStore.getRegistrations(Astro.locals.env, user.id),
+      ServerStore.getShowcase(Astro.locals.env, { ownerId: user.id }),
+      ServerStore.getInquiries(Astro.locals.env, { userId: user.id, email: user.email }),
+      ServerStore.getOrders(Astro.locals.env, user.id),
+      ServerStore.getUserGeoWallet(Astro.locals.env, user),
+      ServerStore.getHostedGeoAssets(Astro.locals.env, user.id),
+    ])
+  : [[], [], [], [], [], null, []];
+
+const plan = config.plans[user?.plan || 'free'];
+const quotaText = plan.maxDomainsPerUser < 0 ? '不限' : `${myDomains.length} / ${plan.maxDomainsPerUser}`;
+const hostedGeoMap = new Map(myHostedGeo.map((h) => [h.domain.toLowerCase(), h]));
+const regMap = new Map(myRegistrations.map((r) => [r.domainId || r.domainName, r]));
+const getRegStatus = (domId: string, fullAddress: string) =>
+  regMap.get(domId) || myRegistrations.find((r) => r.domainName.toLowerCase() === fullAddress.toLowerCase());
+---
+
+<UserLayout
+  title="域名与解析"
+  subtitle="管理名下二级域名、边缘 DNS 解析记录、作品橱窗与经纪报价订单"
+  activeNav="domains"
+  config={config}
+  user={user}
+  walletPoints={geoWallet?.totalPoints}
+  domainCount={myDomains.length}
+>
+  <div class="space-y-6">
+    <!-- Top Header & Actions -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-text-main">我的域名与解析</h1>
+        <p class="mt-1 text-xs text-text-muted">
+          当前配额 <span class="font-mono font-semibold tabular-nums text-text-main">{quotaText}</span>
+          <span class="mx-2" aria-hidden="true">·</span>
+          允许 DNS 类型：<span class="font-mono text-text-main">{user?.role === 'admin' ? 'ALL (Admin)' : plan.allowedRecordTypes.join(' / ')}</span>
+        </p>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <Button variant="secondary" size="sm" type="button" id="open-showcase-modal-btn">
+          提交作品橱窗
+        </Button>
+        <Button variant="primary" size="sm" href="/" icon="add">
+          注册新域名
+        </Button>
+      </div>
+    </div>
+
+    <!-- My Domains Table -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex items-center justify-between border-b border-border px-6 py-4">
+        <h2 class="text-base font-semibold text-text-main">名下二级域名 ({myDomains.length})</h2>
+        {user?.plan !== 'pro' && (
+          <a href="/pricing" class="text-xs font-semibold text-primary hover:underline">
+            升级 Pro 提升配额 →
+          </a>
+        )}
+      </div>
+
+      {myDomains.length === 0 ? (
+        <div class="p-6">
+          <EmptyState
+            icon="language"
+            title="还没有已注册的二级域名"
+            description="前往首页输入心仪前缀，支持多后缀免费开通与全球边缘解析，开通后可直接启用 GEO 边缘托管。"
+          >
+            <Button slot="actions" variant="primary" size="sm" href="/">
+              去首页免费查注 →
+            </Button>
+          </EmptyState>
+        </div>
+      ) : (
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="border-b border-border bg-background/60 text-xs text-text-muted">
+              <tr>
+                <th class="px-6 py-3 font-semibold">域名</th>
+                <th class="px-6 py-3 font-semibold">运行状态</th>
+                <th class="px-6 py-3 font-semibold">GEO 边缘托管</th>
+                <th class="px-6 py-3 font-semibold">到期时间</th>
+                <th class="px-6 py-3 font-semibold text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-border">
+              {myDomains.map((dom) => {
+                const reg = getRegStatus(dom.id, dom.fullAddress);
+                const status = reg?.status || 'active';
+                const hosted = hostedGeoMap.get(dom.fullAddress.toLowerCase());
+                return (
+                  <tr class="hover:bg-background/40 transition-colors">
+                    <td class="px-6 py-4">
+                      <div class="font-mono font-semibold text-text-main">{dom.fullAddress}</div>
+                      {status === 'suspended' && reg?.suspendReason && (
+                        <div class="mt-1 text-xs text-error">挂起原因：{reg.suspendReason}</div>
+                      )}
+                    </td>
+                    <td class="px-6 py-4 text-xs">
+                      {status === 'active' && <span class="font-semibold text-success">正常生效</span>}
+                      {status === 'pending_verification' && <span class="font-semibold text-warning">待人工审核</span>}
+                      {status === 'suspended' && <span class="font-semibold text-error">已挂起停用</span>}
+                      {status === 'expired' && <span class="font-semibold text-text-muted">已过期</span>}
+                    </td>
+                    <td class="px-6 py-4 text-xs">
+                      {hosted?.isActive ? (
+                        <span class="font-mono font-semibold text-success">运行中 v{hosted.version}</span>
+                      ) : hosted ? (
+                        <span class="font-semibold text-warning">已暂停</span>
+                      ) : (
+                        <span class="text-text-muted">未部署</span>
+                      )}
+                    </td>
+                    <td class="px-6 py-4 font-mono text-xs text-text-muted tabular-nums">
+                      {dom.expiryDate || reg?.expiresAt?.split('T')[0] || '—'}
+                    </td>
+                    <td class="px-6 py-4 text-right">
+                      <div class="inline-flex flex-wrap items-center justify-end gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          href={`/dashboard/geo?domain=${encodeURIComponent(dom.fullAddress)}`}
+                          icon="radar"
+                        >
+                          GEO 优化
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          href={`/settings/${encodeURIComponent(dom.id)}`}
+                          icon="dns"
+                        >
+                          管理 DNS
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+
+    <!-- Two-Column Secondary Grid: Inquiries/Orders & Showcase -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="rounded-xl border border-border bg-surface overflow-hidden">
+        <div class="border-b border-border px-6 py-4">
+          <h2 class="text-base font-semibold text-text-main">我的经纪报价与订单</h2>
+        </div>
+        <div class="divide-y divide-border p-4 space-y-2">
+          {myInquiries.length === 0 && myOrders.length === 0 ? (
+            <EmptyState compact icon="receipt_long" title="暂无交易或报价记录" description="在精选市场提交域名报价或下单后将显示在此处。" />
+          ) : (
+            <>
+              {myInquiries.map((inq) => (
+                <div class="flex items-center justify-between py-2.5 text-xs">
+                  <div>
+                    <div class="font-mono font-semibold text-text-main">{inq.domainName}</div>
+                    <div class="text-text-muted tabular-nums">经纪报价 · ${inq.offerAmount} USD</div>
+                  </div>
+                  <span
+                    class={`font-semibold ${
+                      inq.status === 'approved'
+                        ? 'text-success'
+                        : inq.status === 'rejected'
+                          ? 'text-error'
+                          : 'text-warning'
+                    }`}
+                  >
+                    {inq.status === 'approved' ? '已成交' : inq.status === 'rejected' ? '已拒绝' : '审核中'}
+                  </span>
+                </div>
+              ))}
+              {myOrders.map((ord) => (
+                <div class="flex items-center justify-between py-2.5 text-xs">
+                  <div>
+                    <div class="font-mono font-semibold text-text-main">{ord.domainName}</div>
+                    <div class="text-text-muted tabular-nums">{ord.orderType} · {ord.createdAt.split('T')[0]}</div>
+                  </div>
+                  <span class="font-mono font-semibold tabular-nums text-text-main">${ord.amount} {ord.currency}</span>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border bg-surface overflow-hidden">
+        <div class="flex items-center justify-between border-b border-border px-6 py-4">
+          <h2 class="text-base font-semibold text-text-main">我提交的作品橱窗</h2>
+        </div>
+        <div class="divide-y divide-border p-4">
+          {myShowcase.length === 0 ? (
+            <EmptyState compact icon="auto_awesome" title="尚未提交过上线站点" description="点击右上角「提交作品橱窗」即可申请在首页展示您的项目。" />
+          ) : (
+            myShowcase.map((sc) => (
+              <div class="flex items-center justify-between py-3 text-xs">
+                <div>
+                  <div class="font-semibold text-text-main">{sc.title}</div>
+                  <div class="font-mono text-text-muted">{sc.domain}</div>
+                </div>
+                <span
+                  class={`font-semibold ${
+                    sc.status === 'approved'
+                      ? 'text-success'
+                      : sc.status === 'rejected'
+                        ? 'text-error'
+                        : 'text-warning'
+                  }`}
+                >
+                  {sc.status === 'approved' ? '已通过' : sc.status === 'rejected' ? '未通过' : '审核中'}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Standardized Submit Showcase Modal -->
+  <Modal
+    id="showcase-submit-dialog"
+    title="提交站点至开发者橱窗"
+    subtitle="审核通过后将展示在平台首页精选案例区"
+    size="sm"
+    dirtyGuard={true}
+    closeLabel="关闭提交橱窗弹窗"
+  >
+    <form id="showcase-submit-form" class="divide-y divide-border">
+      <div class="p-6 space-y-4">
+        <Alert variant="error" hidden id="showcase-form-error" />
+
+        <div>
+          <label for="sc-domain" class="block text-xs font-medium text-text-muted mb-1">站点域名</label>
+          <input
+            id="sc-domain"
+            name="domain"
+            required
+            placeholder="mycool.niux.com"
+            value={myDomains[0]?.fullAddress || ''}
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+        <div>
+          <label for="sc-title" class="block text-xs font-medium text-text-muted mb-1">项目名称</label>
+          <input
+            id="sc-title"
+            name="title"
+            required
+            maxlength="80"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+        <div>
+          <label for="sc-desc" class="block text-xs font-medium text-text-muted mb-1">简短介绍</label>
+          <textarea
+            id="sc-desc"
+            name="description"
+            required
+            rows="3"
+            maxlength="240"
+            class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          ></textarea>
+        </div>
+        <div>
+          <label for="sc-img" class="block text-xs font-medium text-text-muted mb-1">封面图 URL（可选）</label>
+          <input
+            id="sc-img"
+            name="imageUrl"
+            placeholder="https://... 或留空"
+            class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+      </div>
+      <div class="bg-background/60 px-6 py-3.5">
+        <FormActionBar
+          submitLabel="提交审核"
+          cancelLabel="取消"
+          submitId="showcase-submit-btn"
+          cancelAction="close-dialog"
+          borderTop={false}
+        />
+      </div>
+    </form>
+  </Modal>
+</UserLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    hideInlineAlert,
+    navigateWithPreviewSession,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const openBtn = document.getElementById('open-showcase-modal-btn');
+  const dlg = document.getElementById('showcase-submit-dialog');
+  const form = document.getElementById('showcase-submit-form') as HTMLFormElement | null;
+  const submitBtn = document.getElementById('showcase-submit-btn') as HTMLButtonElement | null;
+  const guard = attachFormGuard(form, { pageScope: false, resetToast: '' });
+
+  openBtn?.addEventListener('click', () => {
+    hideInlineAlert('showcase-form-error');
+    guard?.commit();
+    openModal(dlg, { focusSelector: '#sc-title' });
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('showcase-form-error');
+    setButtonLoading(submitBtn, true, '提交中...');
+    const fd = new FormData(form);
+    try {
+      await apiFetch('/api/showcase', {
+        method: 'POST',
+        body: JSON.stringify({
+          domain: String(fd.get('domain') || ''),
+          title: String(fd.get('title') || ''),
+          description: String(fd.get('description') || ''),
+          imageUrl: String(fd.get('imageUrl') || ''),
+          tags: ['开发者项目'],
+        }),
+      });
+      form.reset();
+      guard?.commit();
+      await closeModal(dlg, { force: true });
+      showToast('已提交至管理员审核！', 'success');
+      setTimeout(() => {
+        void navigateWithPreviewSession(window.location.href, {
+          replace: true,
+          keepScroll: true,
+          skipDirtyCheck: true,
+        });
+      }, 400);
+    } catch (err: any) {
+      showInlineAlert('showcase-form-error', err?.message || '提交失败，请检查表单内容');
+      showToast(err?.message || '提交失败', 'error');
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
+  });
+</script>

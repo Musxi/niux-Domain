@@ -1,0 +1,200 @@
+---
+import type { Language } from '../../types';
+import type { GuideArticle } from '../../lib/guides';
+import { GUIDES_DATA } from '../../lib/guides';
+import { localizedPath } from '../../lib/i18n';
+
+interface Props {
+  lang: Language;
+  guide: GuideArticle;
+}
+
+const { lang, guide } = Astro.props;
+const allGuides = GUIDES_DATA[lang].filter((g) => g.slug !== guide.slug);
+// Prefer same-category related articles first, then fill up to 3
+const sameCategory = allGuides.filter((g) => g.categoryKey === guide.categoryKey);
+const otherCategory = allGuides.filter((g) => g.categoryKey !== guide.categoryKey);
+const related = [...sameCategory, ...otherCategory].slice(0, 3);
+
+const ctaConfig =
+  guide.categoryKey === 'geo'
+    ? {
+        title: lang === 'zh' ? '立即检测你的网站 AI 引用准备度' : 'Check Your Site’s AI Citation Readiness',
+        desc:
+          lang === 'zh'
+            ? '前往 GEO 优化入口免费体验基础检测，或登录工作台一键生成 llms.txt 与边缘托管。'
+            : 'Run a free baseline GEO inspection or sign in to generate /llms.txt and publish to the edge.',
+        href: localizedPath('/geo-studio', lang),
+        label: lang === 'zh' ? '体验 GEO 检测 →' : 'Launch GEO Check →',
+      }
+    : guide.categoryKey === 'billing'
+      ? {
+          title: lang === 'zh' ? '对比三档融合会员与双币种方案' : 'Compare Unified 3-Tier Membership Plans',
+          desc:
+            lang === 'zh'
+              ? '一套会员同时覆盖二级域名、全类型 DNS 解析、GEO 月度积分与边缘托管。'
+              : 'One membership combining subdomains, full DNS, monthly GEO points, and edge hosting.',
+          href: localizedPath('/pricing', lang),
+          label: lang === 'zh' ? '查看价格方案 →' : 'View Pricing →',
+        }
+      : {
+          title: lang === 'zh' ? '准备好绑定你的专属二级域名了吗？' : 'Ready to claim your custom subdomain?',
+          desc:
+            lang === 'zh'
+              ? '前往 .dev.niux.com 后缀专区即可秒级免费开通并配置 DNS。'
+              : 'Start on .dev.niux.com for instant free provisioning and Edge DNS.',
+          href: localizedPath('/suffix/dev-niux-com', lang),
+          label: lang === 'zh' ? '立即免费注册 →' : 'Claim Free Subdomain →',
+        };
+---
+
+<article class="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8 space-y-10">
+  <!-- Breadcrumb & Header -->
+  <header class="space-y-4 border-b border-border pb-8">
+    <nav class="flex items-center gap-2 text-xs text-text-muted" aria-label="Breadcrumb">
+      <a href={localizedPath('/', lang)} class="hover:text-text-main">{lang === 'zh' ? '首页' : 'Home'}</a>
+      <span>/</span>
+      <a href={localizedPath('/help', lang)} class="hover:text-text-main">{lang === 'zh' ? '帮助中心' : 'Help Center'}</a>
+      <span>/</span>
+      <span class="text-text-main truncate">{guide.category}</span>
+    </nav>
+
+    <div class="flex flex-wrap items-center gap-2 text-xs font-mono text-text-muted tabular-nums">
+      <span class="font-semibold text-primary">{guide.category}</span>
+      <span>·</span>
+      <span>{guide.readMinutes} min read</span>
+      <span>·</span>
+      <span>{lang === 'zh' ? `更新于 ${guide.updatedAt}` : `Updated ${guide.updatedAt}`}</span>
+    </div>
+
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-text-main leading-tight">
+      {guide.title}
+    </h1>
+    <p class="text-base text-text-muted leading-relaxed">{guide.summary}</p>
+  </header>
+
+  <!-- DNS Template Reference Table -->
+  {guide.dnsTemplate && guide.dnsTemplate.length > 0 && (
+    <section class="space-y-3">
+      <h2 class="text-lg font-bold text-text-main">
+        {lang === 'zh' ? '推荐 DNS 记录模板（可直接照填）' : 'Recommended DNS Record Template'}
+      </h2>
+      <div class="overflow-x-auto rounded-xl border border-border bg-surface">
+        <table class="w-full text-left text-xs">
+          <thead class="border-b border-border bg-background/70 text-text-muted">
+            <tr>
+              <th class="px-4 py-3 font-semibold">Type</th>
+              <th class="px-4 py-3 font-semibold">Host</th>
+              <th class="px-4 py-3 font-semibold">Target / Value</th>
+              <th class="px-4 py-3 font-semibold">Proxy</th>
+              <th class="px-4 py-3 font-semibold">TTL</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border font-mono">
+            {guide.dnsTemplate.map((row) => (
+              <tr>
+                <td class="px-4 py-3 font-semibold text-primary">{row.type}</td>
+                <td class="px-4 py-3 text-text-main">{row.host}</td>
+                <td class="px-4 py-3 text-text-main">{row.value}</td>
+                <td class="px-4 py-3 text-text-muted">{row.proxied}</td>
+                <td class="px-4 py-3 text-text-muted">{row.ttl}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+
+  <!-- Step-by-Step Instructions -->
+  <section class="space-y-5">
+    {guide.steps.map((step, idx) => (
+      <div class="rounded-xl border border-border bg-surface p-6 space-y-3">
+        <div class="flex items-center gap-3">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 font-mono text-xs font-bold text-primary">
+            0{idx + 1}
+          </span>
+          <h2 class="text-lg font-bold text-text-main">{step.title}</h2>
+        </div>
+        <p class="text-sm text-text-muted leading-relaxed">{step.body}</p>
+        {step.code && (
+          <div class="relative rounded-lg border border-border bg-background p-4">
+            <pre class="overflow-x-auto font-mono text-xs text-text-main leading-relaxed">{step.code}</pre>
+            <button
+              type="button"
+              data-copy-code={step.code}
+              class="absolute right-2.5 top-2.5 rounded border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-text-muted hover:text-text-main transition"
+            >
+              {lang === 'zh' ? '复制' : 'Copy'}
+            </button>
+          </div>
+        )}
+      </div>
+    ))}
+  </section>
+
+  <!-- Guide FAQs -->
+  {guide.faqs.length > 0 && (
+    <section class="space-y-4">
+      <h2 class="text-xl font-bold text-text-main">
+        {lang === 'zh' ? '本篇常见问题' : 'Troubleshooting & FAQ'}
+      </h2>
+      <div class="divide-y divide-border rounded-xl border border-border bg-surface">
+        {guide.faqs.map((faq, idx) => (
+          <details class="group p-5" open={idx === 0}>
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-text-main">
+              <span>{faq.q}</span>
+              <span class="material-symbols-outlined text-[18px] text-text-muted group-open:rotate-180 transition">expand_more</span>
+            </summary>
+            <p class="mt-3 text-sm text-text-muted leading-relaxed">{faq.a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <!-- Context-Aware CTA Banner -->
+  <section class="rounded-xl border border-border bg-surface p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div>
+      <h3 class="text-base font-bold text-text-main">{ctaConfig.title}</h3>
+      <p class="text-sm text-text-muted mt-1">{ctaConfig.desc}</p>
+    </div>
+    <a
+      href={ctaConfig.href}
+      class="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+    >
+      {ctaConfig.label}
+    </a>
+  </section>
+
+  <!-- Related Articles -->
+  <section class="border-t border-border pt-8 space-y-4">
+    <h3 class="text-sm font-semibold text-text-main">{lang === 'zh' ? '延伸阅读' : 'Related Articles'}</h3>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {related.map((r) => (
+        <a
+          href={localizedPath(`/help/${r.slug}`, lang)}
+          class="rounded-xl border border-border bg-surface p-4 hover:border-primary/60 transition space-y-1.5"
+        >
+          <div class="font-mono text-[11px] text-primary">{r.category}</div>
+          <div class="text-sm font-semibold text-text-main line-clamp-2">{r.title}</div>
+        </a>
+      ))}
+    </div>
+  </section>
+</article>
+
+<script>
+  import { showToast } from '../../scripts/ui';
+  document.querySelectorAll('[data-copy-code]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.getAttribute('data-copy-code') || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('已复制到剪贴板', 'success');
+      } catch {
+        showToast('复制失败', 'error');
+      }
+    });
+  });
+</script>

@@ -1,0 +1,43 @@
+---
+export interface Props {
+  title: string;
+  description?: string;
+  icon?: string;
+  compact?: boolean;
+  class?: string;
+}
+
+const {
+  title,
+  description,
+  icon = 'inbox',
+  compact = false,
+  class: className = '',
+} = Astro.props;
+
+const hasActions = Astro.slots.has('actions');
+---
+
+<div
+  data-ui-empty-state
+  class:list={[
+    'flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-border bg-background/40',
+    compact ? 'px-5 py-8 gap-2' : 'px-6 py-12 gap-3',
+    className,
+  ]}
+>
+  <span class="material-symbols-outlined text-[28px] text-text-muted/70" aria-hidden="true">
+    {icon}
+  </span>
+  <div class="space-y-1 max-w-md">
+    <div class="text-sm font-semibold text-text-main">{title}</div>
+    {description && (
+      <p class="text-xs text-text-muted leading-relaxed">{description}</p>
+    )}
+  </div>
+  {hasActions && (
+    <div class="pt-1 flex items-center justify-center gap-2.5">
+      <slot name="actions" />
+    </div>
+  )}
+</div>

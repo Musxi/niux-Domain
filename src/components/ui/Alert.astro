@@ -1,0 +1,90 @@
+---
+export interface Props {
+  variant?: 'info' | 'success' | 'warning' | 'error';
+  title?: string;
+  dismissible?: boolean;
+  hidden?: boolean;
+  id?: string;
+  class?: string;
+  [key: string]: any;
+}
+
+const {
+  variant = 'info',
+  title,
+  dismissible = false,
+  hidden = false,
+  id,
+  class: className = '',
+  ...rest
+} = Astro.props;
+
+const palette: Record<string, { box: string; icon: string; iconColor: string; titleColor: string }> = {
+  info: {
+    box: 'border-primary/30 bg-primary/[0.06] text-text-main',
+    icon: 'info',
+    iconColor: 'text-primary',
+    titleColor: 'text-text-main',
+  },
+  success: {
+    box: 'border-success/35 bg-success/[0.07] text-text-main',
+    icon: 'check_circle',
+    iconColor: 'text-success',
+    titleColor: 'text-text-main',
+  },
+  warning: {
+    box: 'border-warning/40 bg-warning/[0.08] text-text-main',
+    icon: 'warning',
+    iconColor: 'text-warning',
+    titleColor: 'text-text-main',
+  },
+  error: {
+    box: 'border-error/40 bg-error/[0.08] text-text-main',
+    icon: 'error',
+    iconColor: 'text-error',
+    titleColor: 'text-error',
+  },
+};
+
+const style = palette[variant] || palette.info;
+const role = variant === 'error' || variant === 'warning' ? 'alert' : 'status';
+const ariaLive = variant === 'error' ? 'assertive' : 'polite';
+---
+
+<div
+  id={id}
+  role={role}
+  aria-live={ariaLive}
+  data-ui-alert={variant}
+  class:list={[
+    'flex items-start gap-3 rounded-lg border px-4 py-3 text-sm leading-relaxed',
+    style.box,
+    hidden ? 'hidden' : '',
+    className,
+  ]}
+  {...rest}
+>
+  <span class={`material-symbols-outlined mt-0.5 text-[18px] shrink-0 ${style.iconColor}`} aria-hidden="true">
+    {style.icon}
+  </span>
+  <div class="min-w-0 flex-1 space-y-1">
+    {title && (
+      <div class={`text-xs font-semibold ${style.titleColor}`} data-alert-title>
+        {title}
+      </div>
+    )}
+    <div class="text-xs text-text-muted leading-relaxed" data-alert-message>
+      <slot />
+    </div>
+  </div>
+  {dismissible && (
+    <button
+      type="button"
+      data-dismiss-alert
+      aria-label="关闭提示"
+      class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-background/70 hover:text-text-main transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+    >
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+    </button>
+  )}
+</div>

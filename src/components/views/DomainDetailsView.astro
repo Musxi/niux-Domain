@@ -1,0 +1,235 @@
+---
+import type { DomainListing, Language, SystemConfig, User } from '../../types';
+import { localizedPath, UI_STRINGS } from '../../lib/i18n';
+import Alert from '../ui/Alert.astro';
+import Button from '../ui/Button.astro';
+import FormActionBar from '../ui/FormActionBar.astro';
+import Modal from '../ui/Modal.astro';
+
+interface Props {
+  lang: Language;
+  config: SystemConfig;
+  domain: DomainListing;
+  user: User | null;
+}
+
+const { lang, config, domain, user } = Astro.props;
+const c = config.content[lang];
+const t = UI_STRINGS[lang];
+const titleHeading = (c.domainDetailsTitle || 'Why {domain}?').replace('{domain}', domain.fullAddress);
+---
+
+<section class="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8 space-y-10">
+  <!-- Breadcrumb -->
+  <nav class="flex items-center gap-2 text-xs text-text-muted">
+    <a href={localizedPath('/', lang)} class="hover:text-text-main">{lang === 'zh' ? '首页' : 'Home'}</a>
+    <span>/</span>
+    <a href={localizedPath('/marketplace', lang)} class="hover:text-text-main">
+      {lang === 'zh' ? '域名市场' : 'Marketplace'}
+    </a>
+    <span>/</span>
+    <span class="font-mono text-text-main">{domain.fullAddress}</span>
+  </nav>
+
+  <!-- Main Domain Card -->
+  <div class="rounded-xl border border-border bg-surface p-6 sm:p-8">
+    <div class="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+      <div class="flex items-start gap-4">
+        <span class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-border bg-background font-mono text-2xl font-bold text-text-main">
+          {domain.letter}
+        </span>
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h1 class="font-mono text-2xl sm:text-3xl font-bold tracking-tight text-text-main">
+              {domain.fullAddress}
+            </h1>
+            <span
+              class={`text-xs font-semibold ${
+                domain.status === 'available' ? 'text-success' : 'text-text-muted'
+              }`}
+            >
+              · {domain.status === 'available' ? t.available : t.taken}
+            </span>
+          </div>
+          <p class="text-sm text-text-muted max-w-xl leading-relaxed">{domain.description}</p>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:items-end gap-3 shrink-0 border-t md:border-t-0 border-border pt-4 md:pt-0">
+        <div class="text-xs text-text-muted">
+          {domain.listingType === 'negotiate'
+            ? lang === 'zh' ? '支持经纪议价' : 'Brokerage Negotiation'
+            : lang === 'zh' ? '一次性开通价' : 'Buy Now Price'}
+        </div>
+        <div class="font-mono text-3xl font-bold tabular-nums text-text-main">
+          {domain.listingType === 'negotiate'
+            ? t.makeOffer
+            : domain.salePrice > 0
+            ? `$${domain.salePrice} ${domain.currency}`
+            : t.free}
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <Button variant="secondary" size="md" type="button" id="open-offer-modal-btn">
+            {t.makeOffer}
+          </Button>
+          {domain.status === 'available' && domain.listingType !== 'negotiate' && (
+            <Button variant="primary" size="md" href={`/register/${encodeURIComponent(domain.fullAddress)}`}>
+              {domain.salePrice > 0 ? t.buyNow : t.registerNow}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Highlights Grid -->
+  <div class="space-y-4">
+    <h2 class="text-xl font-bold text-text-main">{titleHeading}</h2>
+    <p class="text-sm text-text-muted">{c.domainDetailsSubtitle}</p>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {(c.domainDetailsHighlights || []).map((hl) => (
+        <div class="rounded-xl border border-border bg-surface p-5 flex items-start gap-3.5">
+          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
+            <span class="material-symbols-outlined text-[19px]" aria-hidden="true">{hl.icon || 'check_circle'}</span>
+          </span>
+          <div>
+            <h3 class="text-sm font-semibold text-text-main">{hl.title}</h3>
+            <p class="mt-1 text-xs text-text-muted leading-relaxed">{hl.description}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<!-- Standardized Brokerage Offer Modal -->
+<Modal
+  id="offer-dialog"
+  title={lang === 'zh' ? '提交经纪报价' : 'Submit Brokerage Offer'}
+  subtitle={domain.fullAddress}
+  size="sm"
+  dirtyGuard={true}
+  closeLabel={lang === 'zh' ? '关闭报价弹窗' : 'Close offer dialog'}
+>
+  <form id="offer-form" class="divide-y divide-border">
+    <div class="p-6 space-y-4">
+      <Alert variant="error" hidden id="offer-form-error" />
+      <input type="hidden" name="domainName" value={domain.fullAddress} />
+      <div>
+        <label for="offer-buyer-name" class="block text-xs font-medium text-text-muted mb-1">
+          {lang === 'zh' ? '联系人姓名' : 'Your Name'}
+        </label>
+        <input
+          id="offer-buyer-name"
+          name="buyerName"
+          required
+          value={user?.name || ''}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+      <div>
+        <label for="offer-buyer-email" class="block text-xs font-medium text-text-muted mb-1">
+          {lang === 'zh' ? '联系邮箱' : 'Email Address'}
+        </label>
+        <input
+          id="offer-buyer-email"
+          name="buyerEmail"
+          type="email"
+          required
+          value={user?.email || ''}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+      <div>
+        <label for="offer-amount" class="block text-xs font-medium text-text-muted mb-1">
+          {lang === 'zh' ? '意向报价 (USD)' : 'Offer Amount (USD)'}
+        </label>
+        <input
+          id="offer-amount"
+          name="offerAmount"
+          type="number"
+          min="1"
+          required
+          value={domain.salePrice > 0 ? domain.salePrice : 100}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+      <div>
+        <label for="offer-message" class="block text-xs font-medium text-text-muted mb-1">
+          {lang === 'zh' ? '用途与补充说明' : 'Intended Use / Message'}
+        </label>
+        <textarea
+          id="offer-message"
+          name="message"
+          rows="3"
+          placeholder={lang === 'zh' ? '例如：用于开源团队官网，期望本周完成交割。' : 'Briefly describe your project or timeline.'}
+          class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main focus:border-primary focus:outline-none"
+        ></textarea>
+      </div>
+    </div>
+
+    <div class="bg-background/60 px-6 py-3.5">
+      <FormActionBar
+        submitLabel={lang === 'zh' ? '提交报价' : 'Send Offer'}
+        cancelLabel={lang === 'zh' ? '取消' : 'Cancel'}
+        submitId="offer-submit-btn"
+        cancelAction="close-dialog"
+        borderTop={false}
+      />
+    </div>
+  </form>
+</Modal>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    closeModal,
+    hideInlineAlert,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const openBtn = document.getElementById('open-offer-modal-btn');
+  const dlg = document.getElementById('offer-dialog');
+  const form = document.getElementById('offer-form') as HTMLFormElement | null;
+  const submitBtn = document.getElementById('offer-submit-btn') as HTMLButtonElement | null;
+  const guard = attachFormGuard(form, { pageScope: false, resetToast: '' });
+
+  openBtn?.addEventListener('click', () => {
+    hideInlineAlert('offer-form-error');
+    guard?.commit();
+    openModal(dlg, { focusSelector: '#offer-buyer-name' });
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('offer-form-error');
+    setButtonLoading(submitBtn, true, '提交中...');
+    const fd = new FormData(form);
+    try {
+      await apiFetch('/api/inquiries', {
+        method: 'POST',
+        body: JSON.stringify({
+          domainName: String(fd.get('domainName') || ''),
+          buyerName: String(fd.get('buyerName') || ''),
+          buyerEmail: String(fd.get('buyerEmail') || ''),
+          offerAmount: Number(fd.get('offerAmount') || 0),
+          message: String(fd.get('message') || ''),
+        }),
+      });
+      form.reset();
+      guard?.commit();
+      await closeModal(dlg, { force: true });
+      showToast('报价已提交，管理员审核通过后将自动划转域名并通知您。', 'success');
+    } catch (err: any) {
+      showInlineAlert('offer-form-error', err?.message || '提交报价失败，请核对填写信息');
+      showToast(err?.message || '提交报价失败', 'error');
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
+  });
+</script>
