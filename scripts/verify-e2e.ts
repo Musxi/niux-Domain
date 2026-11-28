@@ -11,7 +11,7 @@ async function fetchHtml(route: string, token?: string): Promise<{ status: numbe
     Accept: 'text/html',
   };
   if (token) {
-    headers.Authorization = `Bearer niux_sess_${token}`;
+    headers['X-NIUX-Preview-Session'] = token;
   }
   const res = await fetch(`${BASE_URL}${route}`, { headers, redirect: 'manual' });
   const html = await res.text();
@@ -40,25 +40,56 @@ let userToken = '';
 let adminToken = '';
 
 // 1. Cookie-less preview authentication & tamper rejection
-test('Preview session auth issues valid tokens for user/admin and rejects tampered Bearer tokens', async () => {
+test('Preview session auth issues valid tokens for user/admin and rejects tampered preview tokens', async () => {
   userToken = await loginPreview('user');
   adminToken = await loginPreview('admin');
 
   const meRes = await fetch(`${BASE_URL}/api/auth/session`, {
-    headers: { Authorization: `Bearer niux_sess_${adminToken}` },
+    headers: { 'X-NIUX-Preview-Session': adminToken },
   });
   assert.equal(meRes.status, 200);
   const me = (await meRes.json()) as { user?: { role: string } };
   assert.equal(me.user?.role, 'admin');
 
-  // Tampered token must not gain admin access
+  // Verify /dashboard & /dashboard/geo render authenticated user shells via X-NIUX-Preview-Session
+  const dashRes = await fetchHtml('/dashboard', userToken);
+  assert.equal(dashRes.status, 200);
+  assert.ok(dashRes.html.includes('data-auth-user="u_mock_123"'), '/dashboard should hydrate authenticated user via X-NIUX-Preview-Session');
+
+  const geoRes = await fetchHtml('/dashboard/geo', userToken);
+  assert.equal(geoRes.status, 200);
+  assert.ok(geoRes.html.includes('data-auth-user="u_mock_123"'), '/dashboard/geo should hydrate authenticated user via X-NIUX-Preview-Session');
+
+  // Verify 100% native GET navigation with ?_niux_s= (no custom headers or cookies needed in iframe)
+  const nativeDash = await fetchHtml(`/dashboard?_niux_s=${encodeURIComponent(userToken)}`);
+  assert.equal(nativeDash.status, 200);
+  assert.ok(nativeDash.html.includes('data-auth-user="u_mock_123"'), 'Native GET /dashboard?_niux_s=... should render authenticated User Console');
+
+  const nativeGeo = await fetchHtml(`/dashboard/geo?_niux_s=${encodeURIComponent(userToken)}`);
+  assert.equal(nativeGeo.status, 200);
+  assert.ok(nativeGeo.html.includes('data-auth-user="u_mock_123"'), 'Native GET /dashboard/geo?_niux_s=... should render authenticated GEO Workbench');
+
+  const nativeAdminGeo = await fetchHtml(`/admin/geo?_niux_s=${encodeURIComponent(adminToken)}`);
+  assert.equal(nativeAdminGeo.status, 200);
+  assert.ok(nativeAdminGeo.html.includes('data-auth-user="u_admin_999"'), 'Native GET /admin/geo?_niux_s=... should render authenticated Admin GEO Console');
+
+  // Tampered token (header & query) must not gain admin access
   const tamperedRes = await fetch(`${BASE_URL}/admin/settings`, {
-    headers: { Authorization: `Bearer niux_sess_${adminToken.slice(0, -4)}AAAA` },
+    headers: { 'X-NIUX-Preview-Session': `${adminToken.slice(0, -4)}AAAA` },
     redirect: 'manual',
   });
   assert.ok(
     tamperedRes.status === 302 || tamperedRes.status === 401 || tamperedRes.status === 403,
-    `Tampered token on /admin/settings should be rejected, got ${tamperedRes.status}`
+    `Tampered header token on /admin/settings should be rejected, got ${tamperedRes.status}`
+  );
+
+  const tamperedQueryRes = await fetch(
+    `${BASE_URL}/admin/settings?_niux_s=${encodeURIComponent(`${adminToken.slice(0, -4)}AAAA`)}`,
+    { redirect: 'manual' }
+  );
+  assert.ok(
+    tamperedQueryRes.status === 302 || tamperedQueryRes.status === 401 || tamperedQueryRes.status === 403,
+    `Tampered query token on /admin/settings should be rejected, got ${tamperedQueryRes.status}`
   );
 });
 
@@ -283,11 +314,16 @@ test('Public GEO marketing, zero-cost guest check, authenticated /dashboard/geo 
   const wb = await fetchHtml('/dashboard/geo', userToken);
   assert.equal(wb.status, 200, `GET /dashboard/geo expected 200, got ${wb.status}`);
   assert.ok(wb.html.includes('data-geo-studio="true"'), '/dashboard/geo missing GeoStudioView root');
+  assert.ok(wb.html.includes('id="geo-project-manager"'), '/dashboard/geo missing Website Project Manager strip');
+  assert.ok(wb.html.includes('id="geo-add-project-dialog"'), '/dashboard/geo missing Add External Website modal');
   assert.ok(wb.html.includes('id="geo-radar-svg"'), '/dashboard/geo missing 5D radar chart');
   assert.ok(wb.html.includes('id="geo-trend-svg"'), '/dashboard/geo missing trend chart');
+  assert.ok(wb.html.includes('id="geo-dimension-diff-grid"'), '/dashboard/geo missing 5D diff bars & sparklines');
   assert.ok(wb.html.includes('id="geo-sim-checklist"'), '/dashboard/geo missing lift simulator');
+  assert.ok(wb.html.includes('id="geo-batch-bar"'), '/dashboard/geo missing sticky multi-select batch bar');
+  assert.ok(wb.html.includes('id="geo-opt-pipeline-panel"'), '/dashboard/geo missing visual optimization pipeline panel');
 
-  // Overview API returns wallet, config-driven costs, and seeded history
+  // Overview API returns wallet, config-driven costs, always-present internal DNS projects, and seeded history
   const ovRes = await fetch(`${BASE_URL}/api/geo/overview`, {
     headers: { Authorization: `Bearer niux_sess_${userToken}` },
   });
@@ -296,7 +332,68 @@ test('Public GEO marketing, zero-cost guest check, authenticated /dashboard/geo 
   assert.equal(ov.authenticated, true);
   assert.ok(ov.wallet && typeof ov.wallet.totalPoints === 'number');
   assert.ok(ov.geoConfig?.actionCosts?.liteAudit > 0);
+  assert.ok(Array.isArray(ov.projects), 'Expected unified projects list in /api/geo/overview');
+  assert.ok(
+    ov.projects.some((p: any) => p.domain === 'mycool.niux.com' && p.source === 'internal'),
+    'Expected owned internal DNS site mycool.niux.com to always exist in projects'
+  );
   const startPoints = ov.wallet.totalPoints;
+
+  // Website Project Management API: reject SSRF, add external site, protect internal DNS site, remove external site
+  const badProjRes = await fetch(`${BASE_URL}/api/geo/projects`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${userToken}`,
+    },
+    body: JSON.stringify({ targetUrl: 'http://127.0.0.1:8080' }),
+  });
+  assert.equal(badProjRes.status, 400, `SSRF external project expected 400, got ${badProjRes.status}`);
+
+  const addProjRes = await fetch(`${BASE_URL}/api/geo/projects`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${userToken}`,
+    },
+    body: JSON.stringify({ targetUrl: 'https://example.org', label: 'Example External Site' }),
+  });
+  assert.equal(addProjRes.status, 200, `Adding external project expected 200, got ${addProjRes.status}`);
+  const addProjData = (await addProjRes.json()) as any;
+  assert.ok(
+    addProjData.projects?.some((p: any) => p.domain === 'example.org' && p.source === 'external'),
+    'Newly added external site example.org should appear in projects list'
+  );
+
+  // Attempting to delete an always-present internal DNS domain must be refused with 400
+  const delInternalRes = await fetch(`${BASE_URL}/api/geo/projects`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${userToken}`,
+    },
+    body: JSON.stringify({ domain: 'mycool.niux.com' }),
+  });
+  assert.equal(delInternalRes.status, 400, `Deleting internal DNS project must be rejected with 400, got ${delInternalRes.status}`);
+
+  // Deleting the external site succeeds cleanly
+  const delExtRes = await fetch(`${BASE_URL}/api/geo/projects`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${userToken}`,
+    },
+    body: JSON.stringify({ domain: 'example.org' }),
+  });
+  assert.equal(delExtRes.status, 200, `Deleting external project expected 200, got ${delExtRes.status}`);
 
   // SSRF target must be rejected with 400 BEFORE deducting points
   const ssrfRes = await fetch(`${BASE_URL}/api/geo/audit`, {

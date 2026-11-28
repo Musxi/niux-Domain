@@ -507,8 +507,8 @@ export const DEFAULT_GEO_CONFIG: GeoServiceConfig = {
       allowDeepAudit: true,
       allowMonitoring: true,
       allowExport: true,
-      descriptionZh: '无限二级域名与站内边缘托管、每月 2,500 GEO 积分、全通道推送与专属优先技术支持',
-      descriptionEn: 'Unlimited subdomains & edge hosting, 2,500 GEO pts/mo, full push channels & dedicated priority SLA',
+      descriptionZh: '无限二级域名与站内边缘托管、每月 2,500 积分、全通道推送与专属优先技术支持',
+      descriptionEn: 'Unlimited subdomains & edge hosting, 2,500 pts/mo, full push channels & dedicated priority SLA',
     },
   },
   creditPacks: [

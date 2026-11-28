@@ -11,6 +11,7 @@ import type {
   GeoAuditSnapshot,
   GeoCreditLedgerEntry,
   GeoHostedAsset,
+  GeoProject,
   GeoPushLog,
   GeoTierId,
   GlobalDnsRecord,
@@ -65,6 +66,7 @@ interface MemoryStoreState {
   auditLogs: AuditLogEntry[];
   geoAudits: GeoAuditSnapshot[];
   geoHostedAssets: GeoHostedAsset[];
+  geoProjects: GeoProject[];
   geoPushLogs: GeoPushLog[];
   geoCreditLedger: GeoCreditLedgerEntry[];
 }
@@ -86,6 +88,7 @@ function getMemoryStore(): MemoryStoreState {
       auditLogs: structuredClone(SEED_AUDIT_LOGS),
       geoAudits: structuredClone(SEED_GEO_AUDITS),
       geoHostedAssets: structuredClone(SEED_GEO_HOSTED_ASSETS),
+      geoProjects: [],
       geoPushLogs: structuredClone(SEED_GEO_PUSH_LOGS),
       geoCreditLedger: structuredClone(SEED_GEO_CREDIT_LEDGER),
     };
@@ -2446,6 +2449,119 @@ export const ServerStore = {
     }
     const list = getMemoryStore().geoPushLogs;
     return (ownerId ? list.filter((l) => l.ownerId === ownerId) : list).slice(0, limit);
+  },
+
+  async getGeoProjects(env: CloudflareEnv, ownerId: string): Promise<GeoProject[]> {
+    if (!ownerId) return [];
+    if (env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          'SELECT id, owner_id, domain, target_url, label, created_at, updated_at FROM geo_projects WHERE owner_id = ? ORDER BY updated_at DESC'
+        )
+          .bind(ownerId)
+          .all<any>();
+        return (res.results || []).map((r) => ({
+          id: r.id,
+          ownerId: r.owner_id,
+          domain: String(r.domain || '').toLowerCase(),
+          targetUrl: r.target_url || `https://${r.domain}`,
+          label: r.label || '',
+          createdAt: r.created_at,
+          updatedAt: r.updated_at || r.created_at,
+        }));
+      } catch {
+        return [];
+      }
+    }
+    const mem = getMemoryStore();
+    if (!Array.isArray(mem.geoProjects)) mem.geoProjects = [];
+    return mem.geoProjects
+      .filter((p) => p.ownerId === ownerId)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  },
+
+  async upsertGeoProject(
+    env: CloudflareEnv,
+    ownerId: string,
+    input: { domain: string; targetUrl: string; label?: string }
+  ): Promise<GeoProject> {
+    const cleanDomain = (input.domain || '').trim().toLowerCase();
+    const cleanUrl = (input.targetUrl || `https://${cleanDomain}`).trim();
+    const cleanLabel = (input.label || '').trim().slice(0, 60);
+    const now = new Date().toISOString();
+
+    if (env.DB) {
+      const existing = await env.DB.prepare(
+        'SELECT id, created_at, label FROM geo_projects WHERE owner_id = ? AND domain = ?'
+      )
+        .bind(ownerId, cleanDomain)
+        .first<any>();
+      if (existing) {
+        const nextLabel = cleanLabel || existing.label || '';
+        await env.DB.prepare(
+          'UPDATE geo_projects SET target_url = ?, label = ?, updated_at = ? WHERE id = ?'
+        )
+          .bind(cleanUrl, nextLabel, now, existing.id)
+          .run();
+        return {
+          id: existing.id,
+          ownerId,
+          domain: cleanDomain,
+          targetUrl: cleanUrl,
+          label: nextLabel,
+          createdAt: existing.created_at,
+          updatedAt: now,
+        };
+      }
+      const id = `geo_prj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      await env.DB.prepare(
+        'INSERT INTO geo_projects (id, owner_id, domain, target_url, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+        .bind(id, ownerId, cleanDomain, cleanUrl, cleanLabel, now, now)
+        .run();
+      return { id, ownerId, domain: cleanDomain, targetUrl: cleanUrl, label: cleanLabel, createdAt: now, updatedAt: now };
+    }
+
+    const mem = getMemoryStore();
+    if (!Array.isArray(mem.geoProjects)) mem.geoProjects = [];
+    const existing = mem.geoProjects.find((p) => p.ownerId === ownerId && p.domain === cleanDomain);
+    if (existing) {
+      existing.targetUrl = cleanUrl;
+      if (cleanLabel) existing.label = cleanLabel;
+      existing.updatedAt = now;
+      return existing;
+    }
+    const created: GeoProject = {
+      id: `geo_prj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ownerId,
+      domain: cleanDomain,
+      targetUrl: cleanUrl,
+      label: cleanLabel,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mem.geoProjects.unshift(created);
+    return created;
+  },
+
+  async deleteGeoProject(env: CloudflareEnv, ownerId: string, domainOrId: string): Promise<boolean> {
+    const key = (domainOrId || '').trim().toLowerCase();
+    if (!key) return false;
+    if (env.DB) {
+      const res = await env.DB.prepare(
+        'DELETE FROM geo_projects WHERE owner_id = ? AND (LOWER(domain) = ? OR LOWER(id) = ?)'
+      )
+        .bind(ownerId, key, key)
+        .run();
+      return Number(res.meta?.changes || 0) > 0;
+    }
+    const mem = getMemoryStore();
+    if (!Array.isArray(mem.geoProjects)) mem.geoProjects = [];
+    const before = mem.geoProjects.length;
+    mem.geoProjects = mem.geoProjects.filter(
+      (p) => !(p.ownerId === ownerId && (p.domain.toLowerCase() === key || p.id.toLowerCase() === key))
+    );
+    return mem.geoProjects.length < before;
   },
 
   async getAllGeoCreditLedger(env: CloudflareEnv, limit = 120): Promise<GeoCreditLedgerEntry[]> {

@@ -669,6 +669,37 @@ export interface GeoDomainComparison {
   }>;
 }
 
+export interface GeoProject {
+  id: string;
+  ownerId: string;
+  domain: string;
+  targetUrl: string;
+  label: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UnifiedGeoProject {
+  domain: string;
+  targetUrl: string;
+  label: string;
+  source: 'internal' | 'external';
+  projectId?: string;
+  isOwnedNiuxDomain: boolean;
+  auditCount: number;
+  latestScore: number | null;
+  baselineScore: number | null;
+  scoreDelta: number;
+  geoScore: number | null;
+  seoScore: number | null;
+  grade: string | null;
+  readyEngines: number;
+  totalEngines: number;
+  hostedVersion: number;
+  lastAuditedAt: string | null;
+  createdAt?: string;
+}
+
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
 export interface ToastMessage {

@@ -1,7 +1,14 @@
 import { defineMiddleware } from 'astro:middleware';
 import { detectLangFromPath } from './lib/i18n';
 import { isRedirectSelfLoop } from './lib/server/cloudflare';
-import { isHttpsRequest, isPreviewAuthAllowed, resolveAllowedOrigin, resolveAuthenticatedUser, ServerValidators } from './lib/server/security';
+import {
+  createSessionCookieHeader,
+  isHttpsRequest,
+  isPreviewAuthAllowed,
+  resolveAllowedOrigin,
+  resolveAuthenticatedUser,
+  ServerValidators,
+} from './lib/server/security';
 import { ServerStore } from './lib/server/store';
 
 function resolvePublicOrigin(request: Request, url: URL, env: CloudflareEnv): string {
@@ -70,7 +77,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (request.method === 'OPTIONS') {
     const headers: Record<string, string> = {
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-NIUX-Preview-Session',
       'Access-Control-Max-Age': '86400',
       Vary: 'Origin',
     };
@@ -203,6 +210,14 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (contentType.includes('text/html')) {
     wrapped.headers.set('Cache-Control', 'private, no-store, max-age=0');
     wrapped.headers.set('Vary', 'Cookie, Origin');
+    if (isPreviewAuthAllowed(env) && locals.user && url.searchParams.has('_niux_s')) {
+      try {
+        const cookie = await createSessionCookieHeader(locals.user, env, request);
+        wrapped.headers.append('Set-Cookie', cookie);
+      } catch {
+        // ignore cookie header issues
+      }
+    }
   }
   wrapped.headers.set('X-Content-Type-Options', 'nosniff');
   wrapped.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');

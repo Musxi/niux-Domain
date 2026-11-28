@@ -11,38 +11,187 @@ import {
 export { downloadCsv, type CsvColumn, type ToastType };
 
 const PREVIEW_TOKEN_KEY = 'niux_preview_session';
+const PREVIEW_NAV_MODE_KEY = 'niux_preview_nav_mode';
+const WINDOW_NAME_PREFIX = '__NIUX_PREVIEW__:';
 let memoryPreviewToken: string | null = null;
+let memoryPreviewNavMode: boolean | null = null;
 
-function getPreviewSessionToken(): string | null {
-  if (memoryPreviewToken) return memoryPreviewToken;
+function readWindowNamePreview(): { token?: string; nav?: boolean } | null {
   try {
-    const stored = sessionStorage.getItem(PREVIEW_TOKEN_KEY);
-    if (stored) {
-      memoryPreviewToken = stored;
-      return stored;
+    if (typeof window !== 'undefined' && typeof window.name === 'string' && window.name.startsWith(WINDOW_NAME_PREFIX)) {
+      return JSON.parse(window.name.slice(WINDOW_NAME_PREFIX.length)) as { token?: string; nav?: boolean };
     }
   } catch {
-    // sessionStorage may be blocked in ultra-strict sandboxes; memory fallback still works
+    // ignore
   }
   return null;
 }
 
-function setPreviewSessionToken(token: string): void {
+function writeWindowNamePreview(token: string | null, nav: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (!token) {
+      if (typeof window.name === 'string' && window.name.startsWith(WINDOW_NAME_PREFIX)) {
+        window.name = '';
+      }
+      return;
+    }
+    window.name = `${WINDOW_NAME_PREFIX}${JSON.stringify({ token, nav })}`;
+  } catch {
+    // ignore
+  }
+}
+
+function getPreviewSessionToken(): string | null {
+  if (memoryPreviewToken) return memoryPreviewToken;
+  try {
+    const fromSession = sessionStorage.getItem(PREVIEW_TOKEN_KEY);
+    if (fromSession) {
+      memoryPreviewToken = fromSession;
+      return fromSession;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const fromLocal = localStorage.getItem(PREVIEW_TOKEN_KEY);
+    if (fromLocal) {
+      memoryPreviewToken = fromLocal;
+      return fromLocal;
+    }
+  } catch {
+    // ignore
+  }
+  const fromWin = readWindowNamePreview();
+  if (fromWin?.token) {
+    memoryPreviewToken = fromWin.token;
+    return fromWin.token;
+  }
+  return null;
+}
+
+function setPreviewSessionToken(token: string, useInPlaceNav?: boolean): void {
   memoryPreviewToken = token;
+  const navFlag = typeof useInPlaceNav === 'boolean' ? useInPlaceNav : isPreviewNavMode();
   try {
     sessionStorage.setItem(PREVIEW_TOKEN_KEY, token);
   } catch {
     // ignore
   }
+  try {
+    localStorage.setItem(PREVIEW_TOKEN_KEY, token);
+  } catch {
+    // ignore
+  }
+  if (typeof useInPlaceNav === 'boolean') {
+    setPreviewNavMode(useInPlaceNav);
+  }
+  writeWindowNamePreview(token, navFlag);
+}
+
+function setPreviewNavMode(enabled: boolean): void {
+  memoryPreviewNavMode = enabled;
+  try {
+    sessionStorage.setItem(PREVIEW_NAV_MODE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(PREVIEW_NAV_MODE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+  if (memoryPreviewToken) {
+    writeWindowNamePreview(memoryPreviewToken, enabled);
+  }
+}
+
+function isPreviewNavMode(): boolean {
+  if (memoryPreviewNavMode !== null) return memoryPreviewNavMode;
+  try {
+    const v = sessionStorage.getItem(PREVIEW_NAV_MODE_KEY) ?? localStorage.getItem(PREVIEW_NAV_MODE_KEY);
+    if (v === '1') {
+      memoryPreviewNavMode = true;
+      return true;
+    }
+    if (v === '0') {
+      memoryPreviewNavMode = false;
+      return false;
+    }
+  } catch {
+    // ignore
+  }
+  const fromWin = readWindowNamePreview();
+  if (typeof fromWin?.nav === 'boolean') {
+    memoryPreviewNavMode = fromWin.nav;
+    return fromWin.nav;
+  }
+  return Boolean(getPreviewSessionToken());
 }
 
 function clearPreviewSessionToken(): void {
   memoryPreviewToken = null;
+  memoryPreviewNavMode = null;
   try {
     sessionStorage.removeItem(PREVIEW_TOKEN_KEY);
+    sessionStorage.removeItem(PREVIEW_NAV_MODE_KEY);
   } catch {
     // ignore
   }
+  try {
+    localStorage.removeItem(PREVIEW_TOKEN_KEY);
+    localStorage.removeItem(PREVIEW_NAV_MODE_KEY);
+  } catch {
+    // ignore
+  }
+  writeWindowNamePreview(null, false);
+}
+
+function isNavigableSameOriginHtmlUrl(url: URL): boolean {
+  if (url.origin !== window.location.origin) return false;
+  const p = url.pathname;
+  if (p.endsWith('.xml') || p.endsWith('.txt') || p.endsWith('.json') || p.startsWith('/api/')) {
+    return false;
+  }
+  return true;
+}
+
+function buildPreviewUrl(rawUrl: string, forceToken?: string): string {
+  const token = forceToken || (isPreviewNavMode() ? getPreviewSessionToken() : null);
+  if (!token) return rawUrl;
+  try {
+    const u = new URL(rawUrl, window.location.origin);
+    if (!isNavigableSameOriginHtmlUrl(u)) return rawUrl;
+    u.searchParams.set('_niux_s', token);
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function decorateAnchorElement(link: HTMLAnchorElement): void {
+  const token = getPreviewSessionToken();
+  if (!token || !isPreviewNavMode()) return;
+  if (link.hasAttribute('download') || link.target === '_blank') return;
+  const rawHref = link.getAttribute('href') || '';
+  if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) {
+    return;
+  }
+  try {
+    const u = new URL(link.href, window.location.origin);
+    if (!isNavigableSameOriginHtmlUrl(u)) return;
+    if (u.searchParams.get('_niux_s') !== token) {
+      u.searchParams.set('_niux_s', token);
+      link.setAttribute('href', `${u.pathname}${u.search}${u.hash}`);
+    }
+  } catch {
+    // ignore invalid href
+  }
+}
+
+function decorateAllPreviewLinks(): void {
+  if (!getPreviewSessionToken() || !isPreviewNavMode()) return;
+  document.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => decorateAnchorElement(a));
 }
 
 export function escapeHtml(raw: unknown): string {
@@ -64,14 +213,29 @@ export async function apiFetch<T = any>(
   if (fetchOptions.body && !headers.has('Content-Type') && typeof fetchOptions.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
-  if (!skipPreviewAuth && !headers.has('Authorization')) {
+
+  let effectiveUrl = url;
+  if (!skipPreviewAuth) {
     const previewToken = getPreviewSessionToken();
     if (previewToken) {
-      headers.set('Authorization', `Bearer niux_sess_${previewToken}`);
+      if (!headers.has('X-NIUX-Preview-Session')) {
+        headers.set('X-NIUX-Preview-Session', previewToken);
+      }
+      if (isPreviewNavMode()) {
+        try {
+          const parsed = new URL(url, window.location.origin);
+          if (parsed.origin === window.location.origin && !parsed.searchParams.has('_niux_s')) {
+            parsed.searchParams.set('_niux_s', previewToken);
+            effectiveUrl = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(effectiveUrl, {
     credentials: 'include',
     cache: 'no-store',
     ...fetchOptions,
@@ -599,33 +763,8 @@ export function dismissToast(id: string): void {
 }
 
 /* =========================================================================
- * In-Place Preview SSR Navigation (when iframe blocks third-party cookies)
+ * Native Browser Navigation (Preview Cookie-less Safe)
  * ========================================================================= */
-
-let navCounter = 0;
-
-function isNonExecutableDataScript(scriptEl: HTMLScriptElement): boolean {
-  const type = (scriptEl.getAttribute('type') || '').trim().toLowerCase();
-  return type === 'application/json' || type === 'application/ld+json';
-}
-
-function isSkippedGlobalScriptSrc(src: string): boolean {
-  return (
-    src.includes('/@vite/client') ||
-    src.includes('index.css') ||
-    src.includes('BaseLayout.astro') ||
-    src.includes('AdminLayout.astro') ||
-    src.includes('UserLayout.astro')
-  );
-}
-
-function buildCacheBustedScriptSrc(src: string, bust: string): string {
-  const langMatch = src.match(/([?&])(lang\.[a-z0-9]+)$/i);
-  if (langMatch && langMatch.index !== undefined) {
-    return `${src.slice(0, langMatch.index)}${langMatch[1]}${bust}&${langMatch[2]}`;
-  }
-  return `${src}${src.includes('?') ? '&' : '?'}${bust}`;
-}
 
 export async function navigateWithPreviewSession(
   targetUrl: string,
@@ -635,128 +774,38 @@ export async function navigateWithPreviewSession(
     isHydration?: boolean;
     pushHistory?: boolean;
     skipDirtyCheck?: boolean;
+    forceReload?: boolean;
   } = {}
 ): Promise<boolean> {
-  if (!opts.isHydration && !opts.skipDirtyCheck) {
+  if (!opts.isHydration && !opts.skipDirtyCheck && !opts.forceReload) {
     const canLeave = await confirmDiscardIfDirty();
     if (!canLeave) return false;
   }
 
+  clearPageFormGuards();
+
   const token = getPreviewSessionToken();
-  if (!token) {
-    if (opts.replace) {
-      window.location.replace(targetUrl);
-    } else {
-      window.location.href = targetUrl;
-    }
-    return false;
-  }
+  const nextUrl = buildPreviewUrl(targetUrl, opts.isHydration && token ? token : undefined);
 
   try {
-    const res = await fetch(targetUrl, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers: {
-        Accept: 'text/html',
-        Authorization: `Bearer niux_sess_${token}`,
-        'X-Requested-With': 'fetch',
-      },
-    });
+    const parsedTarget = new URL(nextUrl, window.location.origin);
+    const parsedCurrent = new URL(window.location.href);
+    const isSameExactHref = parsedTarget.href === parsedCurrent.href;
 
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('text/html')) {
-      window.location.href = targetUrl;
-      return false;
+    if (isSameExactHref) {
+      window.location.reload();
+      return true;
     }
 
-    const html = await res.text();
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    if (!doc.body) return false;
-
-    const authedUserId = doc.body.getAttribute('data-auth-user') || '';
-    if (opts.isHydration && !authedUserId) {
-      clearPreviewSessionToken();
-      return false;
+    if (opts.replace || opts.isHydration) {
+      window.location.replace(parsedTarget.href);
+    } else {
+      window.location.assign(parsedTarget.href);
     }
-
-    clearPageFormGuards();
-    modalMachine.clear();
-    modalReturnFocus.clear();
-
-    const headExternalScripts = Array.from(doc.head?.querySelectorAll('script[src]') || []).filter(
-      (s) => !isNonExecutableDataScript(s as HTMLScriptElement)
-    ) as HTMLScriptElement[];
-    const bodyExecScripts = Array.from(doc.body.querySelectorAll('script')).filter(
-      (s) => !isNonExecutableDataScript(s as HTMLScriptElement)
-    ) as HTMLScriptElement[];
-    bodyExecScripts.forEach((s) => s.remove());
-
-    document.title = doc.title;
-    if (doc.documentElement.lang) {
-      document.documentElement.lang = doc.documentElement.lang;
-    }
-    document.body.className = doc.body.className;
-    document.body.setAttribute('data-auth-user', authedUserId);
-    document.body.innerHTML = doc.body.innerHTML;
-    document.body.style.overflow = '';
-
-    // Re-render any active toasts into the freshly swapped toast stack
-    renderToastStack(toastQueue.getItems());
-
-    const finalUrl = res.url || targetUrl;
-    if (opts.pushHistory !== false) {
-      try {
-        const u = new URL(finalUrl, window.location.origin);
-        const rel = `${u.pathname}${u.search}${u.hash}`;
-        if (opts.replace) {
-          window.history.replaceState({ niuxPreviewNav: true }, '', rel);
-        } else {
-          window.history.pushState({ niuxPreviewNav: true }, '', rel);
-        }
-      } catch {
-        // ignore history errors
-      }
-    }
-
-    syncThemeIcons();
-    if (!opts.keepScroll) {
-      window.scrollTo(0, 0);
-    }
-
-    navCounter += 1;
-    const bust = `_niux=${Date.now()}_${navCounter}`;
-    const seenSrcs = new Set<string>();
-    const scriptsToRun = [...headExternalScripts, ...bodyExecScripts];
-    for (const oldScript of scriptsToRun) {
-      const type = oldScript.getAttribute('type') || '';
-      const src = oldScript.getAttribute('src');
-      if (src) {
-        if (isSkippedGlobalScriptSrc(src) || seenSrcs.has(src)) {
-          continue;
-        }
-        seenSrcs.add(src);
-        const nextScript = document.createElement('script');
-        for (const attr of Array.from(oldScript.attributes)) {
-          if (attr.name === 'src') continue;
-          nextScript.setAttribute(attr.name, attr.value);
-        }
-        nextScript.src = buildCacheBustedScriptSrc(src, bust);
-        document.body.appendChild(nextScript);
-      } else if (oldScript.textContent?.trim()) {
-        const nextScript = document.createElement('script');
-        for (const attr of Array.from(oldScript.attributes)) {
-          nextScript.setAttribute(attr.name, attr.value);
-        }
-        if (type) nextScript.type = type;
-        nextScript.textContent = oldScript.textContent;
-        document.body.appendChild(nextScript);
-      }
-    }
-
     return true;
   } catch {
-    return false;
+    window.location.href = targetUrl;
+    return true;
   }
 }
 
@@ -914,7 +963,13 @@ export async function signInAs(
           : '登录成功';
 
     if (cookieAccepted) {
-      clearPreviewSessionToken();
+      // Keep previewToken as a safety fallback if an iframe drops cookies on top-level navigation,
+      // while leaving native cookie navigation active (useInPlaceNav = false).
+      if (res?.previewToken) {
+        setPreviewSessionToken(res.previewToken, false);
+      } else {
+        clearPreviewSessionToken();
+      }
       pendingAuthRedirect = undefined;
       await closeModal(dlg, { force: true });
       showToast(roleLabel, 'success');
@@ -927,18 +982,13 @@ export async function signInAs(
     }
 
     if (res?.previewToken) {
-      setPreviewSessionToken(res.previewToken);
+      setPreviewSessionToken(res.previewToken, true);
       pendingAuthRedirect = undefined;
       await closeModal(dlg, { force: true });
-      const ok = await navigateWithPreviewSession(effectiveRedirect || window.location.href, {
-        replace: !effectiveRedirect,
-        keepScroll: !effectiveRedirect,
-        skipDirtyCheck: true,
-      });
-      if (ok) {
-        showToast(roleLabel, 'success');
-        return;
-      }
+      showToast(roleLabel, 'success');
+      const target = buildPreviewUrl(effectiveRedirect || window.location.href, res.previewToken);
+      window.location.replace(target);
+      return;
     }
 
     setAuthDialogBusy(false);
@@ -1308,16 +1358,49 @@ export function initGlobalUi(): void {
 
   syncThemeIcons();
 
+  // Reconcile preview session query param (_niux_s) & cookie-less hydration cleanly
   const currentAuthUser = document.body?.getAttribute('data-auth-user') || '';
-  if (!currentAuthUser && getPreviewSessionToken()) {
-    void navigateWithPreviewSession(window.location.href, {
-      replace: true,
-      keepScroll: true,
-      isHydration: true,
-      pushHistory: false,
-      skipDirtyCheck: true,
-    });
+  try {
+    const currentUrl = new URL(window.location.href);
+    const urlPreviewToken = currentUrl.searchParams.get('_niux_s')?.trim() || '';
+    if (urlPreviewToken) {
+      if (currentAuthUser) {
+        setPreviewSessionToken(urlPreviewToken, true);
+      } else {
+        // Server rejected _niux_s (expired/invalid) — clear to prevent any redirect loop
+        clearPreviewSessionToken();
+      }
+      currentUrl.searchParams.delete('_niux_s');
+      const cleanRel = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+      try {
+        window.history.replaceState(null, '', cleanRel);
+      } catch {
+        // ignore history errors
+      }
+    } else if (!currentAuthUser && getPreviewSessionToken()) {
+      const storedToken = getPreviewSessionToken()!;
+      setPreviewNavMode(true);
+      const nextUrl = buildPreviewUrl(window.location.href, storedToken);
+      if (nextUrl !== window.location.href) {
+        window.location.replace(nextUrl);
+        return;
+      }
+    }
+  } catch {
+    // ignore URL parsing errors
   }
+
+  // Decorate links passively for cookie-less preview iframes (never calls e.preventDefault on menus)
+  decorateAllPreviewLinks();
+  const ensureLinkDecorated = (e: Event) => {
+    if (!getPreviewSessionToken() || !isPreviewNavMode()) return;
+    const raw = e.target;
+    const el = raw instanceof Element ? raw : raw instanceof Node ? raw.parentElement : null;
+    const link = el?.closest('a[href]') as HTMLAnchorElement | null;
+    if (link) decorateAnchorElement(link);
+  };
+  document.addEventListener('pointerdown', ensureLinkDecorated, { passive: true, capture: true });
+  document.addEventListener('focusin', ensureLinkDecorated, { passive: true, capture: true });
 
   // Warn before native browser reload/unload if there are unsaved page edits
   window.addEventListener('beforeunload', (e) => {
@@ -1327,9 +1410,12 @@ export function initGlobalUi(): void {
     }
   });
 
-  // Fully delegated click handling (survives in-place SSR swaps cleanly)
+  // Fully delegated click handling
   document.addEventListener('click', (e) => {
-    const target = e.target as HTMLElement | null;
+    const rawTarget = e.target;
+    const target = (
+      rawTarget instanceof Element ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null
+    ) as HTMLElement | null;
     if (!target) return;
 
     // 0. Toast manual close button
@@ -1354,6 +1440,9 @@ export function initGlobalUi(): void {
     if (menuBtn && menuPanel) {
       e.stopPropagation();
       menuPanel.classList.toggle('hidden');
+      if (!menuPanel.classList.contains('hidden')) {
+        decorateAllPreviewLinks();
+      }
       return;
     }
     if (menuPanel && !menuPanel.classList.contains('hidden') && !target.closest('#niux-user-menu-panel')) {
@@ -1363,7 +1452,12 @@ export function initGlobalUi(): void {
     // 2. Mobile nav drawer toggle
     if (target.closest('#niux-mobile-nav-btn')) {
       const mobilePanel = document.getElementById('niux-mobile-nav-panel');
-      if (mobilePanel) mobilePanel.classList.toggle('hidden');
+      if (mobilePanel) {
+        mobilePanel.classList.toggle('hidden');
+        if (!mobilePanel.classList.contains('hidden')) {
+          decorateAllPreviewLinks();
+        }
+      }
       return;
     }
 
@@ -1422,7 +1516,7 @@ export function initGlobalUi(): void {
       return;
     }
 
-    // 7. Intercept same-origin links for preview-mode in-place navigation OR dirty-page protection
+    // 7. Native link navigation: passively ensure preview token & ONLY intercept if unsaved form edits exist
     const link = target.closest('a[href]') as HTMLAnchorElement | null;
     if (
       link &&
@@ -1434,34 +1528,22 @@ export function initGlobalUi(): void {
       !e.altKey &&
       (e as MouseEvent).button === 0
     ) {
+      decorateAnchorElement(link);
       const rawHref = link.getAttribute('href') || '';
       if (!rawHref.startsWith('#') && !rawHref.startsWith('mailto:') && !rawHref.startsWith('tel:')) {
         try {
           const url = new URL(link.href, window.location.origin);
-          const isStaticDoc =
-            url.pathname.endsWith('.xml') ||
-            url.pathname.endsWith('.txt') ||
-            url.pathname.endsWith('.json') ||
-            url.pathname.startsWith('/api/');
+          if (isNavigableSameOriginHtmlUrl(url)) {
+            if (menuPanel) menuPanel.classList.add('hidden');
+            const mobilePanel = document.getElementById('niux-mobile-nav-panel');
+            if (mobilePanel) mobilePanel.classList.add('hidden');
 
-          if (url.origin === window.location.origin && !isStaticDoc) {
-            if (getPreviewSessionToken()) {
-              e.preventDefault();
-              void (async () => {
-                const canLeave = await confirmDiscardIfDirty();
-                if (!canLeave) return;
-                await closeModal(document.getElementById('niux-domain-search-dialog'), { force: true });
-                await closeModal(document.getElementById('niux-auth-dialog'), { force: true });
-                await navigateWithPreviewSession(url.href, { skipDirtyCheck: true });
-              })();
-              return;
-            }
             if (hasUnsavedChanges()) {
               e.preventDefault();
               void (async () => {
                 const canLeave = await confirmDiscardIfDirty();
                 if (canLeave) {
-                  window.location.href = url.href;
+                  window.location.assign(buildPreviewUrl(url.href));
                 }
               })();
             }
@@ -1495,13 +1577,6 @@ export function initGlobalUi(): void {
       const input = document.getElementById('niux-modal-prefix-input') as HTMLInputElement | null;
       const select = document.getElementById('niux-modal-suffix-select') as HTMLSelectElement | null;
       void runModalDomainLookup(input?.value || '', select?.value);
-    }
-  });
-
-  // Browser back/forward navigation support when preview iframe session is active
-  window.addEventListener('popstate', () => {
-    if (getPreviewSessionToken()) {
-      void navigateWithPreviewSession(window.location.href, { pushHistory: false, keepScroll: false });
     }
   });
 

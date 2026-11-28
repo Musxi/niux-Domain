@@ -1209,6 +1209,7 @@ export interface ComputedTrendGeometry {
     geoScore: number;
     seoScore: number;
     dateLabel: string;
+    timeLabel: string;
     createdAt: string;
   }>;
   milestones: Array<{
@@ -1251,9 +1252,13 @@ export function computeMultiSeriesTrend(
 
   const points = sorted.map((a, idx) => {
     const d = new Date(a.createdAt);
+    const pad = (n: number) => String(n).padStart(2, '0');
     const dateLabel = Number.isNaN(d.getTime())
       ? a.createdAt.slice(5, 10)
-      : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+      : `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+    const timeLabel = Number.isNaN(d.getTime())
+      ? a.createdAt.slice(5, 16).replace('T', ' ')
+      : `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     return {
       auditId: a.id,
       x: xForIndex(idx),
@@ -1264,6 +1269,7 @@ export function computeMultiSeriesTrend(
       geoScore: a.geoScore,
       seoScore: a.seoScore,
       dateLabel,
+      timeLabel,
       createdAt: a.createdAt,
     };
   });
@@ -1311,3 +1317,60 @@ export function computeMultiSeriesTrend(
     milestones: mappedMilestones,
   };
 }
+
+export interface ComputedDimensionSparkline {
+  path: string;
+  areaPath: string;
+  points: Array<{ auditId: string; x: number; y: number; value: number; timeLabel: string }>;
+}
+
+/**
+ * Pure SVG per-dimension Sparkline geometry across historical audits (safe for 0, 1, or N audits).
+ */
+export function computeDimensionSparklines(
+  audits: Array<Pick<GeoAuditSnapshot, 'id' | 'dimensionScores' | 'createdAt'>>,
+  width = 132,
+  height = 30
+): Record<GeoDimensionKey, ComputedDimensionSparkline> {
+  const sorted = [...audits].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+  const padX = 5;
+  const padY = 4;
+  const plotW = Math.max(20, width - padX * 2);
+  const plotH = Math.max(10, height - padY * 2);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+
+  const result = {} as Record<GeoDimensionKey, ComputedDimensionSparkline>;
+
+  for (const dim of GEO_DIMENSION_REGISTRY) {
+    if (sorted.length === 0) {
+      result[dim.key] = { path: '', areaPath: '', points: [] };
+      continue;
+    }
+
+    const pts = sorted.map((a, idx) => {
+      const val = Math.min(100, Math.max(0, Number(a.dimensionScores?.[dim.key]) || 0));
+      const x =
+        sorted.length === 1
+          ? Number((padX + plotW / 2).toFixed(2))
+          : Number((padX + (idx / (sorted.length - 1)) * plotW).toFixed(2));
+      const y = Number((padY + plotH - (val / 100) * plotH).toFixed(2));
+      const d = new Date(a.createdAt);
+      const timeLabel = Number.isNaN(d.getTime())
+        ? a.createdAt.slice(5, 16).replace('T', ' ')
+        : `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      return { auditId: a.id, x, y, value: val, timeLabel };
+    });
+
+    const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+    const baseY = Number((padY + plotH).toFixed(2));
+    const areaPath =
+      pts.length > 1 ? `${path} L ${pts[pts.length - 1].x} ${baseY} L ${pts[0].x} ${baseY} Z` : '';
+
+    result[dim.key] = { path, areaPath, points: pts };
+  }
+
+  return result;
+}
+

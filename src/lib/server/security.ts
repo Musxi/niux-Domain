@@ -3,12 +3,15 @@ import type { Role, SystemConfig, User, UserPlan } from '../../types';
 
 const SESSION_COOKIE_NAME = 'niux_session';
 
-// Lazily initialized ephemeral fallback secret when SESSION_SECRET env var is unset.
-// Stored on globalThis so Vite/Astro dev SSR module reloads do not invalidate active sessions.
+// Stable fallback secret in preview/local dev mode (when SESSION_SECRET is unset & no remote D1 bound)
+// so dev server restarts never invalidate active preview logins; strict random fallback in production.
 const GLOBAL_SECRET_KEY = '__niuxEphemeralSessionSecret';
 function getSessionSecret(env: CloudflareEnv): string {
   if (env.SESSION_SECRET && env.SESSION_SECRET.trim().length >= 16) {
     return env.SESSION_SECRET.trim();
+  }
+  if (isPreviewAuthAllowed(env)) {
+    return 'niux-preview-local-session-secret-v1-ephemeral-dev-only';
   }
   const g = globalThis as Record<string, unknown>;
   if (typeof g[GLOBAL_SECRET_KEY] !== 'string' || !(g[GLOBAL_SECRET_KEY] as string).length) {
@@ -177,6 +180,17 @@ export function verifyMutationOrigin(request: Request, env: CloudflareEnv): bool
   if (request.headers.get('Authorization')?.startsWith('Bearer ')) {
     return true;
   }
+  if (isPreviewAuthAllowed(env)) {
+    if (request.headers.get('X-NIUX-Preview-Session')?.trim()) {
+      return true;
+    }
+    try {
+      const previewQuery = new URL(request.url).searchParams.get('_niux_s')?.trim();
+      if (previewQuery) return true;
+    } catch {
+      // ignore invalid URL
+    }
+  }
   const xrw = request.headers.get('X-Requested-With');
   const origin = request.headers.get('Origin');
   if (origin) {
@@ -317,6 +331,33 @@ function parseCookieMap(cookieHeader: string | null): Record<string, string> {
 }
 
 export async function resolveAuthenticatedUser(request: Request, env: CloudflareEnv): Promise<User | null> {
+  // 0. Check preview-only signed token via dedicated header OR query param (immune to proxy header stripping & iframe cookie blocking)
+  if (isPreviewAuthAllowed(env)) {
+    const previewHeader = request.headers.get('X-NIUX-Preview-Session')?.trim();
+    if (previewHeader) {
+      const raw = previewHeader.startsWith('niux_sess_')
+        ? previewHeader.slice('niux_sess_'.length)
+        : previewHeader;
+      const verified = await verifySignedSessionToken(raw, env);
+      if (verified) return verified;
+      return null;
+    }
+
+    try {
+      const previewQuery = new URL(request.url).searchParams.get('_niux_s')?.trim();
+      if (previewQuery) {
+        const raw = previewQuery.startsWith('niux_sess_')
+          ? previewQuery.slice('niux_sess_'.length)
+          : previewQuery;
+        const verified = await verifySignedSessionToken(raw, env);
+        if (verified) return verified;
+        return null;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
   // 1. Check Authorization: Bearer token (preview signed session token, Logto OIDC, or explicit dev mock)
   const authHeader = request.headers.get('Authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {

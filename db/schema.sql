@@ -285,3 +285,18 @@ CREATE TABLE IF NOT EXISTS geo_credit_ledger (
 
 CREATE INDEX IF NOT EXISTS idx_geo_ledger_user ON geo_credit_ledger(user_id, created_at DESC);
 
+-- 15. User Managed External GEO Website Projects (Internal DNS domains sync automatically)
+CREATE TABLE IF NOT EXISTS geo_projects (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  target_url TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(owner_id, domain)
+);
+
+CREATE INDEX IF NOT EXISTS idx_geo_projects_owner ON geo_projects(owner_id, updated_at DESC);
+
+

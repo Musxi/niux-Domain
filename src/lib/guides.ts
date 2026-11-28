@@ -46,14 +46,14 @@ export const PLATFORM_FAQS: Record<Language, GuideFaq[]> = {
   zh: [
     {
       q: '免费基础版、专业版与企业旗舰版包含哪些融合权益？',
-      a: 'NIUX 采用三档融合会员制：免费基础版（¥0/月）含 1 个永久二级域名、边缘 302 跳转、GEO 免费基础体检及每月免费领取积分；专业版（¥39/月）升级至 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 GEO 积分/月、5 个域名站内边缘托管及 IndexNow + 百度双通道推送；企业旗舰版（¥199/月）提供不限域名与托管配额、2,500 GEO 积分/月及专属优先支持。',
+      a: 'NIUX 采用三档融合会员制：免费基础版（¥0/月）含 1 个永久二级域名、边缘 302 跳转、GEO 免费基础体检及每月免费领取积分；专业版（¥39/月）升级至 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 积分/月、5 个域名站内边缘托管及 IndexNow + 百度双通道推送；企业旗舰版（¥199/月）提供不限域名与托管配额、2,500 积分/月及专属优先支持。',
     },
     {
       q: '什么是 GEO（生成式引擎优化），它和传统 SEO 有什么区别？',
       a: '传统 SEO 聚焦网页关键词与外链在搜索列表中的点击排名；GEO（Generative Engine Optimization）则优化网站对 ChatGPT、Perplexity、Google AI Overviews、DeepSeek、豆包、Kimi 等国内外 AI 引擎的可抓取性、实体结构（JSON-LD）与权威语料（/llms.txt），直接提升品牌在 AI 回答中的引用率与推荐顺位。',
     },
     {
-      q: 'GEO 积分的双池扣减机制是如何计算的？永久加油包会过期吗？',
+      q: '平台积分的双池扣减机制是如何计算的？永久加油包会过期吗？',
       a: '账户采用「优先消耗月度免费/订阅积分池，不足时自动从永久积分池补扣」的双池机制。未登录访客免费体验仅做基础静态检测（零消耗）；登录用户可在控制台查看每笔积分消耗明细。按需购入的永久积分加油包永不过期，跨月累计保留。',
     },
     {
@@ -72,14 +72,14 @@ export const PLATFORM_FAQS: Record<Language, GuideFaq[]> = {
   en: [
     {
       q: 'What is included in the unified Starter Free, Pro, and Enterprise plans?',
-      a: 'NIUX combines Domain DNS and GEO optimization into 3 plans: Starter Free ($0/mo) includes 1 free subdomain, Edge 302 Redirect, free baseline GEO checks, and monthly free credits; Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 GEO pts/mo, 5 edge-hosted GEO domains, and IndexNow + Baidu push; Enterprise ($39/mo) provides unlimited domains and hosting, 2,500 GEO pts/mo, and priority SLA.',
+      a: 'NIUX combines Domain DNS and GEO optimization into 3 plans: Starter Free ($0/mo) includes 1 free subdomain, Edge 302 Redirect, free baseline GEO checks, and monthly free credits; Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 pts/mo, 5 edge-hosted GEO domains, and IndexNow + Baidu push; Enterprise ($39/mo) provides unlimited domains and hosting, 2,500 pts/mo, and priority SLA.',
     },
     {
       q: 'What is GEO (Generative Engine Optimization) vs traditional SEO?',
       a: 'Traditional SEO optimizes ranked blue links; GEO optimizes machine readability, entity markup (JSON-LD), crawler accessibility, and clean corpora (/llms.txt) so global and China AI engines—including ChatGPT, Perplexity, Google AI Overviews, DeepSeek, Doubao, and Kimi—accurately cite and recommend your site.',
     },
     {
-      q: 'How do dual-pool GEO points work, and do credit packs expire?',
+      q: 'How do dual-pool platform points work, and do credit packs expire?',
       a: 'Monthly free or subscription points are always consumed first, falling back to your permanent pool only when needed. Unauthenticated guest checks run zero-cost baseline inspection; logged-in users see full ledger records. Pay-as-you-go permanent credit packs never expire.',
     },
     {
@@ -238,12 +238,12 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 4,
       updatedAt: '2026-11-27',
       title: '免费 / 专业 / 企业三档融合会员与双池积分计费规则详解',
-      summary: '一文读懂 NIUX 融合域名配额、DNS 记录权限、GEO 月度积分、按需永久加油包及中英文双币种定价（¥ CNY / $ USD）机制。',
+      summary: '一文读懂 NIUX 融合域名配额、DNS 记录权限、月度账户积分、按需永久加油包及中英文双币种定价（¥ CNY / $ USD）机制。',
       targetAudience: '评估套餐升级方案的个人开发者、成长团队与企业采购',
       steps: [
         {
           title: '一、三档融合会员定位（一套会员同时覆盖域名与 GEO）',
-          body: '免费基础版（¥0 / $0）：提供 1 个永久二级域名、边缘 302 跳转、GEO 基础体检与每月免费领取积分，适合轻量体验；专业版（¥39/月 / $9/月）：提供 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 GEO 积分/月、5 个域名站内托管及双通道主动推送；企业旗舰版（¥199/月 / $39/月）：不限域名与托管数量、2,500 GEO 积分/月与专属 SLA 保障。',
+          body: '免费基础版（¥0 / $0）：提供 1 个永久二级域名、边缘 302 跳转、GEO 基础体检与每月免费领取积分，适合轻量体验；专业版（¥39/月 / $9/月）：提供 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 积分/月、5 个域名站内托管及双通道主动推送；企业旗舰版（¥199/月 / $39/月）：不限域名与托管数量、2,500 积分/月与专属 SLA 保障。',
         },
         {
           title: '二、透明的按次积分消耗与双池抵扣顺序',
@@ -260,8 +260,8 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
           a: '免费每月领取积分设有结余上限，订阅月度积分按账单周期重置发放；通过「永久积分加油包」购入的积分则进入独立永久池，永不过期、不随周期清零。',
         },
         {
-          q: '升级套餐后，域名配额和 GEO 积分多久生效？',
-          a: '立即生效。升级为专业版或企业旗舰版后，您的域名数量上限、全类型 DNS 记录权限、托管域名配额以及当月 GEO 积分会同步入账，可在「积分与订阅」账本中实时核验。',
+          q: '升级套餐后，域名配额和月度积分多久生效？',
+          a: '立即生效。升级为专业版或企业旗舰版后，您的域名数量上限、全类型 DNS 记录权限、托管域名配额以及当月积分会同步入账，可在「积分与账本」中实时核验。',
         },
       ],
     },
@@ -367,12 +367,12 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 4,
       updatedAt: '2026-11-27',
       title: '平台常见问题 FAQ 与三档融合会员能力全维度对比',
-      summary: '全面了解 NIUX 多后缀审核政策、免费/专业/企业三档融合权限差异、GEO 积分体系、安全风控规则与违规解封恢复机制。',
+      summary: '全面了解 NIUX 多后缀审核政策、免费/专业/企业三档融合权限差异、平台积分体系、安全风控规则与违规解封恢复机制。',
       targetAudience: '所有评估平台能力的开发者与团队管理者',
       steps: [
         {
           title: '1. 免费基础版 / 专业版 / 企业旗舰版定位差异',
-          body: '免费基础版（¥0/月）永久免费，提供 1 个子域名、边缘 302 跳转与每月免费 GEO 体检积分；专业版（¥39/月）升级至 20 个域名、全套 A/CNAME/MX/TXT/NS 解析、400 GEO 积分/月与 5 个域名边缘托管；企业旗舰版（¥199/月）提供不限域名与托管数量及 2,500 GEO 积分/月。',
+          body: '免费基础版（¥0/月）永久免费，提供 1 个子域名、边缘 302 跳转与每月免费领取积分；专业版（¥39/月）升级至 20 个域名、全套 A/CNAME/MX/TXT/NS 解析、400 积分/月与 5 个域名边缘托管；企业旗舰版（¥199/月）提供不限域名与托管数量及 2,500 积分/月。',
         },
         {
           title: '2. 混合注册审核机制说明',
@@ -525,13 +525,13 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       category: 'Plans & Billing',
       readMinutes: 4,
       updatedAt: '2026-11-27',
-      title: 'Unified 3-Tier Membership & Dual-Pool GEO Points Billing Guide',
+      title: 'Unified 3-Tier Membership & Dual-Pool Points Billing Guide',
       summary: 'Everything about NIUX unified Domain + GEO plans (Free / Pro / Enterprise), dual-pool points deduction, permanent credit packs, and locale CNY / USD pricing.',
       targetAudience: 'Developers and teams comparing memberships and credit usage',
       steps: [
         {
           title: '1. Three unified tiers combining Domains & GEO',
-          body: 'Starter Free ($0/mo) includes 1 subdomain, Edge 302 Redirect, and monthly free GEO credits. Pro ($9/mo) expands to 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 GEO pts/mo, 5 edge-hosted GEO domains, and dual-channel push. Enterprise ($39/mo) unlocks unlimited subdomains and hosting plus 2,500 GEO pts/mo.',
+          body: 'Starter Free ($0/mo) includes 1 subdomain, Edge 302 Redirect, and monthly free credits. Pro ($9/mo) expands to 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 pts/mo, 5 edge-hosted GEO domains, and dual-channel push. Enterprise ($39/mo) unlocks unlimited subdomains and hosting plus 2,500 pts/mo.',
         },
         {
           title: '2. Transparent per-action costs & dual-pool deduction',
@@ -548,8 +548,8 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
           a: 'No. Permanent credit packs stay in your permanent balance forever and never roll off at billing cycle reset.',
         },
         {
-          q: 'When do upgraded quotas and monthly GEO points take effect?',
-          a: 'Immediately. Domain limits, DNS record permissions, edge-hosting slots, and monthly GEO points activate as soon as your upgrade completes.',
+          q: 'When do upgraded quotas and monthly points take effect?',
+          a: 'Immediately. Domain limits, DNS record permissions, edge-hosting slots, and monthly points activate as soon as your upgrade completes.',
         },
       ],
     },
@@ -660,7 +660,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       steps: [
         {
           title: '1. Starter Free vs. Pro vs. Enterprise tiers',
-          body: 'Starter Free ($0/mo) provides 1 subdomain with Edge 302 Redirects and monthly free GEO credits. Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS records, 400 GEO pts/mo, and 5 edge-hosted GEO domains. Enterprise ($39/mo) offers unlimited subdomains & hosting plus 2,500 GEO pts/mo.',
+          body: 'Starter Free ($0/mo) provides 1 subdomain with Edge 302 Redirects and monthly free credits. Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS records, 400 pts/mo, and 5 edge-hosted GEO domains. Enterprise ($39/mo) offers unlimited subdomains & hosting plus 2,500 pts/mo.',
         },
         {
           title: '2. Hybrid per-suffix approval workflow',

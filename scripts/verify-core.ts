@@ -213,8 +213,20 @@ test('createSessionCookieHeader & resolveAuthenticatedUser verify HMAC signature
   assert.ok(cleared.includes('Max-Age=0'));
   assert.ok(cleared.includes('Secure; SameSite=None; Partitioned'));
 
-  // Preview-only signed Bearer session fallback works in preview mode and is blocked in production
+  // Preview-only signed session fallback (dedicated header, query param, and Bearer) works in preview mode and is blocked in production
   const previewBearerToken = await createSignedSessionToken(user, env, 3600);
+  const previewHeaderReq = new Request('https://ais-dev.run.app/dashboard/geo', {
+    headers: { 'X-NIUX-Preview-Session': previewBearerToken },
+  });
+  const previewHeaderResolved = await resolveAuthenticatedUser(previewHeaderReq, env);
+  assert.equal(previewHeaderResolved?.id, 'u_test_1');
+
+  const previewQueryReq = new Request(
+    `https://ais-dev.run.app/dashboard/geo?_niux_s=${encodeURIComponent(previewBearerToken)}`
+  );
+  const previewQueryResolved = await resolveAuthenticatedUser(previewQueryReq, env);
+  assert.equal(previewQueryResolved?.id, 'u_test_1');
+
   const previewBearerReq = new Request('https://ais-dev.run.app/dashboard', {
     headers: { Authorization: `Bearer niux_sess_${previewBearerToken}` },
   });
@@ -222,7 +234,19 @@ test('createSessionCookieHeader & resolveAuthenticatedUser verify HMAC signature
   assert.equal(previewResolved?.id, 'u_test_1');
 
   const prodEnvWithDb: any = { ...env, DB: {}, ALLOW_DEV_MOCK_AUTH: 'false' };
+  assert.equal(await resolveAuthenticatedUser(previewHeaderReq, prodEnvWithDb), null);
+  assert.equal(await resolveAuthenticatedUser(previewQueryReq, prodEnvWithDb), null);
   assert.equal(await resolveAuthenticatedUser(previewBearerReq, prodEnvWithDb), null);
+
+  const tamperedHeaderReq = new Request('https://ais-dev.run.app/dashboard/geo', {
+    headers: { 'X-NIUX-Preview-Session': `${forgedPayload}.${sig}` },
+  });
+  assert.equal(await resolveAuthenticatedUser(tamperedHeaderReq, env), null);
+
+  const tamperedQueryReq = new Request(
+    `https://ais-dev.run.app/dashboard/geo?_niux_s=${encodeURIComponent(`${forgedPayload}.${sig}`)}`
+  );
+  assert.equal(await resolveAuthenticatedUser(tamperedQueryReq, env), null);
 
   const tamperedBearerReq = new Request('https://ais-dev.run.app/dashboard', {
     headers: { Authorization: `Bearer niux_sess_${forgedPayload}.${sig}` },

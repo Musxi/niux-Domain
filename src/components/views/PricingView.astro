@@ -70,7 +70,7 @@ const comparisonRows = [
     ),
   },
   {
-    label: isZh ? '每月 GEO / SEO 周期积分' : 'Monthly GEO Points',
+    label: isZh ? '每月账户周期积分' : 'Monthly Platform Points',
     values: unifiedTiers.map((t) =>
       t.id === 'free'
         ? isZh
@@ -126,7 +126,7 @@ const comparisonRows = [
       {c.pricingPageSubtitle}
     </p>
     <div class="pt-1 flex flex-wrap items-center justify-center gap-4 text-xs text-text-muted">
-      <span>{isZh ? '域名配额 + GEO 积分一站融合' : 'Subdomain DNS + GEO Points unified'}</span>
+      <span>{isZh ? '域名配额 + 平台积分一站融合' : 'Subdomain DNS + Platform Points unified'}</span>
       <span aria-hidden="true">·</span>
       <span>{isZh ? '按需可随时加购永不过期积分包' : 'Optional non-expiring credit packs'}</span>
       <span aria-hidden="true">·</span>
@@ -224,8 +224,8 @@ const comparisonRows = [
                         ? `注册赠 ${geoCfg.freeSignupBonus} + 月领 ${geoCfg.freeMonthlyGrant} 积分`
                         : `${geoCfg.freeSignupBonus} signup + ${geoCfg.freeMonthlyGrant}/mo free pts`
                       : isZh
-                      ? `每月赠送 ${item.geoTier.monthlyPointsGrant.toLocaleString()} GEO 积分`
-                      : `${item.geoTier.monthlyPointsGrant.toLocaleString()} GEO pts / month`}
+                      ? `每月赠送 ${item.geoTier.monthlyPointsGrant.toLocaleString()} 积分`
+                      : `${item.geoTier.monthlyPointsGrant.toLocaleString()} pts / month`}
                   </span>
                 </li>
                 <li class="flex items-center gap-2">
@@ -462,8 +462,8 @@ const comparisonRows = [
       const ok = await confirmDialog({
         title: isZh ? `确认开通 ${label}` : `Confirm ${label} Subscription`,
         message: isZh
-          ? `将以 ${priceText} 开通「${label}」，同步生效二级域名配额、完整 DNS 权限与对应月度 GEO 积分。`
-          : `Subscribe to ${label} (${priceText}) to activate subdomain quotas, full DNS records, and monthly GEO points immediately.`,
+          ? `将以 ${priceText} 开通「${label}」，同步生效二级域名配额、完整 DNS 权限与对应月度积分。`
+          : `Subscribe to ${label} (${priceText}) to activate subdomain quotas, full DNS records, and monthly points immediately.`,
         confirmLabel: isZh ? '确认开通' : 'Confirm Subscription',
       });
       if (!ok) return;

@@ -112,6 +112,12 @@ export const POST: APIRoute = async (ctx) => {
   });
 
   await ServerStore.saveGeoAudit(env, snapshot);
+  if (!isOwnedNiuxDomain && !isAdminDiagnostic) {
+    await ServerStore.upsertGeoProject(env, user.id, {
+      domain,
+      targetUrl: validated.normalizedUrl,
+    });
+  }
   await ServerStore.logAudit(
     env,
     isAdminDiagnostic ? 'Admin GEO Diagnostic Probe' : 'GEO Audit',

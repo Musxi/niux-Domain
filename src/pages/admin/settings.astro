@@ -35,7 +35,7 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
         { id: 'security', label: '安全风控与审核策略' },
         { id: 'cms', label: '品牌与 CMS 文案' },
         { id: 'plans', label: '融合套餐与双币种定价' },
-        { id: 'geo', label: 'GEO 积分规则与加油包' },
+        { id: 'geo', label: '积分规则与加油包' },
         { id: 'audit', label: `系统审计日志 (${auditLogs.length})` },
       ].map((tab, idx) => (
         <button
@@ -393,10 +393,10 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
     <!-- Tab 4: GEO/SEO Points Economy & Pricing Config (Zero Hardcoding) -->
     <section data-spanel="geo" class="hidden space-y-6">
       <div id="settings-geo-panel" class="rounded-xl border border-border bg-surface p-6 space-y-6">
-        <Alert id="geo-form-error" variant="error" title="GEO 积分配置保存失败" hidden />
+        <Alert id="geo-form-error" variant="error" title="积分配置保存失败" hidden />
 
         <div class="space-y-1">
-          <h2 class="text-base font-semibold text-text-main">GEO / SEO 动作积分消耗与免费额度控制</h2>
+          <h2 class="text-base font-semibold text-text-main">平台积分消耗与免费额度控制</h2>
           <p class="text-xs text-text-muted">
             所有前端展示与后端扣减均实时读取此处配置，无需重新发版即可动态调控成本与定价。
           </p>
@@ -497,7 +497,7 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
         </div>
 
         <FormActionBar
-          submitLabel="保存 GEO 积分与定价"
+          submitLabel="保存积分规则与定价"
           submitId="save-geo-btn"
           submitType="button"
           cancelLabel="还原更改"
@@ -593,7 +593,7 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
   });
 
   const geoGuard = attachFormGuard('settings-geo-panel', {
-    resetToast: '已恢复上次保存的 GEO 积分与定价配置',
+    resetToast: '已恢复上次保存的积分规则与定价配置',
   });
 
   // Tab switcher with dirty-state guard
@@ -834,7 +834,7 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
       });
       currentConfig.geoConfig = nextGeoConfig;
       geoGuard?.commit();
-      showToast('GEO 积分规则与加油包定价已保存', 'success');
+      showToast('积分规则与加油包定价已保存', 'success');
     } catch (err: any) {
       const msg = err?.message || '保存失败';
       showInlineAlert('geo-form-error', msg);

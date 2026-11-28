@@ -13,6 +13,7 @@ import {
 } from '../src/lib/telemetry.ts';
 import {
   compareBaselineVsLatest,
+  computeDimensionSparklines,
   computeMultiSeriesTrend,
   computeRadarPolygon,
   evaluateCrawlerAccess,
@@ -439,6 +440,21 @@ test('GEO/SEO engine computes 10-engine matrix, What-If ranking lift, baseline d
   assert.equal(trend.points.length, 2);
   assert.equal(trend.milestones.length, 1);
   assert.equal(trend.overallPath.includes('NaN'), false);
+  assert.ok(trend.points[0].timeLabel.includes(':'), 'Expected MM/DD HH:mm timeLabel on trend points');
+
+  // Per-dimension sparklines across 0, 1, and 2 audits must be NaN-free
+  const emptySparks = computeDimensionSparklines([], 120, 32);
+  assert.equal(Object.keys(emptySparks).length, 5);
+  const singleSparks = computeDimensionSparklines([baseline], 120, 32);
+  const multiSparks = computeDimensionSparklines([baseline, optimized], 120, 32);
+  for (const dim of GEO_DIMENSION_REGISTRY) {
+    assert.equal(emptySparks[dim.key].points.length, 0);
+    assert.equal(singleSparks[dim.key].path.includes('NaN'), false);
+    assert.equal(singleSparks[dim.key].points.length, 1);
+    assert.equal(multiSparks[dim.key].path.includes('NaN'), false);
+    assert.equal(multiSparks[dim.key].areaPath.includes('NaN'), false);
+    assert.equal(multiSparks[dim.key].points.length, 2);
+  }
 });
 
 console.log('Running L2 UI interaction controller unit tests...');
