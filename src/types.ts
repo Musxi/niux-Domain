@@ -261,11 +261,22 @@ export interface CommunityComment {
   createdAt: string;
 }
 
-export interface LogtoConfig {
-  endpoint: string;
-  appId: string;
-  appSecret?: string; // Optional, only if using Machine-to-Machine
-  redirectUri: string;
+export interface BetterAuthConfig {
+  baseUrl: string;
+  enableEmailPassword: boolean;
+  enableGithub: boolean;
+  enableGoogle: boolean;
+  adminEmails: string[];
+}
+
+export interface AuthCapabilities {
+  provider: 'better-auth' | 'preview';
+  ready: boolean;
+  d1Bound: boolean;
+  emailPasswordEnabled: boolean;
+  socialProviders: Array<'github' | 'google'>;
+  adminRbacEnabled: boolean;
+  basePath: string;
 }
 
 export interface D1Config {
@@ -372,9 +383,9 @@ export interface SiteContentConfig {
 }
 
 export interface SystemConfig {
-  authProvider: 'local' | 'logto';
-  dataProvider: 'local' | 'd1'; 
-  logto: LogtoConfig;
+  authProvider: 'local' | 'better-auth';
+  dataProvider: 'local' | 'd1';
+  betterAuth: BetterAuthConfig;
   d1: D1Config;
   
   // Unified 3-Tier Membership Plan & Quota Management
@@ -423,7 +434,7 @@ export type GeoActionKey =
   | 'edgePublish'
   | 'pushSubmit';
 
-export type GeoPushChannel = 'indexnow' | 'baidu';
+export type GeoPushChannel = 'indexnow' | 'sitemap' | 'baidu';
 
 export type GeoDimensionKey =
   | 'technicalSeo'

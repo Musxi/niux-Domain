@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import type { GeoPushChannel, GeoPushLog } from '../../../types';
 import { generateIndexNowKey } from '../../../lib/geo/assets';
 import { validateAndNormalizeTargetUrl } from '../../../lib/geo/engine';
-import { dispatchBaiduPush, dispatchIndexNowPush } from '../../../lib/geo/probe';
+import { dispatchBaiduPush, dispatchIndexNowPush, dispatchSitemapPing } from '../../../lib/geo/probe';
 import { assertCsrf, errorJson, json, readJsonBody, requireAuth } from '../../../lib/server/http';
 import { ServerStore } from '../../../lib/server/store';
 
@@ -21,7 +21,8 @@ export const POST: APIRoute = async (ctx) => {
     baiduToken?: string;
   }>(ctx.request);
 
-  const channel: GeoPushChannel = body.channel === 'baidu' ? 'baidu' : 'indexnow';
+  const channel: GeoPushChannel =
+    body.channel === 'baidu' ? 'baidu' : body.channel === 'sitemap' ? 'sitemap' : 'indexnow';
   const domain = (body.domain || '')
     .trim()
     .toLowerCase()
@@ -60,7 +61,7 @@ export const POST: APIRoute = async (ctx) => {
   if (channel === 'indexnow' && !tierCfg.allowIndexNow && !hasPermanentPack) {
     return json(
       {
-        error: 'IndexNow 主动推送需 Pro 及以上方案或任意永久积分加油包解锁。',
+        error: 'IndexNow 海外加速推送需 Pro 及以上方案或任意永久积分加油包解锁。',
         code: 'TIER_LIMIT_REACHED',
       },
       403
@@ -69,19 +70,22 @@ export const POST: APIRoute = async (ctx) => {
   if (channel === 'baidu' && !tierCfg.allowBaiduPush && !hasPermanentPack) {
     return json(
       {
-        error: '百度站长主动推送通道需 GEO 增长版（Growth）及以上或永久积分加油包解锁。',
+        error: '百度站长主动推送通道需 Pro/企业版或永久积分加油包解锁。',
         code: 'TIER_LIMIT_REACHED',
       },
       403
     );
   }
 
+  const channelLabel =
+    channel === 'baidu' ? '百度站长' : channel === 'sitemap' ? '全站地图唤醒' : 'IndexNow 海外引擎';
+
   const spend = await ServerStore.consumeGeoCredits(
     env,
     user,
     'pushSubmit',
     domain,
-    `${channel === 'baidu' ? '百度' : 'IndexNow'} 主动推送 ${validUrls.length} 条 URL (${domain})`
+    `${channelLabel}主动推送 ${validUrls.length} 条页面 (${domain})`
   );
   if (!spend.ok) {
     return json(
@@ -108,13 +112,20 @@ export const POST: APIRoute = async (ctx) => {
           urls: validUrls,
           timeoutMs: config.geoConfig.probeLimits.timeoutMs,
         })
-      : await dispatchIndexNowPush({
-          host: domain,
-          key: effectiveKey,
-          keyLocation: `https://${domain}/${effectiveKey}.txt`,
-          urls: validUrls,
-          timeoutMs: config.geoConfig.probeLimits.timeoutMs,
-        });
+      : channel === 'sitemap'
+        ? await dispatchSitemapPing({
+            domain,
+            urls: validUrls,
+            hasHostedAssets: Boolean(hosted?.isActive),
+            timeoutMs: config.geoConfig.probeLimits.timeoutMs,
+          })
+        : await dispatchIndexNowPush({
+            host: domain,
+            key: effectiveKey,
+            keyLocation: `https://${domain}/${effectiveKey}.txt`,
+            urls: validUrls,
+            timeoutMs: config.geoConfig.probeLimits.timeoutMs,
+          });
 
   const logEntry: GeoPushLog = {
     id: `geo_push_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

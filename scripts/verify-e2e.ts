@@ -91,6 +91,18 @@ test('Preview session auth issues valid tokens for user/admin and rejects tamper
     tamperedQueryRes.status === 302 || tamperedQueryRes.status === 401 || tamperedQueryRes.status === 403,
     `Tampered query token on /admin/settings should be rejected, got ${tamperedQueryRes.status}`
   );
+
+  // Better Auth readiness contract on /api/auth/session and /api/auth/[...all] scaffold
+  const sessRes = await fetch(`${BASE_URL}/api/auth/session`);
+  assert.equal(sessRes.status, 200, `GET /api/auth/session expected 200, got ${sessRes.status}`);
+  const sessData = (await sessRes.json()) as any;
+  assert.equal(sessData.authCapabilities?.adminRbacEnabled, true, 'authCapabilities.adminRbacEnabled must be true');
+  assert.equal(sessData.authCapabilities?.basePath, '/api/auth', 'authCapabilities.basePath must be /api/auth');
+
+  const scaffoldRes = await fetch(`${BASE_URL}/api/auth/get-session`);
+  assert.equal(scaffoldRes.status, 501, `GET /api/auth/get-session scaffold expected 501, got ${scaffoldRes.status}`);
+  const scaffoldData = (await scaffoldRes.json()) as any;
+  assert.equal(scaffoldData.code, 'BETTER_AUTH_NOT_MOUNTED');
 });
 
 // 2. Public & User SSR routes adhere to standardized UI DOM contract
@@ -322,6 +334,13 @@ test('Public GEO marketing, zero-cost guest check, authenticated /dashboard/geo 
   assert.ok(wb.html.includes('id="geo-sim-checklist"'), '/dashboard/geo missing lift simulator');
   assert.ok(wb.html.includes('id="geo-batch-bar"'), '/dashboard/geo missing sticky multi-select batch bar');
   assert.ok(wb.html.includes('id="geo-opt-pipeline-panel"'), '/dashboard/geo missing visual optimization pipeline panel');
+  assert.ok(wb.html.includes('id="geo-wizard-stepper"'), '/dashboard/geo missing 3-step guided wizard stepper');
+  assert.ok(wb.html.includes('id="geo-audit-value-card"'), '/dashboard/geo missing Step 1 inline cost-to-outcome card');
+  assert.ok(wb.html.includes('id="geo-opt-value-card"'), '/dashboard/geo missing Step 2 inline cost-to-outcome card');
+  assert.ok(wb.html.includes('id="geo-push-value-card"'), '/dashboard/geo missing Step 3 inline cost-to-outcome card');
+  assert.ok(wb.html.includes('id="geo-pro-source-drawer"'), '/dashboard/geo missing collapsible pro source drawer');
+  assert.ok(wb.html.includes('id="geo-push-channel-grid"'), '/dashboard/geo missing multi-select push channel grid');
+  assert.ok(wb.html.includes('id="geo-push-pipeline-panel"'), '/dashboard/geo missing visual push progress pipeline');
 
   // Overview API returns wallet, config-driven costs, always-present internal DNS projects, and seeded history
   const ovRes = await fetch(`${BASE_URL}/api/geo/overview`, {
@@ -467,6 +486,31 @@ test('Public GEO marketing, zero-cost guest check, authenticated /dashboard/geo 
   assert.equal(liveLlms.status, 200);
   const llmsText = await liveLlms.text();
   assert.ok(llmsText.includes('MyCool E2E Verified Portal'), 'Live /edge-assets/mycool.niux.com/llms.txt should reflect newly published title');
+
+  // Step 3 Multi-Channel Push: Sitemap & AI Corpus Wakeup channel succeeds cleanly and deducts pushSubmit points
+  const beforePushPts = pubData.wallet.totalPoints;
+  const sitemapPushRes = await fetch(`${BASE_URL}/api/geo/push`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${userToken}`,
+    },
+    body: JSON.stringify({
+      channel: 'sitemap',
+      domain: 'mycool.niux.com',
+      urls: ['https://mycool.niux.com/', 'https://mycool.niux.com/sitemap.xml'],
+    }),
+  });
+  assert.equal(sitemapPushRes.status, 200, `Sitemap push expected 200, got ${sitemapPushRes.status}`);
+  const sitemapPushData = (await sitemapPushRes.json()) as any;
+  assert.equal(sitemapPushData.log?.channel, 'sitemap', 'Push log channel should be sitemap');
+  assert.equal(
+    sitemapPushData.wallet?.totalPoints,
+    beforePushPts - ov.geoConfig.actionCosts.pushSubmit,
+    'Sitemap push must deduct exact pushSubmit points'
+  );
 });
 
 // 8. Admin GEO Operations: RBAC enforcement, Manual Credit Adjustment, Hosted Pause/Resume, and Free Diagnostic Probe

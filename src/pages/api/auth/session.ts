@@ -1,10 +1,12 @@
 import type { APIRoute } from 'astro';
 import type { User } from '../../../types';
 import { assertCsrf, errorJson, json, readJsonBody } from '../../../lib/server/http';
+import { clearBetterAuthCookieHeaders, getBetterAuthCapabilities } from '../../../lib/server/auth';
 import {
   clearSessionCookieHeader,
   createSessionCookieHeader,
   createSignedSessionToken,
+  isHttpsRequest,
   isPreviewAuthAllowed,
   resolveAuthenticatedUser,
 } from '../../../lib/server/security';
@@ -14,6 +16,7 @@ export const GET: APIRoute = async ({ locals }) => {
   return json({
     user: locals.user,
     previewAuthAllowed: isPreviewAuthAllowed(locals.env),
+    authCapabilities: getBetterAuthCapabilities(locals.env),
   });
 };
 
@@ -24,7 +27,7 @@ export const POST: APIRoute = async (ctx) => {
   const { request, locals } = ctx;
   const body = await readJsonBody<{ role?: 'user' | 'admin'; email?: string }>(request);
 
-  // 1. Exchange Bearer Logto token for signed HttpOnly session cookie
+  // 1. Exchange verified Bearer token for signed HttpOnly session cookie
   if (request.headers.get('Authorization')?.startsWith('Bearer ')) {
     const resolved = await resolveAuthenticatedUser(request, locals.env);
     if (!resolved) return errorJson('Invalid or expired access token.', 401);
@@ -32,9 +35,12 @@ export const POST: APIRoute = async (ctx) => {
     return json({ user: resolved }, 200, { 'Set-Cookie': cookie });
   }
 
-  // 2. Preview / local development sign-in
+  // 2. Preview / local development sign-in (locked automatically when production D1 is bound)
   if (!isPreviewAuthAllowed(locals.env)) {
-    return errorJson('Preview sign-in is disabled in production. Use configured OIDC authentication.', 403);
+    return errorJson(
+      'Preview sign-in is disabled in production. Please sign in via Better Auth (/api/auth).',
+      403
+    );
   }
 
   const users = await ServerStore.getUsers(locals.env);
@@ -83,12 +89,27 @@ export const POST: APIRoute = async (ctx) => {
   // Short-lived (4h) HMAC-signed token strictly for preview iframes where browsers block third-party cookies
   const previewToken = await createSignedSessionToken(targetUser, locals.env, 60 * 60 * 4);
   await ServerStore.logAudit(locals.env, 'User Sign In', targetUser.email, 'info', `Signed in as ${targetUser.role}`);
-  return json({ user: targetUser, previewToken }, 200, { 'Set-Cookie': cookie });
+  return json(
+    {
+      user: targetUser,
+      previewToken,
+      authCapabilities: getBetterAuthCapabilities(locals.env),
+    },
+    200,
+    { 'Set-Cookie': cookie }
+  );
 };
 
 export const DELETE: APIRoute = async (ctx) => {
   const csrf = assertCsrf(ctx);
   if (csrf) return csrf;
-  const cookie = clearSessionCookieHeader(ctx.request);
-  return json({ ok: true }, 200, { 'Set-Cookie': cookie });
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  headers.append('Set-Cookie', clearSessionCookieHeader(ctx.request));
+  for (const betterCookie of clearBetterAuthCookieHeaders(isHttpsRequest(ctx.request))) {
+    headers.append('Set-Cookie', betterCookie);
+  }
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 };

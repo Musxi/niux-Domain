@@ -227,10 +227,12 @@ export const DEFAULT_SECURITY_CONFIG: SecurityRiskConfig = {
 export const DEFAULT_CONFIG: SystemConfig = {
   authProvider: 'local',
   dataProvider: 'local',
-  logto: {
-    endpoint: 'https://<your-tenant-id>.logto.app/',
-    appId: '<your-app-id>',
-    redirectUri: '',
+  betterAuth: {
+    baseUrl: '',
+    enableEmailPassword: true,
+    enableGithub: false,
+    enableGoogle: false,
+    adminEmails: [],
   },
   d1: {
     apiBaseUrl: '',
@@ -840,7 +842,13 @@ export function mergeSystemConfig(incoming?: Partial<SystemConfig> | null): Syst
     ...DEFAULT_CONFIG,
     ...incoming,
     branding: { ...DEFAULT_CONFIG.branding, ...(incoming.branding || {}) },
-    logto: { ...DEFAULT_CONFIG.logto, ...(incoming.logto || {}) },
+    betterAuth: {
+      ...DEFAULT_CONFIG.betterAuth,
+      ...(incoming.betterAuth || {}),
+      adminEmails: Array.isArray(incoming.betterAuth?.adminEmails)
+        ? incoming.betterAuth.adminEmails
+        : [...DEFAULT_CONFIG.betterAuth.adminEmails],
+    },
     d1: { ...DEFAULT_CONFIG.d1, ...(incoming.d1 || {}) },
     plans: {
       free: { ...DEFAULT_PLANS.free, ...(incoming.plans?.free || {}) },

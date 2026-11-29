@@ -31,12 +31,20 @@ interface KVNamespace {
 interface CloudflareEnv {
   DB?: D1Database;
   REDIRECTS_KV?: KVNamespace;
-  LOGTO_ENDPOINT?: string;
-  LOGTO_APP_ID?: string;
+  // Better Auth Server-Side Secrets & OAuth Providers (Configure in Cloudflare Pages Dashboard)
+  BETTER_AUTH_SECRET?: string;
+  BETTER_AUTH_URL?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  ADMIN_EMAILS?: string;
+  // Cloudflare DNS & Anti-Abuse Secrets
   CF_API_TOKEN?: string;
   CF_ZONE_ID?: string;
   TURNSTILE_SECRET_KEY?: string;
   HCAPTCHA_SECRET_KEY?: string;
+  // Security & Edge Routing
   ALLOWED_ORIGINS?: string;
   PRIMARY_APP_HOSTS?: string;
   ALLOW_DEV_MOCK_AUTH?: string;

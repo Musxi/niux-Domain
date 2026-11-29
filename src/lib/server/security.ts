@@ -1,5 +1,6 @@
 import { Validators as BaseValidators } from '../../utils/validators';
 import type { Role, SystemConfig, User, UserPlan } from '../../types';
+import { resolveBetterAuthUser } from './auth';
 
 const SESSION_COOKIE_NAME = 'niux_session';
 
@@ -379,48 +380,14 @@ export async function resolveAuthenticatedUser(request: Request, env: Cloudflare
           plan: isAdmin ? 'pro' : 'free',
         };
       }
-
-      const logtoEndpoint = env.LOGTO_ENDPOINT?.trim();
-      if (logtoEndpoint && !logtoEndpoint.includes('your-tenant-id')) {
-        try {
-          const cleanEndpoint = logtoEndpoint.endsWith('/') ? logtoEndpoint.slice(0, -1) : logtoEndpoint;
-          const res = await fetch(`${cleanEndpoint}/oidc/me`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (res.ok) {
-            const info: any = await res.json();
-            if (info?.sub) {
-              let role: Role = Array.isArray(info.roles) && info.roles.includes('admin') ? 'admin' : 'user';
-              let plan: UserPlan = role === 'admin' ? 'pro' : 'free';
-              if (env.DB) {
-                try {
-                  const dbUser = await env.DB.prepare('SELECT role, plan FROM users WHERE id = ?')
-                    .bind(info.sub)
-                    .first<{ role?: string; plan?: string }>();
-                  if (dbUser?.role === 'admin') role = 'admin';
-                  if (dbUser?.plan === 'pro') plan = 'pro';
-                } catch {
-                  // ignore
-                }
-              }
-              return {
-                id: info.sub,
-                name: info.name || info.username || info.email || 'User',
-                email: info.email || '',
-                avatar: info.picture || '',
-                role,
-                plan,
-              };
-            }
-          }
-        } catch (err) {
-          console.error('Logto OIDC verification failed:', err);
-        }
-      }
     }
   }
 
-  // 2. Check signed HttpOnly session cookie
+  // 2. Resolve Better Auth D1 session cookie (production & staged Better Auth mode)
+  const betterAuthUser = await resolveBetterAuthUser(request, env);
+  if (betterAuthUser) return betterAuthUser;
+
+  // 3. Check signed HttpOnly NIUX session cookie (local/preview & bridged sessions)
   const cookies = parseCookieMap(request.headers.get('Cookie'));
   return verifySignedSessionToken(cookies[SESSION_COOKIE_NAME], env);
 }
@@ -429,8 +396,10 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
   if (!raw || typeof raw !== 'object') return {};
   const sanitized: Record<string, any> = {};
 
-  if (raw.authProvider === 'local' || raw.authProvider === 'logto') {
+  if (raw.authProvider === 'local' || raw.authProvider === 'better-auth') {
     sanitized.authProvider = raw.authProvider;
+  } else if (raw.authProvider === 'logto') {
+    sanitized.authProvider = 'local';
   }
   if (raw.dataProvider === 'local' || raw.dataProvider === 'd1') {
     sanitized.dataProvider = raw.dataProvider;
@@ -456,17 +425,23 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
     };
   }
 
-  if (raw.logto && typeof raw.logto === 'object') {
-    sanitized.logto = {
-      endpoint:
-        typeof raw.logto.endpoint === 'string' && BaseValidators.isSafeHttpUrl(raw.logto.endpoint)
-          ? raw.logto.endpoint.trim()
+  if (raw.betterAuth && typeof raw.betterAuth === 'object') {
+    const cleanEmails = Array.isArray(raw.betterAuth.adminEmails)
+      ? raw.betterAuth.adminEmails
+          .map((e: unknown) => String(e || '').trim().toLowerCase())
+          .filter((e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+          .slice(0, 50)
+      : [];
+    sanitized.betterAuth = {
+      baseUrl:
+        typeof raw.betterAuth.baseUrl === 'string' &&
+        (raw.betterAuth.baseUrl === '' || BaseValidators.isSafeHttpUrl(raw.betterAuth.baseUrl))
+          ? raw.betterAuth.baseUrl.trim()
           : '',
-      appId: typeof raw.logto.appId === 'string' ? raw.logto.appId.trim().slice(0, 128) : '',
-      redirectUri:
-        typeof raw.logto.redirectUri === 'string' && BaseValidators.isSafeHttpUrl(raw.logto.redirectUri)
-          ? raw.logto.redirectUri.trim()
-          : '',
+      enableEmailPassword: raw.betterAuth.enableEmailPassword !== false,
+      enableGithub: Boolean(raw.betterAuth.enableGithub),
+      enableGoogle: Boolean(raw.betterAuth.enableGoogle),
+      adminEmails: cleanEmails,
     };
   }
 

@@ -252,12 +252,12 @@ CREATE TABLE IF NOT EXISTS geo_hosted_assets (
 
 CREATE INDEX IF NOT EXISTS idx_geo_hosted_owner ON geo_hosted_assets(owner_id);
 
--- 13. Dual-Channel Push Logs (IndexNow & Baidu — tokens never stored)
+-- 13. Multi-Channel Push Logs (IndexNow, Sitemap Wakeup & Baidu — tokens never stored)
 CREATE TABLE IF NOT EXISTS geo_push_logs (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
   domain TEXT NOT NULL,
-  channel TEXT NOT NULL CHECK (channel IN ('indexnow', 'baidu')),
+  channel TEXT NOT NULL CHECK (channel IN ('indexnow', 'sitemap', 'baidu')),
   urls_count INTEGER NOT NULL DEFAULT 0,
   urls_json TEXT NOT NULL DEFAULT '[]',
   http_status INTEGER NOT NULL DEFAULT 0,
@@ -299,4 +299,72 @@ CREATE TABLE IF NOT EXISTS geo_projects (
 
 CREATE INDEX IF NOT EXISTS idx_geo_projects_owner ON geo_projects(owner_id, updated_at DESC);
 
+-- ============================================================================
+-- 16. Better Auth Core + Admin Plugin Tables (SQLite / Cloudflare D1 Standard)
+-- Decoupled from business profile table `users` (plural) for zero collision;
+-- `user.id` syncs 1:1 with `users.id` for quotas, plans & GEO credits.
+-- Supports Email/Password, GitHub/Google OAuth, and Admin RBAC / Ban controls.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS user (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  image TEXT,
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+  banned INTEGER NOT NULL DEFAULT 0,
+  ban_reason TEXT,
+  ban_expires INTEGER,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
+CREATE INDEX IF NOT EXISTS idx_auth_user_email ON user(email);
+CREATE INDEX IF NOT EXISTS idx_auth_user_role ON user(role);
+
+CREATE TABLE IF NOT EXISTS session (
+  id TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  ip_address TEXT,
+  user_agent TEXT,
+  user_id TEXT NOT NULL,
+  impersonated_by TEXT,
+  FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_session_token ON session(token);
+CREATE INDEX IF NOT EXISTS idx_auth_session_user_id ON session(user_id);
+
+CREATE TABLE IF NOT EXISTS account (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  access_token TEXT,
+  refresh_token TEXT,
+  id_token TEXT,
+  access_token_expires_at INTEGER,
+  refresh_token_expires_at INTEGER,
+  scope TEXT,
+  password TEXT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_account_user_id ON account(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_account_provider ON account(provider_id, account_id);
+
+CREATE TABLE IF NOT EXISTS verification (
+  id TEXT PRIMARY KEY,
+  identifier TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_verification_identifier ON verification(identifier);

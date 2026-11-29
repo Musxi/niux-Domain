@@ -17,6 +17,7 @@ import {
   sanitizeSystemConfig,
   verifyMutationOrigin,
 } from '../src/lib/server/security.ts';
+import { getBetterAuthCapabilities } from '../src/lib/server/auth.ts';
 import { safeJsonLd } from '../src/lib/seo.ts';
 import { formatLocalizedPrice, getLocaleCurrency, resolveLocalizedPrice } from '../src/lib/i18n.ts';
 import { DEFAULT_GEO_CONFIG, GEO_TIER_ORDER, normalizeGeoTierId } from '../src/lib/geo/registry.ts';
@@ -335,10 +336,51 @@ test('db/schema.sql contains all tables and columns required by ServerStore D1 q
     'CREATE TABLE IF NOT EXISTS system_settings',
     'CREATE TABLE IF NOT EXISTS community_posts',
     'CREATE TABLE IF NOT EXISTS showcase_items',
+    'CREATE TABLE IF NOT EXISTS geo_projects',
+    "CHECK (channel IN ('indexnow', 'sitemap', 'baidu'))",
+    'CREATE TABLE IF NOT EXISTS user (',
+    'CREATE TABLE IF NOT EXISTS session (',
+    'CREATE TABLE IF NOT EXISTS account (',
+    'CREATE TABLE IF NOT EXISTS verification (',
+    'banned INTEGER NOT NULL DEFAULT 0',
+    'impersonated_by TEXT',
   ];
   for (const token of requiredTokens) {
     assert.ok(schema.includes(token), `Missing expected schema definition: ${token}`);
   }
+
+  // Better Auth capability resolver & system config sanitization
+  const previewCaps = getBetterAuthCapabilities({} as any);
+  assert.equal(previewCaps.provider, 'preview');
+  assert.equal(previewCaps.ready, false);
+  assert.equal(previewCaps.adminRbacEnabled, true);
+  assert.deepEqual(previewCaps.socialProviders, []);
+
+  const readyCaps = getBetterAuthCapabilities({
+    DB: {} as any,
+    BETTER_AUTH_SECRET: 'super-secret-better-auth-key-32-chars-min',
+    GITHUB_CLIENT_ID: 'gh_id',
+    GITHUB_CLIENT_SECRET: 'gh_secret',
+    GOOGLE_CLIENT_ID: 'gg_id',
+    GOOGLE_CLIENT_SECRET: 'gg_secret',
+  } as any);
+  assert.equal(readyCaps.provider, 'better-auth');
+  assert.equal(readyCaps.ready, true);
+  assert.deepEqual(readyCaps.socialProviders, ['github', 'google']);
+
+  const authSanitized = sanitizeSystemConfig({
+    authProvider: 'better-auth',
+    betterAuth: {
+      baseUrl: 'https://niux.com',
+      enableEmailPassword: true,
+      enableGithub: true,
+      enableGoogle: false,
+      adminEmails: ['ADMIN@niux.com', 'not-an-email'],
+    },
+  });
+  assert.equal(authSanitized.authProvider, 'better-auth');
+  assert.equal(authSanitized.betterAuth?.baseUrl, 'https://niux.com');
+  assert.deepEqual(authSanitized.betterAuth?.adminEmails, ['admin@niux.com']);
 });
 
 // 10. Unified 3-tier dual-currency pricing & Help Center GEO coverage
