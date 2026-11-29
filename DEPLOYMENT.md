@@ -1,4 +1,3 @@
-
 # NIUX - 快速部署指南 (No D1 Mode)
 
 本项目已配置为 **Cloudflare Pages** 应用。为了快速上线预览，您可以暂时跳过数据库配置，直接以 "Mock 模式" 部署。
@@ -16,7 +15,7 @@
 npm install
 
 # 2. 构建并部署到 Cloudflare Pages
-# 注意：这会自动执行 'vite build' 和 'wrangler pages deploy dist'
+# 注意：这会执行 'astro build' 和 'wrangler pages deploy dist'
 npm run deploy
 ```
 
@@ -40,6 +39,10 @@ npm run deploy
   * **原因**: 您可能直接运行了 `wrangler deploy` 或 `npx wrangler deploy`。
   * **解决**: 请务必使用 **`npm run deploy`** 或 **`wrangler pages deploy dist`**。本项目是 Pages 应用，不是纯 Worker。
 
+* **错误**: `lockfile had changes, but lockfile is frozen`
+  * **原因**: `bun.lock` 与 `package.json` 的 overrides/resolutions 不一致（Cloudflare 检测到 bun.lock 会强制用 `bun install --frozen-lockfile`）。
+  * **解决**: 删除 `bun.lock`，保留并更新 `package-lock.json`，让 Cloudflare 走 npm ci。
+
 ---
 
 ## 💻 macOS 11 (Big Sur) 本地编译说明
@@ -53,4 +56,3 @@ npm run deploy
    SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install
    npm run build
    ```
-
