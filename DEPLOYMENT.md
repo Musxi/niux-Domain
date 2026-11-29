@@ -42,19 +42,35 @@ npm run deploy
 | Database ID | `2412f518-ef42-48e4-9bf0-0c7c3413084f` |
 | 迁移文件 | `db/schema.sql`（17 张表 + 索引，幂等，可重复执行） |
 
-`wrangler.toml` 已写入真实 ID。Cloudflare Pages 支持 `wrangler.toml` 声明式绑定，构建时会自动注入 `DB`，无需再到 Dashboard 手工绑定（同名绑定以 `wrangler.toml` 为准）。
+状态：**schema 已导入生产库（17 张表，2026-11-29）**。
 
-### 初始化表结构（只需一次）
+### 配置归属：统一在 Dashboard 管理
+
+`wrangler.toml` 只保留 `name` / `compatibility_date` / `pages_build_output_dir` 三个基础键，**不写 `[[d1_databases]]` 和 `[vars]`**。
+
+原因：Pages 以 wrangler 配置文件为「事实源」，一旦文件里声明了 `d1_databases` / `vars`，Dashboard 中同名字段会变成**只读**，无法再用图形界面改。若要让 Dashboard 成为唯一配置入口，文件里就必须留空。
+
+Dashboard 需要配的位置：
+
+| 位置 | 内容 |
+| --- | --- |
+| Settings → Build | 构建命令 `npm run build`、输出目录 `dist`、根目录 `/`、框架预设 Astro |
+| Settings → Variables and Secrets | `SESSION_SECRET`（Secret）、`ALLOW_SIMULATED_UPGRADE=false`、`PRIMARY_APP_HOSTS`、`NODE_VERSION=20` 等 |
+| Settings → Bindings | D1 database binding：变量名 `DB` → `niux_db`（Production 与 Preview 都加） |
+
+改完绑定/变量后必须**重新部署**（Deployments → 最新一次 → Retry deployment）才会生效。
+
+### 重新初始化表结构（仅在需要时）
 
 ```bash
 # A. 本地终端（需先 npx wrangler login 授权）
 npx wrangler d1 execute niux_db --remote --file=./db/schema.sql
-# 校验：应输出 table_count = 17
+# 校验：table_count 应为 17
 npx wrangler d1 execute niux_db --remote \
   --command "SELECT count(*) AS table_count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
 
-# B. GitHub Actions（无需本地环境，macOS 11 也能用）
-# Settings > Secrets and variables > Actions 添加 CLOUDFLARE_API_TOKEN（权限 D1:Edit）
+# B. GitHub Actions（无需本地环境）
+# Settings > Secrets and variables > Actions 添加 CLOUDFLARE_API_TOKEN（D1:Edit）
 # 与 CLOUDFLARE_ACCOUNT_ID，然后 Actions > "D1 Schema Init" > Run workflow
 
 # C. Dashboard
