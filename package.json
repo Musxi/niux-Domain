@@ -13,7 +13,10 @@
     "test": "npm run test:core && npm run test:ui && npm run test:unit",
     "preview": "astro preview --port 3000 --host",
     "deploy": "npm run pages:deploy",
-    "pages:deploy": "npm run build && wrangler pages deploy dist"
+    "pages:deploy": "npm run build && wrangler pages deploy dist",
+    "db:init": "wrangler d1 execute niux_db --remote --file=./db/schema.sql",
+    "db:init:local": "wrangler d1 execute niux_db --local --file=./db/schema.sql",
+    "db:verify": "wrangler d1 execute niux_db --remote --command \"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\""
   },
   "dependencies": {
     "@astrojs/cloudflare": "12",

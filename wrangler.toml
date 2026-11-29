@@ -2,15 +2,26 @@ name = "niux-domain"
 compatibility_date = "2024-11-01"
 pages_build_output_dir = "dist"
 
-# Cloudflare D1 Database Binding
-# Create with: npx wrangler d1 create niux-db
+# ============================================================================
+# Cloudflare D1 Database Binding (REQUIRED)
+# Database: niux_db — 注意：D1 数据库创建后不可改名，ID 才是唯一真实标识
+# 初始化表结构（只需执行一次）:
+#   npx wrangler d1 execute niux_db --remote --file=./db/schema.sql
+# 校验:
+#   npx wrangler d1 execute niux_db --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+# ============================================================================
 [[d1_databases]]
 binding = "DB"
-database_name = "niux-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "niux_db"
+database_id = "2412f518-ef42-48e4-9bf0-0c7c3413084f"
 
-# Optional: Cloudflare KV Binding for Edge URL Redirects (REDIRECT record type)
-# Create with: npx wrangler kv:namespace create REDIRECTS_KV
+# ============================================================================
+# 可选：边缘 URL 跳转用的 KV（REDIRECT 记录类型）
+# 未绑定时应用会自动降级（src/middleware.ts 中对 env.REDIRECTS_KV 做了存在性判断），
+# 不影响主站与 API 正常工作。
+# 创建: npx wrangler kv namespace create REDIRECTS_KV
+# 然后把返回的 id 填进来并取消注释。
+# ============================================================================
 # [[kv_namespaces]]
 # binding = "REDIRECTS_KV"
 # id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
@@ -20,3 +31,5 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 ALLOWED_ORIGINS = ""
 # NEVER set ALLOW_DEV_MOCK_AUTH to "true" in production
 ALLOW_DEV_MOCK_AUTH = "false"
+# 主站域名：边缘 KV 跳转中间件会跳过这些 host，避免主站被误判为待跳转域名
+PRIMARY_APP_HOSTS = "niux.com,www.niux.com"

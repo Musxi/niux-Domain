@@ -33,6 +33,38 @@ npm run deploy
    * Value: 选择您的数据库。
 3. 重新部署应用。系统会自动探测到 `DB` 绑定并切换为生产模式。
 
+## ✅ 当前生产数据库 (D1)
+
+| 项目 | 值 |
+| --- | --- |
+| Binding | `DB` |
+| 数据库名 | `niux_db` |
+| Database ID | `2412f518-ef42-48e4-9bf0-0c7c3413084f` |
+| 迁移文件 | `db/schema.sql`（17 张表 + 索引，幂等，可重复执行） |
+
+`wrangler.toml` 已写入真实 ID。Cloudflare Pages 支持 `wrangler.toml` 声明式绑定，构建时会自动注入 `DB`，无需再到 Dashboard 手工绑定（同名绑定以 `wrangler.toml` 为准）。
+
+### 初始化表结构（只需一次）
+
+```bash
+# A. 本地终端（需先 npx wrangler login 授权）
+npx wrangler d1 execute niux_db --remote --file=./db/schema.sql
+# 校验：应输出 table_count = 17
+npx wrangler d1 execute niux_db --remote \
+  --command "SELECT count(*) AS table_count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+
+# B. GitHub Actions（无需本地环境，macOS 11 也能用）
+# Settings > Secrets and variables > Actions 添加 CLOUDFLARE_API_TOKEN（权限 D1:Edit）
+# 与 CLOUDFLARE_ACCOUNT_ID，然后 Actions > "D1 Schema Init" > Run workflow
+
+# C. Dashboard
+# Workers & Pages > D1 > niux_db > Console，粘贴 db/schema.sql 全文执行
+```
+
+若 API 日志出现 `D1_ERROR: no such table: users`，即表示 schema 尚未导入。
+
+> D1 数据库**创建后不可改名**：`database_name` 仅供展示，真实标识是 `database_id`；改名只能新建库再迁移数据。
+
 ## ⚠️ 常见错误排查
 
 * **错误**: `Missing entry-point to Worker script`
