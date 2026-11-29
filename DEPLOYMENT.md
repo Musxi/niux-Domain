@@ -44,21 +44,27 @@ npm run deploy
 
 状态：**schema 已导入生产库（17 张表，2026-11-29）**。
 
-### 配置归属：统一在 Dashboard 管理
+### 配置归属：统一在 Cloudflare Dashboard 管理（仓库内无 wrangler.toml）
 
-`wrangler.toml` 只保留 `name` / `compatibility_date` / `pages_build_output_dir` 三个基础键，**不写 `[[d1_databases]]` 和 `[vars]`**。
+本项目**已从仓库删除 `wrangler.toml`**。原因：Pages 把 wrangler 配置文件当作「事实源」——只要仓库里存在该文件，构建日志会打印 `Found wrangler.toml file. Reading build configuration...`，并**忽略 Dashboard 里配置的绑定**（Dashboard 对应字段变为只读）。删除该文件后，Dashboard 成为唯一配置入口。
 
-原因：Pages 以 wrangler 配置文件为「事实源」，一旦文件里声明了 `d1_databases` / `vars`，Dashboard 中同名字段会变成**只读**，无法再用图形界面改。若要让 Dashboard 成为唯一配置入口，文件里就必须留空。
+当前 Dashboard 中的实际配置（Production 与 Preview 均已配置）：
 
-Dashboard 需要配的位置：
+| 类型 | 名称 | 值 |
+| --- | --- | --- |
+| D1 binding | `DB` | `niux_db` / `2412f518-ef42-48e4-9bf0-0c7c3413084f` |
+| KV binding | `SESSION` | `c7987f6fbe084ef8b0bcf47f56eeb492`（Astro 会话驱动，adapter 默认读取该绑定） |
+| KV binding | `REDIRECTS_KV` | `2512d86324784a738e69773f68a580a5`（边缘跳转，未命中时自动降级） |
+| 变量 | `NODE_VERSION` | `20` |
+| 变量 | `SITE_URL` | `https://niux.com` |
+| 变量 | `PRIMARY_APP_HOSTS` | `niux.com,www.niux.com` |
+| 变量 | `ALLOW_DEV_MOCK_AUTH` | `false` |
+| 密钥 | `SESSION_SECRET` | 已设为 Secret（未设置时程序会退回内置 dev 密钥） |
+| 运行时 | `compatibility_date` | `2024-11-01` |
 
-| 位置 | 内容 |
-| --- | --- |
-| Settings → Build | 构建命令 `npm run build`、输出目录 `dist`、根目录 `/`、框架预设 Astro |
-| Settings → Variables and Secrets | `SESSION_SECRET`（Secret）、`ALLOW_SIMULATED_UPGRADE=false`、`PRIMARY_APP_HOSTS`、`NODE_VERSION=20` 等 |
-| Settings → Bindings | D1 database binding：变量名 `DB` → `niux_db`（Production 与 Preview 都加） |
+构建配置（Settings → Build）：构建命令 `npm run build`、输出目录 `dist`、根目录 `/`。
 
-改完绑定/变量后必须**重新部署**（Deployments → 最新一次 → Retry deployment）才会生效。
+修改绑定/变量后必须**重新部署**才会生效（Deployments → 最新一次 → Retry deployment）。
 
 ### 重新初始化表结构（仅在需要时）
 
