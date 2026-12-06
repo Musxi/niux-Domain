@@ -224,7 +224,11 @@ export const POST: APIRoute = async (ctx) => {
       priority: body.priority,
       allowDuplicateTxt:
         !upsert &&
-        (recordType === 'TXT' || recordType === 'A' || recordType === 'AAAA' || recordType === 'MX'),
+        (recordType === 'TXT' ||
+          recordType === 'A' ||
+          recordType === 'AAAA' ||
+          recordType === 'MX' ||
+          recordType === 'NS'),
     });
     return json({ ok: true, record: saved }, existingId ? 200 : 201);
   } catch (err: any) {

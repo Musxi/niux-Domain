@@ -130,7 +130,9 @@ export async function syncRecordViaProvider(
 ): Promise<EdgeSyncResult> {
   const stored: ZoneDnsCredentialResolved =
     credentialOverride?.provider &&
-    (credentialOverride.secret !== undefined || credentialOverride.upstreamZone !== undefined)
+    (credentialOverride.secret !== undefined ||
+      credentialOverride.upstreamZone !== undefined ||
+      credentialOverride.decryptError !== undefined)
       ? {
           domainId: zone.id || '',
           provider: normalizeDnsProvider(credentialOverride.provider),
@@ -138,15 +140,17 @@ export async function syncRecordViaProvider(
           keyId: credentialOverride.keyId ?? '',
           secret: credentialOverride.secret ?? '',
           keyHint: credentialOverride.keyHint ?? '',
+          decryptError: credentialOverride.decryptError,
         }
       : await resolveZoneDnsCredential(env, zone.id, zone);
 
-  if (stored.decryptError) {
+  const decryptErr = stored.decryptError || credentialOverride?.decryptError;
+  if (decryptErr && !credentialOverride?.secret?.trim()) {
     return {
       syncStatus: 'failed',
       cfRecordId: record.cfRecordId || null,
       syncNote: 'credential_decrypt_failed',
-      error: stored.decryptError,
+      error: decryptErr,
     };
   }
 
@@ -197,9 +201,24 @@ export async function revokeRecordViaProvider(
   record: { type: string; cfRecordId?: string | null },
   credentialOverride?: Partial<ZoneDnsCredentialResolved>
 ): Promise<{ ok: boolean; error?: string }> {
-  const stored = await resolveZoneDnsCredential(env, zone.id, zone);
-  if (stored.decryptError && credentialOverride?.secret === undefined) {
-    return { ok: false, error: stored.decryptError };
+  const stored: ZoneDnsCredentialResolved =
+    credentialOverride?.provider &&
+    (credentialOverride.secret !== undefined ||
+      credentialOverride.upstreamZone !== undefined ||
+      credentialOverride.decryptError !== undefined)
+      ? {
+          domainId: zone.id || '',
+          provider: normalizeDnsProvider(credentialOverride.provider),
+          upstreamZone: credentialOverride.upstreamZone ?? zone.cfZoneId ?? '',
+          keyId: credentialOverride.keyId ?? '',
+          secret: credentialOverride.secret ?? '',
+          keyHint: credentialOverride.keyHint ?? '',
+          decryptError: credentialOverride.decryptError,
+        }
+      : await resolveZoneDnsCredential(env, zone.id, zone);
+  const decryptErr = stored.decryptError || credentialOverride?.decryptError;
+  if (decryptErr && !credentialOverride?.secret?.trim()) {
+    return { ok: false, error: decryptErr };
   }
   const provider = normalizeDnsProvider(credentialOverride?.provider ?? zone.dnsProvider ?? stored.provider);
   const upstreamZone = credentialOverride?.upstreamZone?.trim() || stored.upstreamZone || zone.cfZoneId?.trim() || '';

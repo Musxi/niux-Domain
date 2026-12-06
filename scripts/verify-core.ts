@@ -1296,8 +1296,113 @@ test('provider.ts returns decryptError instead of silent empty credentials when 
     });
     assert.equal(verifyRes.ok, false);
     assert.equal(verifyRes.error, resolved.decryptError);
+
+    // Real store.ts call path: resolveZoneProviderContext passes credentialOverride with secret='' and decryptError
+    const ctxOut = await ServerStore.resolveZoneProviderContext(rotatedKeyEnv, {
+      id: 'zone_dp_1',
+      dnsProvider: 'dnspod',
+      cfZoneId: 'dp.niux.com',
+      fullAddress: 'dp.niux.com',
+      allowRegistration: true,
+      description: '',
+      category: 'dev',
+      gradientClass: '',
+      letter: 'D',
+      isPremium: false,
+      isMarketplaceListed: false,
+      listingType: 'buy_now',
+      salePrice: 0,
+      currency: 'USD',
+    });
+    assert.equal(ctxOut.credential.secret, '');
+    assert.equal(ctxOut.credential.decryptError, resolved.decryptError);
+
+    const ctxSync = await syncRecordViaProvider(
+      rotatedKeyEnv,
+      ctxOut.zone,
+      'app.dp.niux.com',
+      { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: '888' },
+      ctxOut.credential
+    );
+    assert.equal(ctxSync.syncStatus, 'failed');
+    assert.equal(ctxSync.syncNote, 'credential_decrypt_failed');
+    assert.equal(ctxSync.error, resolved.decryptError);
+
+    const ctxRevoke = await revokeRecordViaProvider(
+      rotatedKeyEnv,
+      ctxOut.zone,
+      'app.dp.niux.com',
+      { type: 'A', cfRecordId: '888' },
+      ctxOut.credential
+    );
+    assert.equal(ctxRevoke.ok, false);
+    assert.equal(ctxRevoke.error, resolved.decryptError);
   } finally {
     console.warn = origWarn;
+  }
+
+  // Real SQLite D1 suspend & release fail-closed verification (preserves cf_record_id and aborts release)
+  const { sqlite, env: sqEnv } = createSqliteD1Env();
+  const rotatedSqEnv = {
+    ...sqEnv,
+    ENCRYPTION_MASTER_KEY: 'rotated-master-key-32-chars-min-5678',
+  } as CloudflareEnv;
+
+  sqlite
+    .prepare(
+      `INSERT INTO domains (id, name, tld, full_address, allow_registration, dns_provider, owner_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run('zone_dp_real', 'dp', '.niux.com', 'dp.niux.com', 1, 'dnspod', null, 'available');
+  sqlite
+    .prepare(
+      `INSERT INTO zone_dns_credentials (domain_id, provider, upstream_zone, key_id_enc, secret_enc, key_hint)
+       VALUES (?, 'dnspod', 'dp.niux.com', ?, ?, 'al_2')`
+    )
+    .run('zone_dp_real', keyIdEnc, secretEnc);
+  sqlite
+    .prepare(
+      `INSERT INTO domains (id, name, tld, full_address, allow_registration, dns_provider, owner_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run('dom_dp_sub_1', 'bad.dp', '.niux.com', 'bad.dp.niux.com', 0, 'dnspod', 'u_1', 'sold');
+  sqlite
+    .prepare(
+      `INSERT INTO registrations (id, domain_id, domain_name, owner_id, registrant_name, registrant_email, initial_record_type, initial_record_value, status, is_paid, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'A', '1.2.3.4', 'active', 0, datetime('now', '+30 days'))`
+    )
+    .run('reg_dp_sub_1', 'dom_dp_sub_1', 'bad.dp.niux.com', 'u_1', 'U', 'u@niux.com');
+  sqlite
+    .prepare(
+      `INSERT INTO domain_records (id, domain_id, host, type, value, ttl, proxied, cf_record_id, sync_status, is_active)
+       VALUES (?, ?, '@', 'A', '1.2.3.4', 600, 0, '9912345', 'synced', 1)`
+    )
+    .run('rec_dp_1', 'dom_dp_sub_1');
+
+  const warnMute = console.warn;
+  console.warn = () => {};
+  try {
+    const suspOut = await ServerStore.mutateRegistration(rotatedSqEnv, 'reg_dp_sub_1', 'suspend', 'admin', 'phishing');
+    assert.equal(suspOut.affectedDnsCount, 0);
+    assert.equal(suspOut.failedDnsCount, 1);
+
+    const recRow = sqlite
+      .prepare('SELECT cf_record_id, sync_status, last_error FROM domain_records WHERE id = ?')
+      .get('rec_dp_1') as { cf_record_id: string | null; sync_status: string; last_error: string | null };
+    assert.equal(recRow.cf_record_id, '9912345', 'Failed upstream revoke must preserve cf_record_id');
+    assert.equal(recRow.sync_status, 'failed');
+    assert.ok(recRow.last_error?.includes('ENCRYPTION_MASTER_KEY'));
+
+    await assert.rejects(
+      () => ServerStore.releaseRegistration(rotatedSqEnv, 'reg_dp_sub_1', 'admin'),
+      /中止释放/
+    );
+    const stillReg = sqlite.prepare('SELECT id FROM registrations WHERE id = ?').get('reg_dp_sub_1');
+    const stillRec = sqlite.prepare('SELECT id, cf_record_id FROM domain_records WHERE id = ?').get('rec_dp_1') as { id: string; cf_record_id: string } | undefined;
+    assert.ok(stillReg, 'Failed release must keep registration row in D1');
+    assert.equal(stillRec?.cf_record_id, '9912345', 'Failed release must keep domain_records row in D1');
+  } finally {
+    console.warn = warnMute;
   }
 });
 
@@ -1539,6 +1644,36 @@ test('ServerStore enforces non-admin isPaid=false, same-host CNAME/REDIRECT & pl
       graceMs >= expectedMinMs && graceMs <= expectedMaxMs,
       `grace_until must be computed from pause time nowMs + 14d (got ${afterPauseRow.grace_until})`
     );
+
+    // 23d. Multi-NS records on same host are permitted (e.g. dual nameservers for subdomain delegation)
+    const adminUser: any = {
+      id: 'u_adm_1',
+      name: 'Admin',
+      email: 'admin@niux.com',
+      role: 'admin',
+      plan: 'enterprise',
+    };
+    await ServerStore.saveDomainRecord(env, adminUser, {
+      domainId: regOut.domainId,
+      host: 'deleg',
+      recordType: 'NS',
+      value: 'ns1.example.com',
+      allowDuplicateTxt: true,
+    });
+    await ServerStore.saveDomainRecord(env, adminUser, {
+      domainId: regOut.domainId,
+      host: 'deleg',
+      recordType: 'NS',
+      value: 'ns2.example.com',
+      allowDuplicateTxt: true,
+    });
+    const delegRecs = (await ServerStore.getDomainRecords(env, regOut.domainId)).filter(
+      (r) => r.host === 'deleg' && r.recordType === 'NS'
+    );
+    assert.equal(delegRecs.length, 2, 'Two NS records on the same host should coexist');
+    for (const r of delegRecs) {
+      await ServerStore.deleteDomainRecord(env, adminUser, regOut.domainId, r.id);
+    }
 
     // Immediate second run must NOT release the newly-paused domain
     const rec2 = await ServerStore.reconcileExpiredDomains(env, 10);

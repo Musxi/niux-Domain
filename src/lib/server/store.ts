@@ -1517,34 +1517,61 @@ export const ServerStore = {
     env: CloudflareEnv,
     domainId: string,
     domainName: string,
-    providerCtx: { zone: DnsProviderZoneRef; credential: ZoneDnsCredentialResolved }
-  ): Promise<number> {
+    providerCtx: { zone: DnsProviderZoneRef; credential: ZoneDnsCredentialResolved },
+    operator = 'system:pause'
+  ): Promise<{ affectedDnsCount: number; failedDnsCount: number }> {
     const recs = await this.getDomainRecords(env, domainId);
-    let affected = 0;
+    let affectedDnsCount = 0;
+    let failedDnsCount = 0;
     for (const rec of recs) {
       const fqdn = rec.host === '@' ? domainName : `${rec.host}.${domainName}`;
-      await revokeRecordViaProvider(
+      const revokeRes = await revokeRecordViaProvider(
         env,
         providerCtx.zone,
         fqdn,
         { type: rec.recordType, cfRecordId: rec.cfRecordId },
         providerCtx.credential
       );
-      if (env.DB) {
-        await env.DB.prepare(
-          "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-        )
-          .bind(rec.id)
-          .run();
+      if (revokeRes.ok) {
+        if (env.DB) {
+          await env.DB.prepare(
+            "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+          )
+            .bind(rec.id)
+            .run();
+        } else {
+          rec.isActive = false;
+          rec.cfRecordId = undefined;
+          rec.syncStatus = 'paused';
+          rec.lastError = undefined;
+          rec.lastUpdated = new Date().toISOString();
+        }
+        affectedDnsCount += 1;
       } else {
-        rec.isActive = false;
-        rec.cfRecordId = undefined;
-        rec.syncStatus = 'paused';
-        rec.lastUpdated = new Date().toISOString();
+        const errMsg = revokeRes.error || '上游 DNS 撤销失败';
+        if (env.DB) {
+          await env.DB.prepare(
+            "UPDATE domain_records SET is_active = 0, sync_status = 'failed', last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+          )
+            .bind(errMsg, rec.id)
+            .run();
+        } else {
+          rec.isActive = false;
+          rec.syncStatus = 'failed';
+          rec.lastError = errMsg;
+          rec.lastUpdated = new Date().toISOString();
+        }
+        await this.logAudit(
+          env,
+          'Upstream DNS Revoke Failed',
+          operator,
+          'error',
+          `Failed to revoke ${fqdn} (${rec.recordType}, cfRecordId=${rec.cfRecordId || 'none'}): ${errMsg}`
+        );
+        failedDnsCount += 1;
       }
-      affected += 1;
     }
-    return affected;
+    return { affectedDnsCount, failedDnsCount };
   },
 
   async _restoreDomainRecords(
@@ -1647,7 +1674,9 @@ export const ServerStore = {
         `${reg.domainName} activated; restored ${affectedDnsCount} DNS record(s)`
       );
     } else if (action === 'suspend' || action === 'reject') {
-      affectedDnsCount = await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx);
+      const paused = await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx, operator);
+      affectedDnsCount = paused.affectedDnsCount;
+      failedDnsCount = paused.failedDnsCount;
       reg.status = 'suspended';
       reg.suspendReason = reason?.trim() || (action === 'reject' ? '审核未通过' : '违反平台使用条款');
       if (env.DB) {
@@ -1664,8 +1693,8 @@ export const ServerStore = {
         env,
         action === 'reject' ? 'Reject Registration' : 'Suspend Domain',
         operator,
-        'warning',
-        `${reg.domainName} suspended (${reg.suspendReason}); paused ${affectedDnsCount} live DNS record(s)`
+        failedDnsCount > 0 ? 'error' : 'warning',
+        `${reg.domainName} suspended (${reg.suspendReason}); paused ${affectedDnsCount} live DNS record(s)${failedDnsCount > 0 ? `, failed to revoke ${failedDnsCount} record(s)` : ''}`
       );
     } else if (action === 'renew') {
       const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
@@ -1973,9 +2002,9 @@ export const ServerStore = {
           Math.max(computedGraceMs, Number.isFinite(existingGraceMs) ? existingGraceMs : 0)
         ).toISOString();
 
-        const pausedCount = domainId
-          ? await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx)
-          : 0;
+        const pauseRes = domainId
+          ? await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx, 'system:expiry-reconciler')
+          : { affectedDnsCount: 0, failedDnsCount: 0 };
         reg.status = 'expired';
         reg.graceUntil = graceUntilIso;
 
@@ -1996,13 +2025,23 @@ export const ServerStore = {
           env,
           'Expire Domain (Grace Period)',
           'system:expiry-reconciler',
-          'warning',
-          `${reg.domainName} expired; paused ${pausedCount} DNS record(s); grace until ${graceUntilIso.split('T')[0]}`
+          pauseRes.failedDnsCount > 0 ? 'error' : 'warning',
+          `${reg.domainName} expired; paused ${pauseRes.affectedDnsCount} DNS record(s)${pauseRes.failedDnsCount > 0 ? `, failed ${pauseRes.failedDnsCount}` : ''}; grace until ${graceUntilIso.split('T')[0]}`
         );
         expiredPaused += 1;
       } else if (reg.status === 'expired') {
-        await this.releaseRegistration(env, reg.id, 'system:expiry-reconciler');
-        released += 1;
+        try {
+          await this.releaseRegistration(env, reg.id, 'system:expiry-reconciler');
+          released += 1;
+        } catch (err: any) {
+          await this.logAudit(
+            env,
+            'Expiry Release Aborted',
+            'system:expiry-reconciler',
+            'error',
+            `Skipped release of ${reg.domainName}: ${err?.message || 'upstream revoke failed'}`
+          );
+        }
       }
     }
 
@@ -2023,15 +2062,25 @@ export const ServerStore = {
     const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
 
     const recs = await this.getDomainRecords(env, domainId);
+    const revokeFailures: string[] = [];
     for (const rec of recs) {
       const fqdn = rec.host === '@' ? reg.domainName : `${rec.host}.${reg.domainName}`;
-      await revokeRecordViaProvider(
+      const revokeRes = await revokeRecordViaProvider(
         env,
         providerCtx.zone,
         fqdn,
         { type: rec.recordType, cfRecordId: rec.cfRecordId },
         providerCtx.credential
       );
+      if (!revokeRes.ok) {
+        revokeFailures.push(`${fqdn} (${rec.recordType}): ${revokeRes.error || '上游 DNS 撤销失败'}`);
+      }
+    }
+
+    if (revokeFailures.length > 0) {
+      const detail = `中止释放 ${reg.domainName}，上游 DNS 记录撤销失败（已保留数据库记录防孤儿）：${revokeFailures.join('; ')}`;
+      await this.logAudit(env, 'Force Release Aborted (Upstream Revoke Failed)', operator, 'error', detail);
+      throw new Error(detail);
     }
 
     if (env.DB) {
@@ -2137,7 +2186,7 @@ export const ServerStore = {
     const host = hostCheck.normalized;
     const cleanVal = input.value.trim();
 
-    const MULTI_VALUE_TYPES: RecordType[] = ['TXT', 'A', 'AAAA', 'MX'];
+    const MULTI_VALUE_TYPES: RecordType[] = ['TXT', 'A', 'AAAA', 'MX', 'NS'];
     const MAX_RECORDS_BY_PLAN: Record<UserPlan, number> = {
       free: 10,
       pro: 50,
@@ -2330,13 +2379,26 @@ export const ServerStore = {
     const fqdn = target.host === '@' ? dom.fullAddress : `${target.host}.${dom.fullAddress}`;
     const matchedZone = resolveEffectiveApprovalPolicy(dom.fullAddress, undefined, zones).matchedZone;
     const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
-    await revokeRecordViaProvider(
+    const revokeRes = await revokeRecordViaProvider(
       env,
       providerCtx.zone,
       fqdn,
       { type: target.recordType, cfRecordId: target.cfRecordId },
       providerCtx.credential
     );
+    if (!revokeRes.ok) {
+      const errMsg = revokeRes.error || '上游 DNS 记录撤销失败，已保留本地记录';
+      if (env.DB) {
+        await env.DB.prepare("UPDATE domain_records SET sync_status = 'failed', last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+          .bind(errMsg, recordId)
+          .run();
+      } else {
+        target.syncStatus = 'failed';
+        target.lastError = errMsg;
+      }
+      await this.logAudit(env, 'Delete DNS Record Failed', user.email || user.id, 'error', `${fqdn} (${target.recordType}): ${errMsg}`);
+      throw new Error(errMsg);
+    }
 
     if (env.DB) {
       await env.DB.prepare('DELETE FROM domain_records WHERE id = ?').bind(recordId).run();
@@ -2487,7 +2549,7 @@ export const ServerStore = {
       const dom = domains.find((d) => d.id === target.domainId);
       const matchedZone = resolveEffectiveApprovalPolicy(target.domainFullAddress, undefined, zones).matchedZone;
       const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
-      await revokeRecordViaProvider(
+      const revokeRes = await revokeRecordViaProvider(
         env,
         providerCtx.zone,
         target.fqdn,
@@ -2497,6 +2559,26 @@ export const ServerStore = {
         },
         providerCtx.credential
       );
+      if (!revokeRes.ok) {
+        const errMsg = revokeRes.error || '上游 DNS 记录撤销失败，已保留 cf_record_id';
+        if (env.DB) {
+          await env.DB.prepare(
+            "UPDATE domain_records SET is_active = 0, sync_status = 'failed', last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+          )
+            .bind(errMsg, recordId)
+            .run();
+        } else {
+          const raw = getMemoryStore().records.find((r) => r.id === recordId);
+          if (raw) {
+            raw.isActive = false;
+            raw.syncStatus = 'failed';
+            raw.lastError = errMsg;
+            raw.lastUpdated = new Date().toISOString();
+          }
+        }
+        await this.logAudit(env, 'Pause DNS Record Failed', operator, 'error', `${target.fqdn} (${target.recordType}): ${errMsg}`);
+        throw new Error(errMsg);
+      }
       if (env.DB) {
         await env.DB.prepare(
           "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', updated_at = CURRENT_TIMESTAMP WHERE id = ?"

@@ -311,7 +311,10 @@ export async function revokeDnspodRecord(
   const keyId = credential.keyId.trim();
   const secret = credential.secret.trim();
   if (!upstreamZone || !keyId || !secret) {
-    return env.DB ? { ok: true } : { ok: true };
+    if (env.DB) {
+      return { ok: false, error: 'DNSPod 凭据缺失，无法撤销上游解析记录' };
+    }
+    return { ok: true };
   }
   const recordIdNum = Number(record.cfRecordId.trim());
   if (!Number.isInteger(recordIdNum) || recordIdNum <= 0) {

@@ -324,7 +324,10 @@ export async function revokeAliDnsRecord(
   const keyId = credential.keyId.trim();
   const secret = credential.secret.trim();
   if (!keyId || !secret) {
-    return env.DB ? { ok: true } : { ok: true };
+    if (env.DB) {
+      return { ok: false, error: 'AliDNS 凭据缺失，无法撤销上游解析记录' };
+    }
+    return { ok: true };
   }
 
   try {
