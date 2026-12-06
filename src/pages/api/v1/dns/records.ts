@@ -222,7 +222,9 @@ export const POST: APIRoute = async (ctx) => {
       ttl: body.ttl,
       proxied: body.proxied,
       priority: body.priority,
-      allowDuplicateTxt: !upsert,
+      allowDuplicateTxt:
+        !upsert &&
+        (recordType === 'TXT' || recordType === 'A' || recordType === 'AAAA' || recordType === 'MX'),
     });
     return json({ ok: true, record: saved }, existingId ? 200 : 201);
   } catch (err: any) {

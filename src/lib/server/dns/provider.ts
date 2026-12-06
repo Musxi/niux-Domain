@@ -16,6 +16,7 @@ export interface ZoneDnsCredentialResolved {
   keyId: string;
   secret: string;
   keyHint: string;
+  decryptError?: string;
 }
 
 export interface DnsProviderZoneRef {
@@ -86,17 +87,34 @@ export async function resolveZoneDnsCredential(
       return fallback;
     }
 
-    const keyId = row.key_id_enc ? await decryptSecret(row.key_id_enc, env) : '';
-    const secret = row.secret_enc ? await decryptSecret(row.secret_enc, env) : '';
-
-    return {
+    const resolvedBase: ZoneDnsCredentialResolved = {
       domainId: row.domain_id,
       provider: normalizeDnsProvider(row.provider),
       upstreamZone: row.upstream_zone?.trim() || fallback.upstreamZone,
-      keyId,
-      secret,
+      keyId: '',
+      secret: '',
       keyHint: row.key_hint || '',
     };
+
+    try {
+      const keyId = row.key_id_enc ? await decryptSecret(row.key_id_enc, env) : '';
+      const secret = row.secret_enc ? await decryptSecret(row.secret_enc, env) : '';
+
+      return {
+        ...resolvedBase,
+        keyId,
+        secret,
+      };
+    } catch (decryptErr) {
+      console.warn(
+        `[DNS Provider] Failed to decrypt stored credentials for domain ${row.domain_id}:`,
+        decryptErr
+      );
+      return {
+        ...resolvedBase,
+        decryptError: 'DNS 凭据解密失败，请检查 ENCRYPTION_MASTER_KEY 或在后台重新保存密钥',
+      };
+    }
   } catch (err) {
     console.error('Failed to resolve zone DNS credential:', err);
     return fallback;
@@ -110,7 +128,7 @@ export async function syncRecordViaProvider(
   record: DnsProviderSyncRecordInput,
   credentialOverride?: Partial<ZoneDnsCredentialResolved>
 ): Promise<EdgeSyncResult> {
-  const stored =
+  const stored: ZoneDnsCredentialResolved =
     credentialOverride?.provider &&
     (credentialOverride.secret !== undefined || credentialOverride.upstreamZone !== undefined)
       ? {
@@ -122,6 +140,15 @@ export async function syncRecordViaProvider(
           keyHint: credentialOverride.keyHint ?? '',
         }
       : await resolveZoneDnsCredential(env, zone.id, zone);
+
+  if (stored.decryptError) {
+    return {
+      syncStatus: 'failed',
+      cfRecordId: record.cfRecordId || null,
+      syncNote: 'credential_decrypt_failed',
+      error: stored.decryptError,
+    };
+  }
 
   const provider = normalizeDnsProvider(credentialOverride?.provider ?? zone.dnsProvider ?? stored.provider);
   const upstreamZone = credentialOverride?.upstreamZone?.trim() || stored.upstreamZone || zone.cfZoneId?.trim() || '';
@@ -171,6 +198,9 @@ export async function revokeRecordViaProvider(
   credentialOverride?: Partial<ZoneDnsCredentialResolved>
 ): Promise<{ ok: boolean; error?: string }> {
   const stored = await resolveZoneDnsCredential(env, zone.id, zone);
+  if (stored.decryptError && credentialOverride?.secret === undefined) {
+    return { ok: false, error: stored.decryptError };
+  }
   const provider = normalizeDnsProvider(credentialOverride?.provider ?? zone.dnsProvider ?? stored.provider);
   const upstreamZone = credentialOverride?.upstreamZone?.trim() || stored.upstreamZone || zone.cfZoneId?.trim() || '';
   const keyId = credentialOverride?.keyId ?? stored.keyId;
@@ -201,6 +231,9 @@ export async function verifyZoneViaProvider(
     ? await resolveZoneDnsCredential(env, params.domainId, { dnsProvider: normalizeDnsProvider(params.provider) })
     : null;
   const provider = normalizeDnsProvider(params.provider ?? stored?.provider);
+  if (stored?.decryptError && !params.secret?.trim()) {
+    return { ok: false, provider, error: stored.decryptError };
+  }
   const upstreamZone = params.upstreamZone?.trim() || stored?.upstreamZone || '';
   const keyId = params.keyId?.trim() || stored?.keyId || '';
   const secret = params.secret?.trim() || stored?.secret || '';

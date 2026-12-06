@@ -266,6 +266,16 @@ export async function syncDnspodRecord(
           syncNote: 'dnspod_updated',
         };
       }
+      const errCode = modifyRes.errorCode || '';
+      const isMissingRecord = errCode.includes('RecordIdInvalid') || errCode.includes('ResourceNotFound');
+      if (!isMissingRecord) {
+        return {
+          syncStatus: 'failed',
+          cfRecordId: record.cfRecordId || null,
+          syncNote: 'dnspod_modify_failed',
+          error: modifyRes.errorMessage || 'DNSPod ModifyRecord failed',
+        };
+      }
     }
 
     const createRes = await callDnspodApi<{ RecordId?: number }>(keyId, secret, 'CreateRecord', basePayload);

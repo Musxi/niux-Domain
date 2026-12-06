@@ -9,6 +9,8 @@ const IPV4_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]
 const IPV6_GROUP_REGEX = /^[0-9a-fA-F]{1,4}$/;
 const HOSTNAME_REGEX = /^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9])$/;
 const SUBDOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const DNS_HOST_STANDARD_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const DNS_HOST_UNDERSCORE_LABEL_REGEX = /^_[a-z0-9_][a-z0-9_-]{0,61}$/;
 
 function parseIPv6Hextets(raw: string): number[] | null {
   const clean = raw.trim();
@@ -259,6 +261,42 @@ export const Validators = {
 
   canProxyRecordType: (type: RecordType): boolean => {
     return type === 'A' || type === 'AAAA' || type === 'CNAME';
+  },
+
+  validateDnsHost: (host: string): { valid: boolean; normalized: string; reason?: string } => {
+    const clean = (host || '').trim().toLowerCase();
+    if (!clean || clean === '@') {
+      return { valid: true, normalized: '@' };
+    }
+    if (clean.length > 128) {
+      return { valid: false, normalized: clean, reason: 'DNS host must be 128 characters or fewer.' };
+    }
+    if (clean.startsWith('.') || clean.endsWith('.') || clean.includes('..')) {
+      return {
+        valid: false,
+        normalized: clean,
+        reason: 'DNS host cannot start or end with a dot or contain consecutive dots.',
+      };
+    }
+    const segments = clean.split('.');
+    for (const seg of segments) {
+      if (seg.length < 1 || seg.length > 63) {
+        return {
+          valid: false,
+          normalized: clean,
+          reason: 'Each DNS host label must be between 1 and 63 characters.',
+        };
+      }
+      if (!DNS_HOST_STANDARD_LABEL_REGEX.test(seg) && !DNS_HOST_UNDERSCORE_LABEL_REGEX.test(seg)) {
+        return {
+          valid: false,
+          normalized: clean,
+          reason:
+            'Invalid DNS host label. Use lowercase letters, digits, hyphens, or valid underscore service labels (e.g. _acme-challenge).',
+        };
+      }
+    }
+    return { valid: true, normalized: clean };
   },
 
   validateDnsValue: (type: string, value: string): { valid: boolean; reason?: string } => {

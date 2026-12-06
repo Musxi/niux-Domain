@@ -74,6 +74,7 @@ import {
   checkCloudflareSafetyDns,
   type SafetyEvaluationResult,
 } from './safetyScanner';
+import { Validators } from '../../utils/validators';
 import { sanitizeSystemConfig, ServerValidators } from './security';
 
 interface StoredZoneCredentialMemory {
@@ -1127,7 +1128,7 @@ export const ServerStore = {
       value: string;
       isAdmin: boolean;
     }
-  ): Promise<{ provider: DnsProviderType }> {
+  ): Promise<{ provider: DnsProviderType; requiresManualReview: boolean; brandMatches: string[] }> {
     const provider = normalizeDnsProvider(params.matchedZone?.dnsProvider);
     if (provider !== 'cloudflare' && params.recordType === 'REDIRECT') {
       throw new Error(`当前后缀（${provider.toUpperCase()}）不支持边缘 302 REDIRECT 记录，请选择 A / AAAA / CNAME / TXT 记录。`);
@@ -1137,6 +1138,9 @@ export const ServerStore = {
     if (!valCheck.valid) {
       throw new Error(valCheck.reason || 'DNS 记录值格式不合法');
     }
+
+    let requiresManualReview = false;
+    let brandMatches: string[] = [];
 
     if (!params.isAdmin) {
       const blocked = ServerValidators.isBlockedTarget(params.value, config.security.blockedTargets);
@@ -1152,14 +1156,19 @@ export const ServerStore = {
 
       const brandCheck = checkBrandAndAbuseLabel(params.labelForBrandCheck);
       if (brandCheck.flagged) {
-        await this.logAudit(
-          env,
-          'Safety Precheck Blocked (Brand/Abuse)',
-          user.email || user.id,
-          'warning',
-          `${params.domainFullAddress} (${params.host}): ${brandCheck.reason}`
-        );
-        throw new Error(`域名或主机记录命中高危仿冒/违规词库（${brandCheck.matches.join(', ')}），已被安全策略拦截。`);
+        if (brandCheck.severity === 'review') {
+          requiresManualReview = true;
+          brandMatches = brandCheck.matches;
+        } else {
+          await this.logAudit(
+            env,
+            'Safety Precheck Blocked (Brand/Abuse)',
+            user.email || user.id,
+            'warning',
+            `${params.domainFullAddress} (${params.host}): ${brandCheck.reason}`
+          );
+          throw new Error(`域名或主机记录命中高危仿冒/违规词库（${brandCheck.matches.join(', ')}），已被安全策略拦截。`);
+        }
       }
 
       const dohTarget = extractTargetForDoh(params.recordType, params.value);
@@ -1179,7 +1188,7 @@ export const ServerStore = {
       }
     }
 
-    return { provider };
+    return { provider, requiresManualReview, brandMatches };
   },
 
   async registerDomain(
@@ -1214,15 +1223,20 @@ export const ServerStore = {
     }
 
     const { effectiveMode, matchedZone } = resolveEffectiveApprovalPolicy(fullAddress, config, zones);
-    const { provider } = await this._validateAndScreenDnsInput(env, config, user, {
-      domainFullAddress: fullAddress,
-      labelForBrandCheck: label,
-      matchedZone,
-      host: '@',
-      recordType: input.initialRecordType,
-      value: input.initialRecordValue,
-      isAdmin,
-    });
+    const { provider, requiresManualReview, brandMatches } = await this._validateAndScreenDnsInput(
+      env,
+      config,
+      user,
+      {
+        domainFullAddress: fullAddress,
+        labelForBrandCheck: label,
+        matchedZone,
+        host: '@',
+        recordType: input.initialRecordType,
+        value: input.initialRecordValue,
+        isAdmin,
+      }
+    );
 
     if (!isAdmin) {
       const plan = config.plans[user.plan || 'free'];
@@ -1239,13 +1253,24 @@ export const ServerStore = {
       throw new Error(`${fullAddress} 已被其他用户抢注。`);
     }
 
+    const serverPrice = Number(existing?.salePrice || 0);
+    if (!isAdmin && serverPrice > 0) {
+      throw new Error('精选标价域名暂不支持直连免付开通，请走经纪议价或联系管理员');
+    }
+
     const nsRequiresReview = !isAdmin && input.initialRecordType === 'NS';
-    const requiresManual = (!isAdmin && effectiveMode === 'manual') || nsRequiresReview;
+    const brandRequiresReview = !isAdmin && requiresManualReview;
+    const requiresManual =
+      (!isAdmin && effectiveMode === 'manual') || nsRequiresReview || brandRequiresReview;
     const regStatus: DomainRegistrationData['status'] = requiresManual ? 'pending_verification' : 'active';
 
-    const price = existing?.salePrice ?? input.paymentAmount ?? 0;
-    const isPaid = Boolean(price > 0 || input.isPaid);
     const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
+    const price = isAdmin
+      ? serverPrice > 0
+        ? serverPrice
+        : Math.max(0, Number(input.paymentAmount || 0))
+      : 0;
+    const isPaid = isAdmin ? Boolean(price > 0 || input.isPaid) : false;
     const defaultDays = !isPaid && (user.plan || 'free') === 'free' ? lc.freeDefaultDays : lc.paidDefaultDays;
 
     const now = new Date();
@@ -1437,12 +1462,16 @@ export const ServerStore = {
       env,
       nsRequiresReview
         ? 'NS Delegation Pending Review'
+        : brandRequiresReview
+        ? 'Brand Label Pending Review'
         : requiresManual
         ? 'Register Domain (Pending Review)'
         : 'Register Domain',
       user.email || user.id,
-      nsRequiresReview ? 'warning' : 'success',
-      `${fullAddress} [${regStatus}] (${dnsRecord.recordType} -> ${dnsRecord.value})`
+      nsRequiresReview || brandRequiresReview ? 'warning' : 'success',
+      brandRequiresReview
+        ? `${fullAddress} [${regStatus}] (brand review: ${brandMatches.join(', ')}) (${dnsRecord.recordType} -> ${dnsRecord.value})`
+        : `${fullAddress} [${regStatus}] (${dnsRecord.recordType} -> ${dnsRecord.value})`
     );
 
     return { domainId, registration, order };
@@ -1937,11 +1966,12 @@ export const ServerStore = {
           continue;
         }
 
-        // Transition active -> expired, pause DNS, and set grace_until
-        const expMs = Date.parse(reg.expiresAt);
-        const computedGraceMs = (Number.isFinite(expMs) ? expMs : nowMs) + graceDays * 86_400_000;
+        // Transition active -> expired, pause DNS, and set grace_until from actual pause time
+        const computedGraceMs = nowMs + graceDays * 86_400_000;
         const existingGraceMs = reg.graceUntil ? Date.parse(reg.graceUntil) : 0;
-        const graceUntilIso = new Date(Math.max(computedGraceMs, existingGraceMs)).toISOString();
+        const graceUntilIso = new Date(
+          Math.max(computedGraceMs, Number.isFinite(existingGraceMs) ? existingGraceMs : 0)
+        ).toISOString();
 
         const pausedCount = domainId
           ? await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx)
@@ -2100,26 +2130,85 @@ export const ServerStore = {
       }
     }
 
-    const host = (input.host || '@').trim().toLowerCase() || '@';
+    const hostCheck = Validators.validateDnsHost(input.host || '@');
+    if (!hostCheck.valid) {
+      throw new Error(hostCheck.reason || 'DNS 主机记录格式不合法');
+    }
+    const host = hostCheck.normalized;
     const cleanVal = input.value.trim();
+
+    const MULTI_VALUE_TYPES: RecordType[] = ['TXT', 'A', 'AAAA', 'MX'];
+    const MAX_RECORDS_BY_PLAN: Record<UserPlan, number> = {
+      free: 10,
+      pro: 50,
+      enterprise: 200,
+    };
+
+    const existingRecs = await this.getDomainRecords(env, dom.id);
+    const isMultiValueType = MULTI_VALUE_TYPES.includes(input.recordType);
+    const shouldInsertNew = Boolean(input.allowDuplicateTxt) && isMultiValueType && !input.id;
+    const existing = !shouldInsertNew && input.id ? existingRecs.find((r) => r.id === input.id) : undefined;
+    const recId = existing?.id || `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    if (!existing && !isAdmin) {
+      const userPlan: UserPlan = user.plan === 'pro' || user.plan === 'enterprise' ? user.plan : 'free';
+      const maxRecords = MAX_RECORDS_BY_PLAN[userPlan];
+      if (existingRecs.length >= maxRecords) {
+        throw new Error(`当前套餐（${userPlan}）单域名最多支持 ${maxRecords} 条 DNS 记录，请删除旧记录或升级套餐。`);
+      }
+    }
+
+    const sameHostOthers = existingRecs.filter(
+      (r) => r.id !== recId && (r.host || '@').toLowerCase() === host
+    );
+    if (input.recordType === 'CNAME') {
+      if (sameHostOthers.some((r) => r.recordType === 'CNAME')) {
+        throw new Error(`主机记录 "${host}" 下已存在 CNAME 记录，禁止同时存在多条 CNAME，请修改原记录或使用 upsert: true 覆盖。`);
+      }
+      if (sameHostOthers.length > 0) {
+        throw new Error(`根据 RFC 1034 规范，主机记录 "${host}" 下的 CNAME 不可与其他类型记录并存，请先删除冲突记录。`);
+      }
+    } else {
+      if (sameHostOthers.some((r) => r.recordType === 'CNAME')) {
+        throw new Error(`根据 RFC 1034 规范，主机记录 "${host}" 下已存在 CNAME 记录，不可与其他类型记录并存，请先删除或替换该 CNAME 记录。`);
+      }
+      if (input.recordType === 'REDIRECT' && sameHostOthers.some((r) => r.recordType === 'REDIRECT')) {
+        throw new Error(`主机记录 "${host}" 下已存在 REDIRECT 记录，禁止同时存在多条 REDIRECT，请修改原记录或使用 upsert: true 覆盖。`);
+      }
+      if (!isMultiValueType && sameHostOthers.some((r) => r.recordType === input.recordType)) {
+        throw new Error(`主机记录 "${host}" 下的 ${input.recordType} 记录不支持同 host 多条并存，请修改原记录或使用 upsert: true 覆盖。`);
+      }
+    }
+
     const matchedZone = resolveEffectiveApprovalPolicy(dom.fullAddress, config, zones).matchedZone;
     const brandLabel = host === '@' ? dom.fullAddress : host;
 
-    const { provider } = await this._validateAndScreenDnsInput(env, config, user, {
-      domainFullAddress: dom.fullAddress,
-      labelForBrandCheck: brandLabel,
-      matchedZone,
-      host,
-      recordType: input.recordType,
-      value: cleanVal,
-      isAdmin,
-    });
+    const { provider, requiresManualReview, brandMatches } = await this._validateAndScreenDnsInput(
+      env,
+      config,
+      user,
+      {
+        domainFullAddress: dom.fullAddress,
+        labelForBrandCheck: brandLabel,
+        matchedZone,
+        host,
+        recordType: input.recordType,
+        value: cleanVal,
+        isAdmin,
+      }
+    );
 
-    const existingRecs = await this.getDomainRecords(env, dom.id);
-    const shouldInsertNew = Boolean(input.allowDuplicateTxt) && !input.id;
-    const existing = !shouldInsertNew && input.id ? existingRecs.find((r) => r.id === input.id) : undefined;
-    const recId = existing?.id || `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const fqdn = host === '@' ? dom.fullAddress : `${host}.${dom.fullAddress}`;
+    if (requiresManualReview) {
+      await this.logAudit(
+        env,
+        'Safety Precheck Review Alert (Brand)',
+        user.email || user.id,
+        'warning',
+        `${fqdn} ${input.recordType} -> ${cleanVal} (matched review brand keyword: ${brandMatches.join(', ')})`
+      );
+    }
+
     const proxied =
       provider === 'cloudflare' && ServerValidators.canProxyRecordType(input.recordType)
         ? Boolean(input.proxied)

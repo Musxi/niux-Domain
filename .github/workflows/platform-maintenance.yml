@@ -36,6 +36,7 @@ jobs:
           BASE_URL="${NIUX_SITE_URL%/}"
           SCAN_COUNT="${SCAN_BATCHES:-25}"
           RECONCILE_COUNT="${RECONCILE_BATCHES:-5}"
+          FAILED=0
 
           echo "Starting safety scan batches: $SCAN_COUNT"
           for i in $(seq 1 "$SCAN_COUNT"); do
@@ -44,11 +45,26 @@ jobs:
               -X POST "${BASE_URL}/api/admin/safety/scan" \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \
-              -d '{"action":"scan_batch","limit":2}')
-            echo "HTTP $STATUS: $(cat /tmp/scan_resp.json)"
+              -d '{"action":"scan_batch","limit":2}' || true)
+            STATUS="${STATUS:-000}"
+            echo "HTTP $STATUS: $(cat /tmp/scan_resp.json 2>/dev/null || true)"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
               echo "Safety scan batch failed with HTTP $STATUS"
-              exit 1
+              FAILED=1
+              continue
+            fi
+            SCANNED_COUNT=$(node -e '
+              const fs = require("fs");
+              try {
+                const data = JSON.parse(fs.readFileSync("/tmp/scan_resp.json", "utf8"));
+                process.stdout.write(String(data?.scannedCount === 0 ? 0 : (Number(data?.scannedCount) || -1)));
+              } catch {
+                process.stdout.write("-1");
+              }
+            ')
+            if [ "$SCANNED_COUNT" -eq 0 ] 2>/dev/null; then
+              echo "No pending domains left to scan (scannedCount=0). Stopping safety scan loop early."
+              break
             fi
             sleep 2
           done
@@ -60,11 +76,29 @@ jobs:
               -X POST "${BASE_URL}/api/admin/maintenance/reconcile-expiry" \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \
-              -d '{"limit":10}')
-            echo "HTTP $STATUS: $(cat /tmp/reconcile_resp.json)"
+              -d '{"limit":10}' || true)
+            STATUS="${STATUS:-000}"
+            echo "HTTP $STATUS: $(cat /tmp/reconcile_resp.json 2>/dev/null || true)"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
               echo "Expiry reconcile batch failed with HTTP $STATUS"
-              exit 1
+              FAILED=1
+              continue
+            fi
+            SHOULD_STOP=$(node -e '
+              const fs = require("fs");
+              try {
+                const data = JSON.parse(fs.readFileSync("/tmp/reconcile_resp.json", "utf8"));
+                const stop = data?.skipped === true || Number(data?.checked) === 0;
+                process.stdout.write(stop ? "1" : "0");
+              } catch {
+                process.stdout.write("0");
+              }
+            ')
+            if [ "$SHOULD_STOP" = "1" ]; then
+              echo "Expiry reconciliation finished early (skipped or checked=0). Stopping reconcile loop."
+              break
             fi
             sleep 2
           done
+
+          exit "$FAILED"

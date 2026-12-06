@@ -251,8 +251,9 @@ export async function syncAliDnsRecord(
 
   try {
     if (record.cfRecordId?.trim()) {
+      const existingRecordId = record.cfRecordId.trim();
       const updateRes = await callAliDnsApi<{ RecordId?: string }>(keyId, secret, 'UpdateDomainRecord', {
-        RecordId: record.cfRecordId.trim(),
+        RecordId: existingRecordId,
         RR: rr,
         Type: record.type,
         Value: value,
@@ -262,8 +263,24 @@ export async function syncAliDnsRecord(
       if (updateRes.ok) {
         return {
           syncStatus: 'synced',
-          cfRecordId: updateRes.data?.RecordId || record.cfRecordId.trim(),
+          cfRecordId: updateRes.data?.RecordId || existingRecordId,
           syncNote: 'alidns_updated',
+        };
+      }
+      const errCode = updateRes.errorCode || '';
+      if (errCode === 'DomainRecordDuplicate') {
+        return {
+          syncStatus: 'synced',
+          cfRecordId: existingRecordId,
+          syncNote: 'alidns_unchanged',
+        };
+      }
+      if (errCode !== 'DomainRecordNotExist' && !errCode.includes('NotExist')) {
+        return {
+          syncStatus: 'failed',
+          cfRecordId: record.cfRecordId || null,
+          syncNote: 'alidns_update_failed',
+          error: updateRes.errorMessage || 'AliDNS UpdateDomainRecord failed',
         };
       }
     }

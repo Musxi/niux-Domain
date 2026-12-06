@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Validators } from '../src/utils/validators.ts';
 import {
@@ -20,8 +21,14 @@ import {
   verifyMutationOrigin,
 } from '../src/lib/server/security.ts';
 import { decryptSecret, encryptSecret, hasEncryptionMasterKey } from '../src/lib/server/crypto.ts';
-import { signDnspodTc3Request } from '../src/lib/server/dns/dnspod.ts';
-import { signAliDnsAcs3Request } from '../src/lib/server/dns/alidns.ts';
+import { signDnspodTc3Request, syncDnspodRecord } from '../src/lib/server/dns/dnspod.ts';
+import { signAliDnsAcs3Request, syncAliDnsRecord } from '../src/lib/server/dns/alidns.ts';
+import {
+  resolveZoneDnsCredential,
+  revokeRecordViaProvider,
+  syncRecordViaProvider,
+  verifyZoneViaProvider,
+} from '../src/lib/server/dns/provider.ts';
 import { checkBrandAndAbuseLabel, evaluateDomainSafety } from '../src/lib/server/safetyScanner.ts';
 import { getBetterAuthCapabilities } from '../src/lib/server/auth.ts';
 import { safeJsonLd } from '../src/lib/seo.ts';
@@ -1004,6 +1011,541 @@ test('db/schema.sql & 004 migration include AAAA/enterprise/revocations/credenti
   const domainsBlock = domainsBlockMatch[1];
   for (const forbiddenCol of ['secret_enc', 'key_id_enc', 'api_token', 'api_secret', 'client_secret', 'min_auth_trust']) {
     assert.equal(domainsBlock.includes(forbiddenCol), false, `domains table must not contain ${forbiddenCol}`);
+  }
+});
+
+function createSqliteD1Env(extraEnv: Record<string, any> = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(fs.readFileSync(path.resolve(process.cwd(), 'db/schema.sql'), 'utf-8'));
+
+  const db = {
+    prepare(sql: string) {
+      const makeExecutor = (args: any[]) => ({
+        async first() {
+          const row = sqlite.prepare(sql).get(...args);
+          return row === undefined ? null : row;
+        },
+        async all() {
+          const rows = sqlite.prepare(sql).all(...args);
+          return { success: true, results: rows, meta: {} };
+        },
+        async run() {
+          const info = sqlite.prepare(sql).run(...args);
+          return {
+            success: true,
+            results: [],
+            meta: {
+              changes: Number(info.changes || 0),
+              last_row_id: Number(info.lastInsertRowid || 0),
+            },
+          };
+        },
+      });
+      return {
+        bind(...args: any[]) {
+          return makeExecutor(args.map((v) => (v === undefined ? null : v)));
+        },
+        ...makeExecutor([]),
+      };
+    },
+  };
+
+  return {
+    sqlite,
+    env: {
+      DB: db as any,
+      SESSION_SECRET: 'unit-test-session-secret-32-chars-minimum',
+      ENCRYPTION_MASTER_KEY: 'unit-test-master-key-32-chars-minimum!',
+      ...extraEnv,
+    } as CloudflareEnv,
+  };
+}
+
+// 19. Validators.validateDnsHost validation including _acme-challenge & @
+test('Validators.validateDnsHost accepts valid host labels/@/_acme-challenge and rejects invalid ones', () => {
+  assert.deepEqual(Validators.validateDnsHost(''), { valid: true, normalized: '@' });
+  assert.deepEqual(Validators.validateDnsHost('  @  '), { valid: true, normalized: '@' });
+  assert.deepEqual(Validators.validateDnsHost(' WWW.App '), { valid: true, normalized: 'www.app' });
+  assert.deepEqual(Validators.validateDnsHost('_acme-challenge'), { valid: true, normalized: '_acme-challenge' });
+  assert.deepEqual(Validators.validateDnsHost('_acme-challenge.sub'), {
+    valid: true,
+    normalized: '_acme-challenge.sub',
+  });
+  assert.equal(Validators.validateDnsHost('_dmarc').valid, true);
+  assert.equal(Validators.validateDnsHost('_sip._tcp').valid, true);
+
+  for (const invalid of [
+    '.leading',
+    'trailing.',
+    'double..dot',
+    '-leading-hyphen',
+    'trailing-hyphen-',
+    'bad host',
+    'bad/host',
+    'bad$host',
+    'a'.repeat(64),
+    `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(20)}`,
+  ]) {
+    assert.equal(Validators.validateDnsHost(invalid).valid, false, `Expected host "${invalid}" to be rejected`);
+  }
+});
+
+// 20. DNSPod & AliDNS provider update error handling (do not blindly fall back to Create/Add)
+test('dnspod & alidns do not fall back to Create/Add on non-NotExist errors and treat DomainRecordDuplicate as synced', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    // DNSPod: DomainRecordMismatch & AuthFailure must NOT call CreateRecord
+    for (const errorCode of ['InvalidParameter.DomainRecordMismatch', 'AuthFailure.SignatureFailure']) {
+      const actions: string[] = [];
+      globalThis.fetch = (async (_input: any, init: any) => {
+        const headers = new Headers(init?.headers || {});
+        actions.push(headers.get('X-TC-Action') || '');
+        return new Response(
+          JSON.stringify({ Response: { Error: { Code: errorCode, Message: `mock ${errorCode}` } } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      const res = await syncDnspodRecord(
+        { DB: {} as any } as CloudflareEnv,
+        { upstreamZone: 'dp.niux.com', keyId: 'ak_1', secret: 'sk_1' },
+        'app.dp.niux.com',
+        { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: '12345' }
+      );
+      assert.equal(res.syncStatus, 'failed');
+      assert.equal(res.syncNote, 'dnspod_modify_failed');
+      assert.equal(res.cfRecordId, '12345');
+      assert.deepEqual(actions, ['ModifyRecord'], `DNSPod ${errorCode} must not fall back to CreateRecord`);
+    }
+
+    // DNSPod: ResourceNotFound / RecordIdInvalid SHOULD fall back to CreateRecord
+    {
+      const actions: string[] = [];
+      globalThis.fetch = (async (_input: any, init: any) => {
+        const headers = new Headers(init?.headers || {});
+        const action = headers.get('X-TC-Action') || '';
+        actions.push(action);
+        if (action === 'ModifyRecord') {
+          return new Response(
+            JSON.stringify({ Response: { Error: { Code: 'ResourceNotFound.RecordNotExist', Message: 'missing' } } }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ Response: { RecordId: 9988 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const res = await syncDnspodRecord(
+        { DB: {} as any } as CloudflareEnv,
+        { upstreamZone: 'dp.niux.com', keyId: 'ak_1', secret: 'sk_1' },
+        'app.dp.niux.com',
+        { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: '12345' }
+      );
+      assert.equal(res.syncStatus, 'synced');
+      assert.equal(res.cfRecordId, '9988');
+      assert.deepEqual(actions, ['ModifyRecord', 'CreateRecord']);
+    }
+
+    // AliDNS: non-NotExist errors must NOT fall back to AddDomainRecord
+    for (const errorCode of ['InvalidParameter', 'SignatureDoesNotMatch']) {
+      const actions: string[] = [];
+      globalThis.fetch = (async (_input: any, init: any) => {
+        const headers = new Headers(init?.headers || {});
+        actions.push(headers.get('x-acs-action') || '');
+        return new Response(JSON.stringify({ Code: errorCode, Message: `mock ${errorCode}` }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const res = await syncAliDnsRecord(
+        { DB: {} as any } as CloudflareEnv,
+        { upstreamZone: 'ali.niux.com', keyId: 'lt_1', secret: 'as_1' },
+        'app.ali.niux.com',
+        { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: 'ali_rec_999' }
+      );
+      assert.equal(res.syncStatus, 'failed');
+      assert.equal(res.syncNote, 'alidns_update_failed');
+      assert.equal(res.cfRecordId, 'ali_rec_999');
+      assert.deepEqual(actions, ['UpdateDomainRecord'], `AliDNS ${errorCode} must not fall back to AddDomainRecord`);
+    }
+
+    // AliDNS: DomainRecordDuplicate must be treated as synced without AddDomainRecord
+    {
+      const actions: string[] = [];
+      globalThis.fetch = (async (_input: any, init: any) => {
+        const headers = new Headers(init?.headers || {});
+        actions.push(headers.get('x-acs-action') || '');
+        return new Response(JSON.stringify({ Code: 'DomainRecordDuplicate', Message: 'duplicate record' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const res = await syncAliDnsRecord(
+        { DB: {} as any } as CloudflareEnv,
+        { upstreamZone: 'ali.niux.com', keyId: 'lt_1', secret: 'as_1' },
+        'app.ali.niux.com',
+        { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: 'ali_rec_999' }
+      );
+      assert.equal(res.syncStatus, 'synced');
+      assert.equal(res.syncNote, 'alidns_unchanged');
+      assert.equal(res.cfRecordId, 'ali_rec_999');
+      assert.deepEqual(actions, ['UpdateDomainRecord']);
+    }
+
+    // AliDNS: DomainRecordNotExist SHOULD fall back to AddDomainRecord
+    {
+      const actions: string[] = [];
+      globalThis.fetch = (async (_input: any, init: any) => {
+        const headers = new Headers(init?.headers || {});
+        const action = headers.get('x-acs-action') || '';
+        actions.push(action);
+        if (action === 'UpdateDomainRecord') {
+          return new Response(JSON.stringify({ Code: 'DomainRecordNotExist', Message: 'not exist' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ RecordId: 'ali_new_123' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const res = await syncAliDnsRecord(
+        { DB: {} as any } as CloudflareEnv,
+        { upstreamZone: 'ali.niux.com', keyId: 'lt_1', secret: 'as_1' },
+        'app.ali.niux.com',
+        { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: 'ali_rec_999' }
+      );
+      assert.equal(res.syncStatus, 'synced');
+      assert.equal(res.cfRecordId, 'ali_new_123');
+      assert.deepEqual(actions, ['UpdateDomainRecord', 'AddDomainRecord']);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+// 21. provider.ts surfaces decryptError when ENCRYPTION_MASTER_KEY changes
+test('provider.ts returns decryptError instead of silent empty credentials when ENCRYPTION_MASTER_KEY mismatches', async () => {
+  const oldKeyEnv = { ENCRYPTION_MASTER_KEY: 'old-master-key-32-chars-minimum-1234' } as CloudflareEnv;
+  const keyIdEnc = await encryptSecret('AKID_secret_id_1', oldKeyEnv);
+  const secretEnc = await encryptSecret('SK_secret_val_2', oldKeyEnv);
+
+  const mockDb = {
+    prepare() {
+      return {
+        bind() {
+          return {
+            async first() {
+              return {
+                domain_id: 'zone_dp_1',
+                provider: 'dnspod',
+                upstream_zone: 'dp.niux.com',
+                key_id_enc: keyIdEnc,
+                secret_enc: secretEnc,
+                key_hint: 'al_2',
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const rotatedKeyEnv = {
+    DB: mockDb as any,
+    ENCRYPTION_MASTER_KEY: 'rotated-master-key-32-chars-min-5678',
+  } as CloudflareEnv;
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const resolved = await resolveZoneDnsCredential(rotatedKeyEnv, 'zone_dp_1');
+    assert.ok(resolved.decryptError, 'Expected decryptError to be populated on key mismatch');
+    assert.equal(resolved.keyId, '');
+    assert.equal(resolved.secret, '');
+
+    const syncRes = await syncRecordViaProvider(
+      rotatedKeyEnv,
+      { id: 'zone_dp_1', dnsProvider: 'dnspod', cfZoneId: 'dp.niux.com' },
+      'app.dp.niux.com',
+      { type: 'A', value: '1.1.1.1', ttl: 600, proxied: false, cfRecordId: '888' }
+    );
+    assert.equal(syncRes.syncStatus, 'failed');
+    assert.equal(syncRes.syncNote, 'credential_decrypt_failed');
+    assert.equal(syncRes.error, resolved.decryptError);
+    assert.equal(syncRes.cfRecordId, '888');
+
+    const revokeRes = await revokeRecordViaProvider(
+      rotatedKeyEnv,
+      { id: 'zone_dp_1', dnsProvider: 'dnspod', cfZoneId: 'dp.niux.com' },
+      'app.dp.niux.com',
+      { type: 'A', cfRecordId: '888' }
+    );
+    assert.equal(revokeRes.ok, false);
+    assert.equal(revokeRes.error, resolved.decryptError);
+
+    const verifyRes = await verifyZoneViaProvider(rotatedKeyEnv, {
+      provider: 'dnspod',
+      domainId: 'zone_dp_1',
+    });
+    assert.equal(verifyRes.ok, false);
+    assert.equal(verifyRes.error, resolved.decryptError);
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+// 22. safetyScanner brand severity grading, no rn->m false positive, and zero safety:ai:daily write without AI
+test('safetyScanner grades block vs review, allows corn without rn->m false positive, and skips safety:ai:daily when unconfigured', async () => {
+  const blockRes = checkBrandAndAbuseLabel('paypal-verify.niux.com');
+  assert.equal(blockRes.flagged, true);
+  assert.equal(blockRes.severity, 'block');
+  assert.ok(blockRes.score >= 85);
+
+  const reviewRes = checkBrandAndAbuseLabel('myledger.niux.com');
+  assert.equal(reviewRes.flagged, true);
+  assert.equal(reviewRes.severity, 'review');
+  assert.equal(reviewRes.score, 55);
+
+  const cornRes = checkBrandAndAbuseLabel('corn.niux.com');
+  assert.equal(cornRes.flagged, false);
+  assert.equal(cornRes.severity, 'clean');
+  assert.equal(cornRes.score, 0);
+
+  const executedSqls: string[] = [];
+  const trackingDb = {
+    prepare(sql: string) {
+      executedSqls.push(sql);
+      const exec = {
+        async first() {
+          return null;
+        },
+        async all() {
+          return { results: [], success: true, meta: {} };
+        },
+        async run() {
+          return { results: [], success: true, meta: {} };
+        },
+      };
+      return {
+        bind() {
+          return exec;
+        },
+        ...exec,
+      };
+    },
+  };
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      '<html><head><title>Sweet Corn Farm</title></head><body><main>Fresh harvest corn delivery.</main></body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html' } }
+    )) as typeof fetch;
+
+  try {
+    const evalRes = await evaluateDomainSafety({ DB: trackingDb as any } as CloudflareEnv, 'corn.niux.com', DEFAULT_CONFIG);
+    assert.equal(evalRes.verdict, 'clean');
+    assert.equal(evalRes.aiProvider, 'heuristic');
+    assert.equal(
+      executedSqls.some((s) => s.includes('api_rate_limits')),
+      false,
+      'Must not query or write api_rate_limits (safety:ai:daily) when no AI provider is configured'
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+// 23. ServerStore.registerDomain, saveDomainRecord guards, and reconcileExpiredDomains grace calculation
+test('ServerStore enforces non-admin isPaid=false, same-host CNAME/REDIRECT & plan record limits, and nowMs-based graceDays', async () => {
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  const origFetch = globalThis.fetch;
+
+  // Mock DoH + Cloudflare upstream
+  globalThis.fetch = (async (input: any) => {
+    const urlStr = typeof input === 'string' ? input : input.url;
+    if (urlStr.includes('cloudflare-dns.com')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ data: '93.184.216.34' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/dns-json' },
+      });
+    }
+    return new Response(
+      JSON.stringify({ success: true, result: { id: `cf_${Math.random().toString(36).slice(2, 8)}` } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, name, email, username, role, plan, geo_plan, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      )
+      .run('u_norm_1', 'Normal User', 'normal@niux.com', 'normaluser', 'user', 'free', 'free');
+
+    await ServerStore.saveConfig(
+      env,
+      {
+        plans: {
+          ...DEFAULT_CONFIG.plans,
+          free: {
+            ...DEFAULT_CONFIG.plans.free,
+            maxDomainsPerUser: 5,
+            allowedRecordTypes: ['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT'],
+          },
+        },
+        security: {
+          ...DEFAULT_CONFIG.security,
+          lifecycle: {
+            expiryMode: 'manual_renew',
+            freeDefaultDays: 180,
+            paidDefaultDays: 365,
+            renewWindowDays: 30,
+            graceDays: 14,
+          },
+        },
+      },
+      'verifier-v3'
+    );
+
+    await ServerStore.upsertZone(env, {
+      fullAddress: 'niux.com',
+      dnsProvider: 'cloudflare',
+      cfZoneId: 'cf_zone_test',
+      approvalPolicy: 'auto',
+      allowRegistration: true,
+      registrationQuota: 500,
+    });
+
+    const normalUser: any = {
+      id: 'u_norm_1',
+      name: 'Normal User',
+      email: 'normal@niux.com',
+      role: 'user',
+      plan: 'free',
+    };
+
+    // 23a. Non-admin passing isPaid: true, paymentAmount: 99 must be forced to isPaid: false
+    const regOut = await ServerStore.registerDomain(env, normalUser, {
+      domainName: 'forgedpaid.niux.com',
+      registrantName: 'Normal User',
+      registrantEmail: 'normal@niux.com',
+      initialRecordType: 'CNAME',
+      initialRecordValue: 'app.github.io',
+      isPaid: true,
+      paymentAmount: 99,
+    });
+    assert.equal(regOut.registration.isPaid, false, 'Non-admin registration must force isPaid === false');
+    assert.equal(regOut.registration.paymentAmount, 0);
+    assert.equal(regOut.order.amount, 0);
+    const dbRegRow = sqlite
+      .prepare('SELECT is_paid, payment_amount FROM registrations WHERE id = ?')
+      .get(regOut.registration.id) as { is_paid: number; payment_amount: number };
+    assert.equal(dbRegRow.is_paid, 0);
+    assert.equal(dbRegRow.payment_amount, 0);
+
+    // 23b. Duplicate CNAME / REDIRECT on same host rejected; free plan limit (10 records) enforced
+    await assert.rejects(
+      () =>
+        ServerStore.saveDomainRecord(env, normalUser, {
+          domainId: regOut.domainId,
+          host: '@',
+          recordType: 'CNAME',
+          value: 'other.github.io',
+        }),
+      /已存在 CNAME 记录/
+    );
+    await assert.rejects(
+      () =>
+        ServerStore.saveDomainRecord(env, normalUser, {
+          domainId: regOut.domainId,
+          host: '@',
+          recordType: 'A',
+          value: '93.184.216.34',
+        }),
+      /RFC 1034/
+    );
+
+    // Record #2: REDIRECT on host 'go', then duplicate REDIRECT on 'go' must fail
+    await ServerStore.saveDomainRecord(env, normalUser, {
+      domainId: regOut.domainId,
+      host: 'go',
+      recordType: 'REDIRECT',
+      value: 'https://example.com/a',
+    });
+    await assert.rejects(
+      () =>
+        ServerStore.saveDomainRecord(env, normalUser, {
+          domainId: regOut.domainId,
+          host: 'go',
+          recordType: 'REDIRECT',
+          value: 'https://example.com/b',
+        }),
+      /已存在 REDIRECT 记录/
+    );
+
+    // Add 8 more records (h3..h10) to reach 10 total records on free plan
+    for (let idx = 3; idx <= 10; idx += 1) {
+      await ServerStore.saveDomainRecord(env, normalUser, {
+        domainId: regOut.domainId,
+        host: `h${idx}`,
+        recordType: 'A',
+        value: '93.184.216.34',
+      });
+    }
+    await assert.rejects(
+      () =>
+        ServerStore.saveDomainRecord(env, normalUser, {
+          domainId: regOut.domainId,
+          host: 'h11',
+          recordType: 'A',
+          value: '93.184.216.34',
+        }),
+      /最多支持 10 条 DNS 记录/
+    );
+
+    // 23c. reconcileExpiredDomains sets grace_until from actual pause time (nowMs + graceDays), not stale expires_at
+    const staleExpiredIso = new Date(Date.now() - 45 * 86_400_000).toISOString();
+    sqlite
+      .prepare("UPDATE registrations SET status = 'active', expires_at = ?, grace_until = NULL WHERE id = ?")
+      .run(staleExpiredIso, regOut.registration.id);
+
+    const beforeReconcileMs = Date.now();
+    const rec1 = await ServerStore.reconcileExpiredDomains(env, 10);
+    const afterReconcileMs = Date.now();
+
+    assert.equal(rec1.expiredPaused, 1);
+    assert.equal(rec1.released, 0);
+
+    const afterPauseRow = sqlite
+      .prepare('SELECT status, grace_until FROM registrations WHERE id = ?')
+      .get(regOut.registration.id) as { status: string; grace_until: string | null };
+    assert.equal(afterPauseRow.status, 'expired');
+    assert.ok(afterPauseRow.grace_until, 'Paused expired domain must receive grace_until');
+
+    const graceMs = Date.parse(afterPauseRow.grace_until!);
+    const expectedMinMs = beforeReconcileMs + 14 * 86_400_000 - 2000;
+    const expectedMaxMs = afterReconcileMs + 14 * 86_400_000 + 2000;
+    assert.ok(
+      graceMs >= expectedMinMs && graceMs <= expectedMaxMs,
+      `grace_until must be computed from pause time nowMs + 14d (got ${afterPauseRow.grace_until})`
+    );
+
+    // Immediate second run must NOT release the newly-paused domain
+    const rec2 = await ServerStore.reconcileExpiredDomains(env, 10);
+    assert.equal(rec2.released, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    resetConfigMemo();
   }
 });
 

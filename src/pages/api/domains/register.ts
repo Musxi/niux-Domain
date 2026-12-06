@@ -42,6 +42,7 @@ export const POST: APIRoute = async (ctx) => {
       }
     }
 
+    const isAdmin = user.role === 'admin';
     const result = await ServerStore.registerDomain(ctx.locals.env, user, {
       domainName: body.domainName,
       preferredSuffix: body.preferredSuffix,
@@ -49,9 +50,9 @@ export const POST: APIRoute = async (ctx) => {
       registrantEmail: body.registrantEmail,
       initialRecordType: body.initialRecordType || 'REDIRECT',
       initialRecordValue: body.initialRecordValue,
-      paymentMethod: body.paymentMethod,
-      paymentAmount: body.paymentAmount,
-      isPaid: body.isPaid,
+      paymentMethod: isAdmin ? body.paymentMethod : undefined,
+      paymentAmount: isAdmin ? body.paymentAmount : undefined,
+      isPaid: isAdmin ? body.isPaid : undefined,
     });
 
     return json({ ok: true, ...result }, 201);
