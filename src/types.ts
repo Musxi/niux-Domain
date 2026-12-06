@@ -719,4 +719,68 @@ export interface ToastMessage {
   message: string;
 }
 
+export type BandAuthLoginMode = 'headless' | 'oidc';
+export type BandAuthTransportMode = 'auto' | 'proxy' | 'direct';
+
+export interface BandAuthPublicConfig {
+  configured: boolean;
+  issuer: string;
+  clientId: string;
+  canonicalOrigin: string;
+  loginMode: BandAuthLoginMode;
+  transportMode: BandAuthTransportMode;
+  effectiveTransport: 'proxy' | 'direct';
+  apiBaseUrl: string;
+  hasClientSecret: boolean;
+  adminSubsCount: number;
+  redirectUri: string;
+  backchannelLogoutUri: string;
+  postLogoutRedirectUri: string;
+  customLoginUrl: string;
+  allowedCorsOrigins: string;
+}
+
+export interface BandAuthSelfCheckResult {
+  ok: boolean;
+  issuer: string;
+  discoveryOk: boolean;
+  jwksOk: boolean;
+  algorithms: string[];
+  keyIds: string[];
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  endSessionEndpoint?: string;
+  error?: string;
+  checkedAt: string;
+}
+
+export interface BandFeedPublicConfig {
+  configured: boolean;
+  hasServiceBinding: boolean;
+  baseUrl: string;
+  siteId: string;
+  hasToken: boolean;
+  tokenMasked: string;
+  hasWebhookSecret: boolean;
+  webhookUrl: string;
+  aiEnabled: boolean;
+}
+
+export interface BandFeedSelfCheckResult {
+  ok: boolean;
+  via: 'service_binding' | 'https' | 'unconfigured';
+  tenant?: string;
+  siteId?: string;
+  scopes?: string[];
+  quota?: {
+    dailyLimit?: number;
+    dailyUsed?: number;
+    remaining?: number;
+  };
+  sourcesCount?: number;
+  warnings?: string[];
+  error?: string;
+  checkedAt: string;
+}
+
 export type ViewType = 'home' | 'marketplace' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details' | 'domain-registration' | 'pricing' | 'community' | 'geo-studio';

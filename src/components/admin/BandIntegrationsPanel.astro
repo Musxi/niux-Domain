@@ -1,0 +1,495 @@
+---
+import type { BandAuthPublicConfig, BandFeedPublicConfig } from '../../types';
+import Alert from '../ui/Alert.astro';
+import Button from '../ui/Button.astro';
+
+interface Props {
+  bandAuth: BandAuthPublicConfig;
+  bandFeed: BandFeedPublicConfig;
+}
+
+const { bandAuth, bandFeed } = Astro.props;
+---
+
+<div class="space-y-6" id="band-integrations-root">
+  <!-- 1. Band Auth Integration Card -->
+  <div class="rounded-xl border border-border bg-surface p-6 space-y-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-base font-semibold text-text-main">Band Auth · 统一身份认证对接</h2>
+          <span
+            id="band-auth-badge"
+            class={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${
+              bandAuth.configured
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+            }`}
+          >
+            {bandAuth.configured ? '已配置' : '待配置'}
+          </span>
+          <span
+            id="band-auth-transport-badge"
+            class="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] font-mono text-text-muted"
+          >
+            {bandAuth.effectiveTransport === 'direct'
+              ? '当前生效：同根域直连'
+              : '当前生效：同域反代 (/api/auth/band)'}
+          </span>
+        </div>
+        <p class="mt-1 text-xs text-text-muted">
+          对接 <span class="font-mono">auth.api.band</span> 多租户用户池（OAuth 2.1 + PKCE S256），支持自建 NIUX Headless 登录页（<span class="font-mono">/login</span>）、同根域直连 / 同域反代切换与 Back-Channel Logout。
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <Button type="button" id="band-auth-check-btn" variant="secondary" size="sm" icon="health_and_safety">
+          OIDC 在线自检
+        </Button>
+        <Button type="button" id="band-auth-save-btn" variant="primary" size="sm" icon="save">
+          保存 Auth 配置
+        </Button>
+      </div>
+    </div>
+
+    <Alert id="band-auth-alert" variant="error" title="Band Auth 操作提示" hidden />
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="space-y-1.5">
+        <label for="ba-issuer" class="block text-xs font-medium text-text-main">
+          Issuer 基地址（自定义域名或 /t/&#123;tenant&#125; 路径）
+        </label>
+        <input
+          id="ba-issuer"
+          type="url"
+          value={bandAuth.issuer}
+          placeholder="https://auth.niux.com 或 https://auth.api.band/t/niux"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="ba-origin" class="block text-xs font-medium text-text-main">规范站点域名 (Canonical Origin)</label>
+        <input
+          id="ba-origin"
+          type="url"
+          value={bandAuth.canonicalOrigin}
+          placeholder="https://niux.com"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="ba-client-id" class="block text-xs font-medium text-text-main">Client ID</label>
+        <input
+          id="ba-client-id"
+          type="text"
+          value={bandAuth.clientId}
+          placeholder="cs_live_niux_xxx"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="ba-client-secret" class="block text-xs font-medium text-text-main">
+          Client Secret {bandAuth.hasClientSecret && <span class="text-emerald-600 font-normal">（已保存，留空不修改）</span>}
+        </label>
+        <input
+          id="ba-client-secret"
+          type="password"
+          value=""
+          placeholder={bandAuth.hasClientSecret ? '••••••••（已配置）' : '输入 Client Secret'}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="ba-login-mode" class="block text-xs font-medium text-text-main">默认登录 UI 模式</label>
+        <select
+          id="ba-login-mode"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+        >
+          <option value="headless" selected={bandAuth.loginMode === 'headless'}>
+            档位 ③：NIUX 自建 Headless 登录页 (/login)
+          </option>
+          <option value="oidc" selected={bandAuth.loginMode === 'oidc'}>
+            档位 ①：标准 OIDC 托管页跳转 (/api/auth/oidc/login)
+          </option>
+        </select>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="ba-transport-mode" class="block text-xs font-medium text-text-main">Headless API 通信通道</label>
+        <select
+          id="ba-transport-mode"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+        >
+          <option value="auto" selected={bandAuth.transportMode === 'auto'}>
+            自动判断（同根域直连解锁 Passkey，跨根域/兜底路径走反代）
+          </option>
+          <option value="proxy" selected={bandAuth.transportMode === 'proxy'}>
+            强制同域反向代理 (/api/auth/band/* · 免跨站 Cookie 拦截)
+          </option>
+          <option value="direct" selected={bandAuth.transportMode === 'direct'}>
+            强制浏览器直连 Issuer（需绑定同根域并配置 Allowed CORS Origins）
+          </option>
+        </select>
+      </div>
+
+      <div class="space-y-1.5 md:col-span-2">
+        <label for="ba-admin-subs" class="block text-xs font-medium text-text-main">
+          管理员 Sub 白名单（逗号分隔，当前 {bandAuth.adminSubsCount} 项）
+        </label>
+        <input
+          id="ba-admin-subs"
+          type="text"
+          value=""
+          placeholder="sub_xxx,sub_yyy（留空保持当前，输入新值覆盖）"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <!-- Copyable Endpoints for Band Auth Console -->
+    <div class="rounded-lg border border-border bg-background/60 p-4 space-y-2.5">
+      <div class="text-xs font-semibold text-text-main">
+        请在 Band Auth 应用控制台登记以下配置项（启用自建 UI 时需设置 <code class="font-mono">loginUiMode = "custom"</code>）：
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 text-xs">
+        <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <div class="truncate">
+            <span class="text-text-muted mr-1.5">Redirect URI:</span>
+            <code class="font-mono text-text-main">{bandAuth.redirectUri}</code>
+          </div>
+          <button
+            type="button"
+            data-copy-text={bandAuth.redirectUri}
+            class="shrink-0 text-primary hover:underline font-medium"
+          >
+            复制
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <div class="truncate">
+            <span class="text-text-muted mr-1.5">Back-Channel Logout:</span>
+            <code class="font-mono text-text-main">{bandAuth.backchannelLogoutUri}</code>
+          </div>
+          <button
+            type="button"
+            data-copy-text={bandAuth.backchannelLogoutUri}
+            class="shrink-0 text-primary hover:underline font-medium"
+          >
+            复制
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <div class="truncate">
+            <span class="text-text-muted mr-1.5">Custom Login URL:</span>
+            <code class="font-mono text-text-main">{bandAuth.customLoginUrl}</code>
+          </div>
+          <button
+            type="button"
+            data-copy-text={bandAuth.customLoginUrl}
+            class="shrink-0 text-primary hover:underline font-medium"
+          >
+            复制
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <div class="truncate">
+            <span class="text-text-muted mr-1.5">Allowed CORS Origins:</span>
+            <code class="font-mono text-text-main">{bandAuth.allowedCorsOrigins}</code>
+          </div>
+          <button
+            type="button"
+            data-copy-text={bandAuth.allowedCorsOrigins}
+            class="shrink-0 text-primary hover:underline font-medium"
+          >
+            复制
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="band-auth-check-output" class="hidden rounded-lg border border-border bg-background p-4 text-xs font-mono space-y-1"></div>
+  </div>
+
+  <!-- 2. Band Feed Integration Card -->
+  <div class="rounded-xl border border-border bg-surface p-6 space-y-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <h2 class="text-base font-semibold text-text-main">Band Feed · 免费 AI 模型代理与内容中台</h2>
+          <span
+            id="band-feed-badge"
+            class={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${
+              bandFeed.configured
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+            }`}
+          >
+            {bandFeed.hasServiceBinding ? 'Service Binding 已绑定' : bandFeed.configured ? 'HTTPS 已配置' : '待配置'}
+          </span>
+        </div>
+        <p class="mt-1 text-xs text-text-muted">
+          复用 <span class="font-mono">feed.api.band</span> 的多渠道免费 AI 池（<span class="font-mono">text.fast</span> / <span class="font-mono">text.quality</span>）与 Webhook 投递接口，供后续 GitHub 热门项目重构与租户自建信源使用。
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button type="button" id="band-feed-check-btn" variant="secondary" size="sm" icon="network_check">
+          /v1/selfcheck 自检
+        </Button>
+        <Button type="button" id="band-feed-ai-btn" variant="secondary" size="sm" icon="smart_toy">
+          测试免费 AI
+        </Button>
+        <Button type="button" id="band-feed-save-btn" variant="primary" size="sm" icon="save">
+          保存 Feed 配置
+        </Button>
+      </div>
+    </div>
+
+    <Alert id="band-feed-alert" variant="error" title="Band Feed 操作提示" hidden />
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="space-y-1.5">
+        <label for="bf-base-url" class="block text-xs font-medium text-text-main">Band Feed Base URL</label>
+        <input
+          id="bf-base-url"
+          type="url"
+          value={bandFeed.baseUrl}
+          placeholder="https://feed.api.band"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="bf-site-id" class="block text-xs font-medium text-text-main">Site ID (X-Site-Id)</label>
+        <input
+          id="bf-site-id"
+          type="text"
+          value={bandFeed.siteId}
+          placeholder="niux.com"
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="bf-token" class="block text-xs font-medium text-text-main">
+          Tenant Token {bandFeed.hasToken && <span class="text-emerald-600 font-normal">({bandFeed.tokenMasked})</span>}
+        </label>
+        <input
+          id="bf-token"
+          type="password"
+          value=""
+          placeholder={bandFeed.hasToken ? '••••••••（已配置，留空不修改）' : 'sk_bf_...'}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="bf-webhook-secret" class="block text-xs font-medium text-text-main">
+          Webhook Secret {bandFeed.hasWebhookSecret && <span class="text-emerald-600 font-normal">（已配置）</span>}
+        </label>
+        <input
+          id="bf-webhook-secret"
+          type="password"
+          value=""
+          placeholder={bandFeed.hasWebhookSecret ? '••••••••（已配置，留空不修改）' : 'whsec_... 或原文密钥'}
+          class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <label class="flex items-center gap-2.5 text-xs text-text-main cursor-pointer">
+      <input id="bf-ai-enabled" type="checkbox" checked={bandFeed.aiEnabled} class="rounded border-border" />
+      <span>启用 Band Feed 免费 AI 代理重构（未启用或配额冷却时自动降级展示原生内容）</span>
+    </label>
+
+    <div class="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-4 py-2.5 text-xs">
+      <div class="truncate">
+        <span class="text-text-muted mr-1.5">Webhook 接收端点:</span>
+        <code class="font-mono text-text-main">{bandFeed.webhookUrl}</code>
+      </div>
+      <button
+        type="button"
+        data-copy-text={bandFeed.webhookUrl}
+        class="shrink-0 text-primary hover:underline font-medium"
+      >
+        复制
+      </button>
+    </div>
+
+    <div id="band-feed-check-output" class="hidden rounded-lg border border-border bg-background p-4 text-xs font-mono space-y-1"></div>
+  </div>
+</div>
+
+<script>
+  import { apiFetch, hideInlineAlert, setButtonLoading, showInlineAlert, showToast } from '../../scripts/ui';
+
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.dataset.copyText || '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('已复制到剪贴板', 'success');
+      } catch {
+        showToast('复制失败，请手动选中复制', 'warning');
+      }
+    });
+  });
+
+  const saveAuthBtn = document.getElementById('band-auth-save-btn') as HTMLButtonElement | null;
+  const checkAuthBtn = document.getElementById('band-auth-check-btn') as HTMLButtonElement | null;
+  const authOut = document.getElementById('band-auth-check-output');
+  const transportBadge = document.getElementById('band-auth-transport-badge');
+
+  saveAuthBtn?.addEventListener('click', async () => {
+    hideInlineAlert('band-auth-alert');
+    setButtonLoading(saveAuthBtn, true, '保存中...');
+    try {
+      const payload: Record<string, unknown> = {
+        action: 'save_auth',
+        issuer: (document.getElementById('ba-issuer') as HTMLInputElement).value.trim(),
+        canonicalOrigin: (document.getElementById('ba-origin') as HTMLInputElement).value.trim(),
+        clientId: (document.getElementById('ba-client-id') as HTMLInputElement).value.trim(),
+        loginMode: (document.getElementById('ba-login-mode') as HTMLSelectElement).value,
+        transportMode: (document.getElementById('ba-transport-mode') as HTMLSelectElement).value,
+      };
+      const secret = (document.getElementById('ba-client-secret') as HTMLInputElement).value.trim();
+      if (secret) payload.clientSecret = secret;
+      const adminSubs = (document.getElementById('ba-admin-subs') as HTMLInputElement).value.trim();
+      if (adminSubs) payload.adminSubs = adminSubs;
+
+      const resp = await apiFetch<{ bandAuth?: { effectiveTransport?: string } }>('/api/admin/band-integrations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (transportBadge && resp?.bandAuth?.effectiveTransport) {
+        transportBadge.textContent =
+          resp.bandAuth.effectiveTransport === 'direct'
+            ? '当前生效：同根域直连'
+            : '当前生效：同域反代 (/api/auth/band)';
+      }
+      showToast('Band Auth 配置已保存', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('band-auth-alert', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(saveAuthBtn, false);
+    }
+  });
+
+  checkAuthBtn?.addEventListener('click', async () => {
+    hideInlineAlert('band-auth-alert');
+    setButtonLoading(checkAuthBtn, true, '检测中...');
+    try {
+      const data = await apiFetch<{ result: any }>('/api/admin/band-integrations', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'check_auth' }),
+      });
+      const r = data.result;
+      if (authOut) {
+        authOut.classList.remove('hidden');
+        authOut.innerHTML = r.ok
+          ? `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ OIDC Discovery & JWKS 自检通过</div>
+             <div>Issuer: ${r.issuer}</div>
+             <div>Algorithms: ${(r.algorithms || []).join(', ') || 'none'} | Key IDs: ${(r.keyIds || []).join(', ') || '-'}</div>
+             <div>Auth Endpoint: ${r.authorizationEndpoint || '-'}</div>`
+          : `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ 自检未通过: ${r.error || 'Unknown error'}</div>`;
+      }
+    } catch (err: any) {
+      showInlineAlert('band-auth-alert', err?.message || '自检请求失败');
+    } finally {
+      setButtonLoading(checkAuthBtn, false);
+    }
+  });
+
+  const saveFeedBtn = document.getElementById('band-feed-save-btn') as HTMLButtonElement | null;
+  const checkFeedBtn = document.getElementById('band-feed-check-btn') as HTMLButtonElement | null;
+  const testAiBtn = document.getElementById('band-feed-ai-btn') as HTMLButtonElement | null;
+  const feedOut = document.getElementById('band-feed-check-output');
+
+  saveFeedBtn?.addEventListener('click', async () => {
+    hideInlineAlert('band-feed-alert');
+    setButtonLoading(saveFeedBtn, true, '保存中...');
+    try {
+      const payload: Record<string, unknown> = {
+        action: 'save_feed',
+        baseUrl: (document.getElementById('bf-base-url') as HTMLInputElement).value.trim(),
+        siteId: (document.getElementById('bf-site-id') as HTMLInputElement).value.trim(),
+        aiEnabled: (document.getElementById('bf-ai-enabled') as HTMLInputElement).checked,
+      };
+      const token = (document.getElementById('bf-token') as HTMLInputElement).value.trim();
+      if (token) payload.token = token;
+      const whSecret = (document.getElementById('bf-webhook-secret') as HTMLInputElement).value.trim();
+      if (whSecret) payload.webhookSecret = whSecret;
+
+      await apiFetch('/api/admin/band-integrations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      showToast('Band Feed 配置已保存', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '保存失败';
+      showInlineAlert('band-feed-alert', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(saveFeedBtn, false);
+    }
+  });
+
+  checkFeedBtn?.addEventListener('click', async () => {
+    hideInlineAlert('band-feed-alert');
+    setButtonLoading(checkFeedBtn, true, '检测中...');
+    try {
+      const data = await apiFetch<{ result: any }>('/api/admin/band-integrations', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'check_feed' }),
+      });
+      const r = data.result;
+      if (feedOut) {
+        feedOut.classList.remove('hidden');
+        feedOut.innerHTML = r.ok
+          ? `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ Band Feed /v1/selfcheck 正常 (${r.via})</div>
+             <div>Tenant: ${r.tenant || '-'} | Site ID: ${r.siteId || '-'}</div>
+             <div>Scopes: ${(r.scopes || []).join(', ') || '-'}</div>`
+          : `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ 自检未通过 (${r.via}): ${r.error || 'Unknown error'}</div>`;
+      }
+    } catch (err: any) {
+      showInlineAlert('band-feed-alert', err?.message || '自检请求失败');
+    } finally {
+      setButtonLoading(checkFeedBtn, false);
+    }
+  });
+
+  testAiBtn?.addEventListener('click', async () => {
+    hideInlineAlert('band-feed-alert');
+    setButtonLoading(testAiBtn, true, '调用中...');
+    try {
+      const data = await apiFetch<{ ok: boolean; model?: string; via?: string; content?: string }>(
+        '/api/admin/band-integrations',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'test_ai' }),
+        }
+      );
+      if (feedOut) {
+        feedOut.classList.remove('hidden');
+        feedOut.innerHTML = `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ 免费 AI 代理 (text.fast) 调用成功 (${data.via})</div>
+          <div>Model: ${data.model || 'text.fast'}</div>
+          <div class="break-all">Response: ${data.content || ''}</div>`;
+      }
+      showToast('Band Feed AI 连通测试成功', 'success');
+    } catch (err: any) {
+      const msg = err?.message || 'AI 测试失败';
+      showInlineAlert('band-feed-alert', msg);
+      if (feedOut) {
+        feedOut.classList.remove('hidden');
+        feedOut.innerHTML = `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ AI 测试失败: ${msg}</div>`;
+      }
+    } finally {
+      setButtonLoading(testAiBtn, false);
+    }
+  });
+</script>

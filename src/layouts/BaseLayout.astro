@@ -9,6 +9,7 @@ import Alert from '../components/ui/Alert.astro';
 import Button from '../components/ui/Button.astro';
 import ConfirmModal from '../components/ui/ConfirmModal.astro';
 import Modal from '../components/ui/Modal.astro';
+import { isPreviewAuthAllowed } from '../lib/server/security';
 
 interface Props {
   title: string;
@@ -47,6 +48,8 @@ const fullTitle = title.includes(siteName) ? title : `${title} | ${siteName}`;
 const { canonical, zhUrl, enUrl } = buildCanonicalAndAlternates(origin, pathname);
 const resolvedOgImage = ogImage.startsWith('http') ? ogImage : `${origin}${ogImage}`;
 const defaultTheme = config.branding.defaultTheme || 'light';
+const allowPreviewLogin = isPreviewAuthAllowed(Astro.locals.env);
+const loginHref = `${lang === 'zh' ? '/login' : '/en/login'}?redirect=${encodeURIComponent(Astro.url.pathname)}`;
 ---
 
 <!doctype html>
@@ -141,7 +144,7 @@ const defaultTheme = config.branding.defaultTheme || 'light';
     <Modal
       id="niux-auth-dialog"
       title={lang === 'zh' ? `登录 ${siteName}` : `Sign in to ${siteName}`}
-      subtitle={lang === 'zh' ? '选择演示身份或输入邮箱快速进入控制台' : 'Choose a demo role or sign in with your email'}
+      subtitle={lang === 'zh' ? '使用 Band Auth 统一账号进入开发者控制台' : 'Use your Band Auth account to open the console'}
       size="sm"
       dirtyGuard={false}
       zIndexClass="z-[100]"
@@ -151,6 +154,23 @@ const defaultTheme = config.branding.defaultTheme || 'light';
     >
       <Alert variant="error" hidden data-auth-error />
 
+      <a
+        href={loginHref}
+        class="flex w-full items-center justify-between rounded-lg border border-primary/50 bg-primary/10 p-4 text-left hover:bg-primary/15 transition"
+      >
+        <div>
+          <div class="text-sm font-semibold text-primary">
+            {lang === 'zh' ? '使用 Band Auth 统一账号登录' : 'Sign in with Band Auth'}
+          </div>
+          <div class="text-xs text-text-muted mt-0.5">
+            {lang === 'zh' ? '邮箱密码 / 2FA / OIDC 统一认证页' : 'Email, 2FA & OIDC Unified Login'}
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">login</span>
+      </a>
+
+      {allowPreviewLogin && (
+      <>
       <div class="space-y-2.5">
         <button
           type="button"
@@ -201,6 +221,8 @@ const defaultTheme = config.branding.defaultTheme || 'light';
           {lang === 'zh' ? '登录' : 'Sign In'}
         </Button>
       </form>
+      </>
+      )}
     </Modal>
 
     <script>

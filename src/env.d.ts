@@ -28,9 +28,14 @@ interface KVNamespace {
   delete(key: string): Promise<void>;
 }
 
+interface Fetcher {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
 interface CloudflareEnv {
   DB?: D1Database;
   REDIRECTS_KV?: KVNamespace;
+  BAND_FEED?: Fetcher;
   // Better Auth Server-Side Secrets & OAuth Providers (Configure in Cloudflare Pages Dashboard)
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
@@ -39,6 +44,20 @@ interface CloudflareEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   ADMIN_EMAILS?: string;
+  // Band Auth (OIDC + Custom Headless UI)
+  BAND_AUTH_ISSUER?: string;
+  BAND_AUTH_CLIENT_ID?: string;
+  BAND_AUTH_CLIENT_SECRET?: string;
+  BAND_AUTH_CANONICAL_ORIGIN?: string;
+  BAND_AUTH_ADMIN_SUBS?: string;
+  BAND_AUTH_LOGIN_MODE?: 'headless' | 'oidc';
+  BAND_AUTH_TRANSPORT_MODE?: 'auto' | 'proxy' | 'direct';
+  // Band Feed (Content Engine & AI Model Proxy)
+  BAND_FEED_BASE_URL?: string;
+  BAND_FEED_TOKEN?: string;
+  BAND_FEED_SITE_ID?: string;
+  BAND_FEED_WEBHOOK_SECRET?: string;
+  ENCRYPTION_MASTER_KEY?: string;
   // Cloudflare DNS & Anti-Abuse Secrets
   CF_API_TOKEN?: string;
   CF_ZONE_ID?: string;

@@ -22,6 +22,7 @@ import { safeJsonLd } from '../src/lib/seo.ts';
 import { formatLocalizedPrice, getLocaleCurrency, resolveLocalizedPrice } from '../src/lib/i18n.ts';
 import { DEFAULT_GEO_CONFIG, GEO_TIER_ORDER, normalizeGeoTierId } from '../src/lib/geo/registry.ts';
 import { GUIDES_DATA } from '../src/lib/guides.ts';
+import { canUseDirectSameSiteAuth, toPublicBandAuthConfig } from '../src/lib/server/bandConfig.ts';
 
 let passed = 0;
 const runTests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -425,6 +426,49 @@ test('Locale currency resolver & unified 3-tier GEO/Domain pricing work cleanly 
   // Help Center contains GEO articles in both languages
   assert.ok(GUIDES_DATA.zh.some((g) => g.slug === 'geo-fundamentals' && g.categoryKey === 'geo'));
   assert.ok(GUIDES_DATA.en.some((g) => g.slug === 'geo-fundamentals' && g.categoryKey === 'geo'));
+});
+
+// 11. Band Auth adaptive transport resolution & OIDC/Feed migration schema contract
+test('Band Auth adaptive transport resolves direct same-site vs proxy fallback and validates migration 003', () => {
+  assert.equal(canUseDirectSameSiteAuth('https://auth.niux.com', 'https://niux.com'), true);
+  assert.equal(canUseDirectSameSiteAuth('https://auth.niux.com', 'https://app.niux.com'), true);
+  assert.equal(canUseDirectSameSiteAuth('https://auth.api.band/t/niux', 'https://niux.com'), false);
+  assert.equal(canUseDirectSameSiteAuth('https://niux.com/t/niux', 'https://niux.com'), false);
+
+  const directPub = toPublicBandAuthConfig({
+    issuer: 'https://auth.niux.com',
+    clientId: 'cs_live_niux',
+    clientSecret: 'secret_123456',
+    canonicalOrigin: 'https://niux.com',
+    adminSubs: 'sub_1,sub_2',
+    loginMode: 'headless',
+    transportMode: 'auto',
+  });
+  assert.equal(directPub.effectiveTransport, 'direct');
+  assert.equal(directPub.apiBaseUrl, 'https://auth.niux.com');
+  assert.equal(directPub.customLoginUrl, 'https://niux.com/login');
+  assert.equal(directPub.allowedCorsOrigins, 'https://niux.com');
+  assert.equal(directPub.adminSubsCount, 2);
+
+  const fallbackPub = toPublicBandAuthConfig({
+    issuer: 'https://auth.api.band/t/niux',
+    clientId: 'cs_live_niux',
+    clientSecret: 'secret_123456',
+    canonicalOrigin: 'https://niux.com',
+    adminSubs: '',
+    loginMode: 'headless',
+    transportMode: 'auto',
+  });
+  assert.equal(fallbackPub.effectiveTransport, 'proxy');
+  assert.equal(fallbackPub.apiBaseUrl, '/api/auth/band');
+
+  const migration003 = fs.readFileSync(
+    path.join(process.cwd(), 'db', 'migrations', '003_band_auth_and_feed.sql'),
+    'utf-8'
+  );
+  assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_auth_states'));
+  assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_logout_jtis'));
+  assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS band_feed_deliveries'));
 });
 
 console.log('Running core domain, schema & security verification suite...');

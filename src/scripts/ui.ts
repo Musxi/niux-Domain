@@ -1013,11 +1013,21 @@ export async function signOut(): Promise<void> {
   if (!canLeave) return;
   clearPreviewSessionToken();
   try {
+    // Revoke the first-party Band Auth session established via the same-origin proxy
+    await fetch('/api/auth/band/sign-out', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: '{}',
+    });
+  } catch {
+    // Band Auth may be unconfigured; ignore
+  }
+  try {
     await apiFetch('/api/auth/session', { method: 'DELETE', skipPreviewAuth: true });
   } catch {
     // ignore network errors on sign out
   }
-  window.location.href = '/';
+  window.location.href = '/api/auth/oidc/logout';
 }
 
 export function toggleTheme(): void {

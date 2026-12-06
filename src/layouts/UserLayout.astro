@@ -292,7 +292,7 @@ const navItems = [
     <Modal
       id="niux-auth-dialog"
       title={`登录 ${siteName}`}
-      subtitle="选择演示身份或输入邮箱快速进入用户控制台"
+      subtitle="使用 Band Auth 统一账号进入用户控制台"
       size="sm"
       dirtyGuard={false}
       zIndexClass="z-[100]"
@@ -301,6 +301,18 @@ const navItems = [
       bodyClass="p-6 space-y-4"
     >
       <Alert variant="error" hidden data-auth-error />
+      <a
+        href={`/login?redirect=${encodeURIComponent(Astro.url.pathname)}`}
+        class="flex w-full items-center justify-between rounded-lg border border-primary/50 bg-primary/10 p-4 text-left hover:bg-primary/15 transition"
+      >
+        <div>
+          <div class="text-sm font-semibold text-primary">使用 Band Auth 统一账号登录</div>
+          <div class="text-xs text-text-muted mt-0.5">邮箱密码 / 2FA / OIDC 统一认证页</div>
+        </div>
+        <span class="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">login</span>
+      </a>
+      {isPreviewAuthAllowed(Astro.locals.env) && (
+      <>
       <div class="space-y-2.5">
         <button
           type="button"
@@ -337,6 +349,8 @@ const navItems = [
         />
         <Button type="submit" variant="primary" size="md">登录</Button>
       </form>
+      </>
+      )}
     </Modal>
 
     <script>

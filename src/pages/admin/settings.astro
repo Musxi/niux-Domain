@@ -1,18 +1,30 @@
 ---
 import AdminLayout from '../../layouts/AdminLayout.astro';
+import BandIntegrationsPanel from '../../components/admin/BandIntegrationsPanel.astro';
 import Alert from '../../components/ui/Alert.astro';
 import Button from '../../components/ui/Button.astro';
 import FormActionBar from '../../components/ui/FormActionBar.astro';
+import {
+  getBandAuthSettings,
+  getBandFeedSettings,
+  toPublicBandAuthConfig,
+  toPublicBandFeedConfig,
+} from '../../lib/server/bandConfig';
 import { safeJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
 
-const [config, regs, dnsData, inquiries, auditLogs] = await Promise.all([
+const [config, regs, dnsData, inquiries, auditLogs, rawBandAuth, rawBandFeed] = await Promise.all([
   ServerStore.getConfig(Astro.locals.env),
   ServerStore.getRegistrations(Astro.locals.env),
   ServerStore.getGlobalDnsRecords(Astro.locals.env),
   ServerStore.getInquiries(Astro.locals.env),
   ServerStore.getAuditLogs(Astro.locals.env, 80),
+  getBandAuthSettings(Astro.locals.env, Astro.locals.origin),
+  getBandFeedSettings(Astro.locals.env),
 ]);
+
+const bandAuth = toPublicBandAuthConfig(rawBandAuth);
+const bandFeed = toPublicBandFeedConfig(rawBandFeed, Astro.locals.env, Astro.locals.origin);
 
 const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
 const pendingInqs = inquiries.filter((i) => i.status === 'pending');
@@ -33,6 +45,7 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
     <div class="flex flex-wrap items-center gap-1.5 border-b border-border pb-3" id="settings-tabs" role="tablist">
       {[
         { id: 'security', label: '安全风控与审核策略' },
+        { id: 'band', label: 'Band 生态接入 (Auth & Feed)' },
         { id: 'cms', label: '品牌与 CMS 文案' },
         { id: 'plans', label: '融合套餐与双币种定价' },
         { id: 'geo', label: '积分规则与加油包' },
@@ -171,6 +184,11 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
           size="sm"
         />
       </div>
+    </section>
+
+    <!-- Tab: Band Auth & Band Feed Integrations -->
+    <section data-spanel="band" class="hidden space-y-6">
+      <BandIntegrationsPanel bandAuth={bandAuth} bandFeed={bandFeed} />
     </section>
 
     <!-- Tab 2: Branding & CMS -->

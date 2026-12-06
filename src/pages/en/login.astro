@@ -1,0 +1,41 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import LoginView from '../../components/views/LoginView.astro';
+import { getBandAuthSettings, toPublicBandAuthConfig } from '../../lib/server/bandConfig';
+import { isPreviewAuthAllowed } from '../../lib/server/security';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'en';
+const config = await ServerStore.getConfig(Astro.locals.env);
+const bandAuth = toPublicBandAuthConfig(await getBandAuthSettings(Astro.locals.env, Astro.locals.origin));
+const previewAuthAllowed = isPreviewAuthAllowed(Astro.locals.env);
+const url = new URL(Astro.request.url);
+const oauthQuery = url.searchParams.get('oauth_query') || '';
+const redirectParam = url.searchParams.get('redirect') || '/dashboard';
+const redirectTo = redirectParam.startsWith('/') && !redirectParam.startsWith('//') ? redirectParam : '/dashboard';
+const initialError = url.searchParams.get('error') || '';
+
+if (bandAuth.configured && !Astro.locals.user && !oauthQuery && !initialError && url.searchParams.get('local') !== '1') {
+  return Astro.redirect(`/api/auth/oidc/login?redirect=${encodeURIComponent(redirectTo)}`, 302);
+}
+---
+
+<BaseLayout
+  title={`Sign In | ${config.branding.siteName || 'NIUX'}`}
+  description="Sign in to the NIUX Developer Console to manage DNS, GEO assets, and open-source feeds."
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  noindex={true}
+>
+  <LoginView
+    lang={lang}
+    config={config}
+    user={Astro.locals.user}
+    bandAuth={bandAuth}
+    previewAuthAllowed={previewAuthAllowed}
+    oauthQuery={oauthQuery}
+    redirectTo={redirectTo}
+    initialError={initialError}
+  />
+</BaseLayout>
