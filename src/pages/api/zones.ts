@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { testCloudflareZone } from '../../lib/server/cloudflare';
+import { normalizeDnsProvider, verifyZoneViaProvider } from '../../lib/server/dns/provider';
 import { assertCsrf, errorJson, json, readJsonBody, requireAdmin } from '../../lib/server/http';
 import { ServerStore } from '../../lib/server/store';
 
@@ -18,7 +18,26 @@ export const POST: APIRoute = async (ctx) => {
   const body = await readJsonBody<any>(ctx.request);
 
   if (action === 'test') {
-    const result = await testCloudflareZone(ctx.locals.env, body.cfZoneId);
+    const domainId = typeof body.domainId === 'string' && body.domainId.trim() ? body.domainId.trim() : undefined;
+    const stored = domainId ? await ServerStore.getZoneCredentialSecret(ctx.locals.env, domainId) : null;
+    const provider = normalizeDnsProvider(body.provider ?? body.dnsProvider ?? stored?.provider);
+    const upstreamZone =
+      typeof body.upstreamZone === 'string' && body.upstreamZone.trim()
+        ? body.upstreamZone.trim()
+        : typeof body.cfZoneId === 'string' && body.cfZoneId.trim()
+        ? body.cfZoneId.trim()
+        : stored?.upstreamZone;
+    const keyId =
+      typeof body.keyId === 'string' && body.keyId.trim() ? body.keyId.trim() : stored?.keyId;
+    const secret =
+      typeof body.secret === 'string' && body.secret.trim() ? body.secret.trim() : stored?.secret;
+
+    const result = await verifyZoneViaProvider(ctx.locals.env, {
+      provider,
+      upstreamZone,
+      keyId,
+      secret,
+    });
     return json(result, result.ok ? 200 : 400);
   }
 

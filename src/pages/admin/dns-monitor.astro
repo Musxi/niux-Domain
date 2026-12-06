@@ -62,6 +62,7 @@ const { records, summary } = dnsData;
           <option value="all">全部类型</option>
           <option value="REDIRECT">REDIRECT</option>
           <option value="A">A</option>
+          <option value="AAAA">AAAA</option>
           <option value="CNAME">CNAME</option>
           <option value="MX">MX</option>
           <option value="TXT">TXT</option>
@@ -163,6 +164,98 @@ const { records, summary } = dnsData;
         </table>
       </div>
     </div>
+
+    <!-- Content Safety Inspection & Abuse Report Queue -->
+    <div class="rounded-xl border border-border bg-surface overflow-hidden">
+      <div class="flex flex-col gap-3 border-b border-border px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-start gap-2.5">
+          <span class="material-symbols-outlined text-[20px] text-primary mt-0.5" aria-hidden="true">shield</span>
+          <div>
+            <h2 class="text-base font-semibold text-text-main">内容安全巡检 & 违规举报处置</h2>
+            <p class="text-xs text-text-muted mt-0.5">
+              四层免费防线（DoH 实时拦截 + 探针指纹 + Workers AI 双模型 + 自动处置），单批抽检严格限制 ≤ 2 个域名以保护边缘额度。
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="safety-summary-badge" class="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-mono text-text-muted tabular-nums">
+            加载巡检数据中...
+          </span>
+          <Button variant="secondary" size="sm" type="button" icon="refresh" id="safety-refresh-btn">
+            刷新列表
+          </Button>
+          <Button variant="primary" size="sm" type="button" icon="monitoring" id="safety-scan-batch-btn">
+            立即抽检 2 个域名
+          </Button>
+        </div>
+      </div>
+
+      <div class="p-6 space-y-6">
+        <Alert id="safety-panel-status" variant="info" hidden />
+
+        <!-- Safety Scans History -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">verified_user</span>
+              <span>风险扫描历史</span>
+            </h3>
+            <span id="safety-scans-count" class="font-mono text-xs text-text-muted tabular-nums">0 条</span>
+          </div>
+          <div class="rounded-lg border border-border overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="border-b border-border bg-background/70 text-text-muted">
+                  <tr>
+                    <th class="px-4 py-2.5 font-semibold">域名 / 跳转终点</th>
+                    <th class="px-4 py-2.5 font-semibold">风险分 & 判定</th>
+                    <th class="px-4 py-2.5 font-semibold">AI / 启发式证据</th>
+                    <th class="px-4 py-2.5 font-semibold">处置状态</th>
+                    <th class="px-4 py-2.5 font-semibold text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border" id="safety-scans-tbody">
+                  <tr>
+                    <td colspan="5" class="px-4 py-6 text-center text-text-muted">正在加载风险扫描历史...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Abuse Report Queue -->
+        <div class="space-y-3 border-t border-border pt-5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px] text-warning" aria-hidden="true">flag</span>
+              <span>用户违规举报队列</span>
+            </h3>
+            <span id="abuse-reports-count" class="font-mono text-xs text-text-muted tabular-nums">0 条</span>
+          </div>
+          <div class="rounded-lg border border-border overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="border-b border-border bg-background/70 text-text-muted">
+                  <tr>
+                    <th class="px-4 py-2.5 font-semibold">被举报域名</th>
+                    <th class="px-4 py-2.5 font-semibold">违规分类</th>
+                    <th class="px-4 py-2.5 font-semibold">证据 URL 与说明</th>
+                    <th class="px-4 py-2.5 font-semibold">处理状态</th>
+                    <th class="px-4 py-2.5 font-semibold text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border" id="abuse-reports-tbody">
+                  <tr>
+                    <td colspan="5" class="px-4 py-6 text-center text-text-muted">正在加载用户举报队列...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Force Delete Reason Modal -->
@@ -208,7 +301,9 @@ const { records, summary } = dnsData;
     apiFetch,
     attachFormGuard,
     closeModal,
+    confirmDialog,
     downloadCsv,
+    escapeHtml,
     hideInlineAlert,
     navigateWithPreviewSession,
     openModal,
@@ -337,4 +432,255 @@ const { records, summary } = dnsData;
       { header: '错误信息', accessor: (r: any) => r.lastError || '' },
     ]);
   });
+
+  // =====================================================
+  // Content Safety Inspection & Abuse Reports Panel
+  // =====================================================
+  const scansTbody = document.getElementById('safety-scans-tbody');
+  const reportsTbody = document.getElementById('abuse-reports-tbody');
+  const scansCountEl = document.getElementById('safety-scans-count');
+  const reportsCountEl = document.getElementById('abuse-reports-count');
+  const safetyBadgeEl = document.getElementById('safety-summary-badge');
+  const scanBatchBtn = document.getElementById('safety-scan-batch-btn') as HTMLButtonElement | null;
+  const safetyRefreshBtn = document.getElementById('safety-refresh-btn') as HTMLButtonElement | null;
+
+  const verdictBadge = (verdict: string) => {
+    if (verdict === 'malicious') return '<span class="rounded bg-error/15 px-1.5 py-0.5 font-semibold text-error">malicious</span>';
+    if (verdict === 'suspicious' || verdict === 'dangling') return `<span class="rounded bg-warning/15 px-1.5 py-0.5 font-semibold text-warning">${escapeHtml(verdict)}</span>`;
+    if (verdict === 'clean') return '<span class="rounded bg-success/15 px-1.5 py-0.5 font-semibold text-success">clean</span>';
+    return `<span class="rounded bg-background px-1.5 py-0.5 font-semibold text-text-muted">${escapeHtml(verdict || 'unknown')}</span>`;
+  };
+
+  const actionTakenBadge = (action: string) => {
+    if (action === 'auto_suspended') return '<span class="rounded bg-error/15 px-2 py-0.5 font-semibold text-error">已自动暂停</span>';
+    if (action === 'flagged') return '<span class="rounded bg-warning/15 px-2 py-0.5 font-semibold text-warning">待复核</span>';
+    if (action === 'whitelisted') return '<span class="rounded bg-success/15 px-2 py-0.5 font-semibold text-success">已白名单</span>';
+    return '<span class="rounded bg-background px-2 py-0.5 text-text-muted">正常</span>';
+  };
+
+  const reportCategoryLabel: Record<string, string> = {
+    phishing: '钓鱼窃密',
+    malware: '恶意软件',
+    gambling_adult: '赌博/违法色情',
+    impersonation: '品牌仿冒',
+    other: '其他违规',
+  };
+
+  const reportStatusBadge = (st: string) => {
+    if (st === 'resolved_suspended') return '<span class="rounded bg-error/15 px-2 py-0.5 font-semibold text-error">已暂停域名</span>';
+    if (st === 'investigating') return '<span class="rounded bg-warning/15 px-2 py-0.5 font-semibold text-warning">核查中</span>';
+    if (st === 'dismissed') return '<span class="rounded bg-background px-2 py-0.5 text-text-muted">已驳回</span>';
+    return '<span class="rounded bg-primary/15 px-2 py-0.5 font-semibold text-primary">待处理</span>';
+  };
+
+  const renderSafetyData = (scans: any[], reports: any[]) => {
+    if (scansCountEl) scansCountEl.textContent = `${scans.length} 条`;
+    if (reportsCountEl) reportsCountEl.textContent = `${reports.length} 条`;
+    const openReports = reports.filter((r) => r.status === 'open' || r.status === 'investigating').length;
+    const highRiskScans = scans.filter((s) => Number(s.riskScore || 0) >= 60 && s.actionTaken !== 'whitelisted').length;
+    if (safetyBadgeEl) {
+      safetyBadgeEl.textContent = `风险记录 ${scans.length} · 告警 ${highRiskScans} · 待处理举报 ${openReports}`;
+    }
+
+    if (scansTbody) {
+      if (scans.length === 0) {
+        scansTbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-text-muted">暂无内容安全巡检记录，可点击右上角「立即抽检 2 个域名」。</td></tr>';
+      } else {
+        scansTbody.innerHTML = scans
+          .map((s) => {
+            const signals = Array.isArray(s.signals) ? s.signals.join(', ') : '';
+            const score = Number(s.riskScore || 0);
+            const scoreCls = score >= 80 ? 'text-error' : score >= 50 ? 'text-warning' : 'text-success';
+            return `<tr class="hover:bg-background/40 transition">
+              <td class="px-4 py-3">
+                <div class="font-mono font-semibold text-text-main">${escapeHtml(s.domainName)}</div>
+                <div class="font-mono text-[11px] text-text-muted max-w-[220px] truncate" title="${escapeHtml(s.finalUrl || '')}">
+                  HTTP ${Number(s.httpStatus || 0)} · ${escapeHtml(s.finalUrl || '—')}
+                </div>
+              </td>
+              <td class="px-4 py-3 font-mono tabular-nums">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-bold ${scoreCls}">${score}</span>
+                  ${verdictBadge(s.verdict)}
+                </div>
+                <div class="text-[11px] text-text-muted mt-0.5">${escapeHtml(s.aiProvider || 'heuristic')} · ${escapeHtml(s.category || 'legit')}</div>
+              </td>
+              <td class="px-4 py-3 max-w-[260px]">
+                <div class="text-text-main line-clamp-2">${escapeHtml(s.evidence || '未发现明显高危特征')}</div>
+                ${signals ? `<div class="mt-0.5 font-mono text-[10px] text-text-muted truncate" title="${escapeHtml(signals)}">${escapeHtml(signals)}</div>` : ''}
+              </td>
+              <td class="px-4 py-3">${actionTakenBadge(s.actionTaken)}</td>
+              <td class="px-4 py-3 text-right">
+                <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                  <button type="button" data-scan-one="${escapeHtml(s.domainId)}" class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary whitespace-nowrap">重扫</button>
+                  <button type="button" data-scan-whitelist="${escapeHtml(s.id)}" data-scan-dom="${escapeHtml(s.domainId)}" class="rounded bg-success/15 px-2 py-1 font-semibold text-success hover:bg-success hover:text-white whitespace-nowrap">标记白名单</button>
+                  <button type="button" data-scan-suspend="${escapeHtml(s.domainId)}" data-scan-id="${escapeHtml(s.id)}" data-scan-domain="${escapeHtml(s.domainName)}" data-scan-reg-id="${escapeHtml(s.registrationId || '')}" class="rounded bg-error/15 px-2 py-1 font-semibold text-error hover:bg-error hover:text-white whitespace-nowrap">暂停解析</button>
+                </div>
+              </td>
+            </tr>`;
+          })
+          .join('');
+      }
+    }
+
+    if (reportsTbody) {
+      if (reports.length === 0) {
+        reportsTbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-text-muted">暂无用户提交的违规举报工单。</td></tr>';
+      } else {
+        reportsTbody.innerHTML = reports
+          .map((r) => {
+            const cat = reportCategoryLabel[r.reasonCategory] || r.reasonCategory || 'other';
+            return `<tr class="hover:bg-background/40 transition">
+              <td class="px-4 py-3">
+                <div class="font-mono font-semibold text-text-main">${escapeHtml(r.domainName)}</div>
+                <div class="text-[11px] text-text-muted">${escapeHtml((r.createdAt || '').slice(0, 19).replace('T', ' '))}</div>
+              </td>
+              <td class="px-4 py-3 font-medium text-text-main">${escapeHtml(cat)}</td>
+              <td class="px-4 py-3 max-w-[280px]">
+                <div class="text-text-main line-clamp-2">${escapeHtml(r.description || '')}</div>
+                ${r.evidenceUrl ? `<div class="mt-0.5 font-mono text-[11px] text-primary truncate">${escapeHtml(r.evidenceUrl)}</div>` : ''}
+              </td>
+              <td class="px-4 py-3">${reportStatusBadge(r.status)}</td>
+              <td class="px-4 py-3 text-right">
+                <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                  <button type="button" data-report-resolve="resolved_suspended" data-report-id="${escapeHtml(r.id)}" data-report-domain="${escapeHtml(r.domainName)}" class="rounded bg-error/15 px-2 py-1 font-semibold text-error hover:bg-error hover:text-white whitespace-nowrap">暂停违规域名</button>
+                  <button type="button" data-report-resolve="investigating" data-report-id="${escapeHtml(r.id)}" class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary whitespace-nowrap">核查中</button>
+                  <button type="button" data-report-resolve="dismissed" data-report-id="${escapeHtml(r.id)}" class="rounded border border-border px-2 py-1 text-text-muted hover:text-text-main whitespace-nowrap">驳回</button>
+                </div>
+              </td>
+            </tr>`;
+          })
+          .join('');
+      }
+    }
+  };
+
+  const loadSafetyPanel = async () => {
+    hideInlineAlert('safety-panel-status');
+    try {
+      const res = await apiFetch<{ scans?: any[]; reports?: any[] }>('/api/admin/safety/scan');
+      renderSafetyData(res?.scans || [], res?.reports || []);
+    } catch (err: any) {
+      showInlineAlert('safety-panel-status', err?.message || '暂无法加载巡检与举报数据');
+      if (safetyBadgeEl) safetyBadgeEl.textContent = '加载失败';
+    }
+  };
+
+  safetyRefreshBtn?.addEventListener('click', () => {
+    void loadSafetyPanel();
+  });
+
+  scanBatchBtn?.addEventListener('click', async () => {
+    setButtonLoading(scanBatchBtn, true, '抽检中...');
+    try {
+      const res = await apiFetch<{ results?: any[]; scanned?: any[]; scannedCount?: number; message?: string }>(
+        '/api/admin/safety/scan',
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'scan_batch', limit: 2 }),
+        }
+      );
+      const list = Array.isArray(res?.results) ? res.results : Array.isArray(res?.scanned) ? res.scanned : [];
+      const count = typeof res?.scannedCount === 'number' ? res.scannedCount : list.length;
+      showToast(res?.message || `已完成 ${count} 个域名内容安全抽检`, 'success');
+      await loadSafetyPanel();
+    } catch (err: any) {
+      showToast(err?.message || '巡检失败', 'error');
+    } finally {
+      setButtonLoading(scanBatchBtn, false);
+    }
+  });
+
+  scansTbody?.addEventListener('click', async (e) => {
+    const target = (e.target as HTMLElement)?.closest('button') as HTMLButtonElement | null;
+    if (!target) return;
+    const scanOneId = target.getAttribute('data-scan-one');
+    const whitelistId = target.getAttribute('data-scan-whitelist');
+    const suspendDomId = target.getAttribute('data-scan-suspend');
+
+    try {
+      if (scanOneId) {
+        setButtonLoading(target, true, '扫描中...');
+        await apiFetch('/api/admin/safety/scan', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'scan_one', domainId: scanOneId }),
+        });
+        showToast('已完成单域名重扫', 'success');
+        await loadSafetyPanel();
+      } else if (whitelistId) {
+        await apiFetch('/api/admin/safety/scan', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'whitelist',
+            scanId: whitelistId,
+            domainId: target.getAttribute('data-scan-dom') || undefined,
+          }),
+        });
+        showToast('已标记为白名单', 'success');
+        await loadSafetyPanel();
+      } else if (suspendDomId) {
+        const domName = target.getAttribute('data-scan-domain') || suspendDomId;
+        const ok = await confirmDialog({
+          title: `暂停违规域名 ${domName}`,
+          message: '将立即暂停该域名解析并将注册状态标记为已挂起停用，确认继续吗？',
+          confirmLabel: '确认暂停解析',
+          danger: true,
+        });
+        if (!ok) return;
+        await apiFetch('/api/admin/safety/scan', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'suspend',
+            domainId: suspendDomId,
+            domainName: domName,
+            registrationId: target.getAttribute('data-scan-reg-id') || undefined,
+            scanId: target.getAttribute('data-scan-id') || undefined,
+          }),
+        });
+        showToast(`已暂停 ${domName} 线上解析`, 'warning');
+        await loadSafetyPanel();
+      }
+    } catch (err: any) {
+      showToast(err?.message || '安全操作失败', 'error');
+    } finally {
+      setButtonLoading(target, false);
+    }
+  });
+
+  reportsTbody?.addEventListener('click', async (e) => {
+    const target = (e.target as HTMLElement)?.closest('button') as HTMLButtonElement | null;
+    if (!target) return;
+    const status = target.getAttribute('data-report-resolve');
+    const reportId = target.getAttribute('data-report-id');
+    if (!status || !reportId) return;
+
+    if (status === 'resolved_suspended') {
+      const domName = target.getAttribute('data-report-domain') || '';
+      const ok = await confirmDialog({
+        title: `核实并暂停 ${domName}`,
+        message: '确认核实此举报并立即暂停该域名解析与跳转吗？',
+        confirmLabel: '确认暂停域名',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
+    try {
+      await apiFetch('/api/admin/safety/scan', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'resolve_report',
+          reportId,
+          status,
+          suspendDomain: status === 'resolved_suspended',
+        }),
+      });
+      showToast('举报工单状态已更新', 'success');
+      await loadSafetyPanel();
+    } catch (err: any) {
+      showToast(err?.message || '处理举报失败', 'error');
+    }
+  });
+
+  void loadSafetyPanel();
 </script>

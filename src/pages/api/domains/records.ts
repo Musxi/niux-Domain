@@ -36,6 +36,7 @@ export const POST: APIRoute = async (ctx) => {
       ttl?: number;
       proxied?: boolean;
       priority?: number;
+      allowDuplicateTxt?: boolean;
     }>(ctx.request);
 
     if (!body.domainId || !body.recordType || !body.value) {

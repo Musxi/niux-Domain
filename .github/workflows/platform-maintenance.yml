@@ -1,0 +1,70 @@
+name: Platform Maintenance (Safety Scan & Expiry Reconcile)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      scan_batches:
+        description: 'Number of safety scan batches to run (max 2 domains per batch)'
+        required: false
+        default: '25'
+        type: string
+      reconcile_batches:
+        description: 'Number of expiry reconciliation batches to run (max 10 domains per batch)'
+        required: false
+        default: '5'
+        type: string
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run scheduled safety scan & expiry reconciliation batches
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SCAN_BATCHES: ${{ inputs.scan_batches || '25' }}
+          RECONCILE_BATCHES: ${{ inputs.reconcile_batches || '5' }}
+        run: |
+          if [ -z "$NIUX_SITE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "NIUX_SITE_URL or CRON_SECRET is not configured. Skipping maintenance run safely."
+            exit 0
+          fi
+
+          BASE_URL="${NIUX_SITE_URL%/}"
+          SCAN_COUNT="${SCAN_BATCHES:-25}"
+          RECONCILE_COUNT="${RECONCILE_BATCHES:-5}"
+
+          echo "Starting safety scan batches: $SCAN_COUNT"
+          for i in $(seq 1 "$SCAN_COUNT"); do
+            echo "Safety scan batch $i/$SCAN_COUNT"
+            STATUS=$(curl -sS -o /tmp/scan_resp.json -w "%{http_code}" \
+              -X POST "${BASE_URL}/api/admin/safety/scan" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{"action":"scan_batch","limit":2}')
+            echo "HTTP $STATUS: $(cat /tmp/scan_resp.json)"
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              echo "Safety scan batch failed with HTTP $STATUS"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Starting expiry reconciliation batches: $RECONCILE_COUNT"
+          for i in $(seq 1 "$RECONCILE_COUNT"); do
+            echo "Expiry reconcile batch $i/$RECONCILE_COUNT"
+            STATUS=$(curl -sS -o /tmp/reconcile_resp.json -w "%{http_code}" \
+              -X POST "${BASE_URL}/api/admin/maintenance/reconcile-expiry" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{"limit":10}')
+            echo "HTTP $STATUS: $(cat /tmp/reconcile_resp.json)"
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              echo "Expiry reconcile batch failed with HTTP $STATUS"
+              exit 1
+            fi
+            sleep 2
+          done

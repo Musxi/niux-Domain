@@ -107,6 +107,10 @@ const siteName = config.branding.siteName || 'NIUX';
     <div class="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
       <p>{config.branding.copyright}</p>
       <div class="flex items-center gap-4">
+        <a href={localizedPath('/report', lang)} class="inline-flex items-center gap-1 hover:text-error transition">
+          <span class="material-symbols-outlined text-[14px]" aria-hidden="true">flag</span>
+          <span>{lang === 'zh' ? '违规举报' : 'Report Abuse'}</span>
+        </a>
         <a href={localizedPath('/', 'zh')} class="hover:text-text-main transition">简体中文</a>
         <a href={localizedPath('/', 'en')} class="hover:text-text-main transition">English</a>
         <a href="/dashboard" class="hover:text-text-main transition">

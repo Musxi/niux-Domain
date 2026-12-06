@@ -29,20 +29,53 @@ const reg = domain
 
 const regStatus = reg?.status || 'active';
 const isLockedForUser = Boolean(
-  user && user.role !== 'admin' && (regStatus === 'suspended' || regStatus === 'pending_verification')
+  user &&
+    user.role !== 'admin' &&
+    (regStatus === 'suspended' || regStatus === 'pending_verification' || regStatus === 'expired')
 );
-const allowedTypes =
+
+const matchedZone = domain
+  ? zones
+      .filter((z) => {
+        const addr = domain.fullAddress.toLowerCase();
+        const zAddr = z.fullAddress.toLowerCase();
+        return addr === zAddr || addr.endsWith(`.${zAddr}`);
+      })
+      .sort((a, b) => b.fullAddress.length - a.fullAddress.length)[0]
+  : undefined;
+const dnsProvider = domain?.dnsProvider || matchedZone?.dnsProvider || 'cloudflare';
+const isCloudflareProvider = dnsProvider === 'cloudflare';
+const providerDisplayName =
+  dnsProvider === 'dnspod' ? '腾讯云 DNSPod' : dnsProvider === 'alidns' ? '阿里云 AliDNS' : 'Cloudflare';
+
+const userPlan = config.plans[user?.plan || 'free'];
+const baseAllowedTypes =
   user?.role === 'admin'
-    ? ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS']
-    : config.plans[user?.plan || 'free'].allowedRecordTypes;
+    ? (['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const)
+    : userPlan.allowedRecordTypes;
+const allowedTypes = baseAllowedTypes.filter((rt) => isCloudflareProvider || rt !== 'REDIRECT');
+const hasFullTxt = allowedTypes.includes('TXT');
+const acmeTxtSpecialOnly = Boolean(user?.role !== 'admin' && !hasFullTxt && userPlan.allowAcmeTxt);
+const renderableTypes = acmeTxtSpecialOnly ? [...allowedTypes, 'TXT' as const] : [...allowedTypes];
+const lifecycle = {
+  expiryMode: 'manual_renew' as const,
+  freeDefaultDays: 180,
+  paidDefaultDays: 365,
+  renewWindowDays: 30,
+  graceDays: 14,
+  ...(config.security.lifecycle || {}),
+};
+const canQuickRenew = Boolean(
+  domain && regStatus === 'expired' && !reg?.isPaid && lifecycle.expiryMode !== 'never_expire'
+);
 
 const presets = [
   { label: 'GitHub Pages', type: 'CNAME', host: '@', value: 'yourname.github.io', proxied: false },
   { label: 'Vercel', type: 'CNAME', host: '@', value: 'cname.vercel-dns.com', proxied: false },
-  { label: 'Cloudflare Pages', type: 'CNAME', host: '@', value: 'project.pages.dev', proxied: true },
+  { label: 'Edge Pages', type: 'CNAME', host: '@', value: 'project.pages.dev', proxied: isCloudflareProvider },
   { label: 'Edge 302 跳转', type: 'REDIRECT', host: '@', value: 'https://github.com', proxied: false },
-  { label: 'SPF TXT', type: 'TXT', host: '@', value: 'v=spf1 include:_spf.mx.cloudflare.net ~all', proxied: false },
-];
+  { label: 'SPF TXT', type: 'TXT', host: '@', value: 'v=spf1 include:_spf.mx.example.com ~all', proxied: false },
+].filter((p) => (isCloudflareProvider || p.type !== 'REDIRECT'));
 ---
 
 <BaseLayout
@@ -94,9 +127,15 @@ const presets = [
               {regStatus === 'suspended' && (
                 <span class="text-xs font-semibold text-error">· 已挂起停用</span>
               )}
+              {regStatus === 'expired' && (
+                <span class="text-xs font-semibold text-warning">· 已过期（宽限中）</span>
+              )}
+              <span class="rounded border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-text-muted">
+                {providerDisplayName}
+              </span>
             </div>
             <p class="mt-1 text-xs text-text-muted">
-              支持多记录全球边缘 DNS 同步与毫秒级 302 转发。当前套餐可用记录：{allowedTypes.join(', ')}
+              支持多记录全球边缘 DNS 同步{isCloudflareProvider ? '与毫秒级 302 转发' : ''}。当前套餐可用记录：{allowedTypes.join(', ')}{acmeTxtSpecialOnly ? ' + _acme-challenge TXT' : ''}
             </p>
           </div>
           <Button variant="secondary" size="sm" href="/dashboard" icon="arrow_back">
@@ -114,6 +153,45 @@ const presets = [
         {regStatus === 'pending_verification' && (
           <Alert variant="warning" title="域名正在等待管理员人工审核">
             您的初始解析配置已保存为暂停快照，审核通过后系统将自动推送至全球边缘节点生效。
+          </Alert>
+        )}
+
+        {regStatus === 'expired' && (
+          <Alert variant="warning" title="该域名已过期，当前解析已暂停">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                域名处于过期宽限期，已禁止新增或修改解析记录。请先免费续期恢复为正常生效（active）状态，历史解析将自动恢复。
+              </span>
+              <div class="flex items-center gap-2 shrink-0">
+                {canQuickRenew && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    type="button"
+                    icon="autorenew"
+                    id="settings-quick-renew-btn"
+                    data-renew-domain-id={domain.id}
+                  >
+                    立即免费续期恢复
+                  </Button>
+                )}
+                <Button variant="secondary" size="sm" href="/dashboard/domains">
+                  前往控制台
+                </Button>
+              </div>
+            </div>
+          </Alert>
+        )}
+
+        {!isCloudflareProvider && (
+          <Alert variant="info" title={`当前后缀由 ${providerDisplayName} 托管解析`}>
+            该后缀的 DNS 解析服务商为 {providerDisplayName}：暂不支持边缘 302 跳转（REDIRECT）与代理（Proxied）开关，系统将自动屏蔽代理并按免费版规范将 TTL 适配为 ≥ 600 秒。
+          </Alert>
+        )}
+
+        {acmeTxtSpecialOnly && (
+          <Alert variant="info" title="已为您单独放行 ACME 证书验证 TXT 特例">
+            当前套餐未开放全量 TXT 记录，但已启用 <code class="font-mono font-semibold text-text-main">allowAcmeTxt</code>：您可以将主机记录（Host）设为 <code class="font-mono font-semibold text-text-main">_acme-challenge</code>（或 <code class="font-mono font-semibold text-text-main">_acme-challenge.*</code>）添加 TXT 记录，用于免费签发 Let&apos;s Encrypt 通配符 SSL 证书。
           </Alert>
         )}
 
@@ -136,13 +214,29 @@ const presets = [
                   </button>
                 );
               })}
+              {acmeTxtSpecialOnly && (
+                <button
+                  type="button"
+                  disabled={isLockedForUser}
+                  data-dns-preset={JSON.stringify({
+                    label: 'ACME TXT',
+                    type: 'TXT',
+                    host: '_acme-challenge',
+                    value: 'paste-acme-challenge-token-here',
+                    proxied: false,
+                  })}
+                  class="h-8 rounded-md border border-primary/40 bg-primary/5 px-2.5 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-40 disabled:cursor-not-allowed transition whitespace-nowrap"
+                >
+                  ACME _acme-challenge
+                </button>
+              )}
             </div>
           </div>
 
           <Alert variant="info" hidden id="dns-edit-banner" title="正在编辑已有 DNS 记录" />
           <Alert variant="error" hidden id="dns-form-error" />
 
-          <form id="dns-record-form" class="space-y-4">
+          <form id="dns-record-form" class="space-y-4" data-is-cloudflare={isCloudflareProvider ? 'true' : 'false'}>
             <input type="hidden" name="domainId" value={domain.id} />
             <input type="hidden" id="dns-rec-id" name="id" value="" />
 
@@ -155,8 +249,10 @@ const presets = [
                   disabled={isLockedForUser}
                   class="h-10 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
                 >
-                  {allowedTypes.map((rt) => (
-                    <option value={rt}>{rt}</option>
+                  {renderableTypes.map((rt) => (
+                    <option value={rt}>
+                      {rt === 'TXT' && acmeTxtSpecialOnly ? 'TXT (_acme-challenge)' : rt}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -200,8 +296,18 @@ const presets = [
               </div>
 
               <div class="sm:col-span-1 flex h-10 items-center">
-                <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer whitespace-nowrap">
-                  <input id="dns-proxied" name="proxied" type="checkbox" disabled={isLockedForUser} />
+                <label
+                  class={`flex items-center gap-1.5 text-xs whitespace-nowrap ${
+                    isCloudflareProvider ? 'text-text-muted cursor-pointer' : 'text-text-muted/50 cursor-not-allowed'
+                  }`}
+                  title={isCloudflareProvider ? '开启边缘 CDN 代理（仅 A / AAAA / CNAME）' : '非 Cloudflare 后缀不支持代理开关'}
+                >
+                  <input
+                    id="dns-proxied"
+                    name="proxied"
+                    type="checkbox"
+                    disabled={isLockedForUser || !isCloudflareProvider}
+                  />
                   <span>代理</span>
                 </label>
               </div>
@@ -316,6 +422,7 @@ const presets = [
   } from '../../scripts/ui';
 
   const form = document.getElementById('dns-record-form') as HTMLFormElement | null;
+  const isCloudflareProvider = form?.getAttribute('data-is-cloudflare') !== 'false';
   const idInput = document.getElementById('dns-rec-id') as HTMLInputElement | null;
   const typeSel = document.getElementById('dns-type') as HTMLSelectElement | null;
   const hostInput = document.getElementById('dns-host') as HTMLInputElement | null;
@@ -324,6 +431,44 @@ const presets = [
   const proxiedInput = document.getElementById('dns-proxied') as HTMLInputElement | null;
   const submitBtn = document.getElementById('dns-submit-btn') as HTMLButtonElement | null;
   const submitLabelEl = submitBtn?.querySelector('[data-btn-label]') as HTMLElement | null;
+
+  const quickRenewBtn = document.getElementById('settings-quick-renew-btn') as HTMLButtonElement | null;
+  quickRenewBtn?.addEventListener('click', async () => {
+    const domainId = quickRenewBtn.getAttribute('data-renew-domain-id');
+    if (!domainId) return;
+    setButtonLoading(quickRenewBtn, true, '续期中...');
+    try {
+      await apiFetch('/api/domains/renew', {
+        method: 'POST',
+        body: JSON.stringify({ domainId }),
+      });
+      showToast('域名续期成功，历史解析记录已自动恢复！', 'success');
+      setTimeout(() => {
+        void navigateWithPreviewSession(window.location.href, {
+          replace: true,
+          keepScroll: true,
+          skipDirtyCheck: true,
+        });
+      }, 400);
+    } catch (err: any) {
+      showToast(err?.message || '续期失败', 'error');
+      setButtonLoading(quickRenewBtn, false);
+    }
+  });
+
+  const syncValuePlaceholder = () => {
+    if (!valueInput || !typeSel) return;
+    const t = typeSel.value;
+    if (t === 'AAAA') valueInput.placeholder = '例如 2606:4700:4700::1111（公网 IPv6 地址）';
+    else if (t === 'A') valueInput.placeholder = '例如 76.76.21.21（公网 IPv4 地址）';
+    else if (t === 'CNAME') valueInput.placeholder = '例如 cname.vercel-dns.com';
+    else if (t === 'REDIRECT') valueInput.placeholder = '例如 https://github.com/yourname';
+    else if (t === 'TXT') valueInput.placeholder = '例如 ACME 验证令牌或 SPF 文本';
+    else if (t === 'MX') valueInput.placeholder = '例如 10 mail.example.com';
+    else valueInput.placeholder = '请输入解析目标值';
+  };
+  typeSel?.addEventListener('change', syncValuePlaceholder);
+  syncValuePlaceholder();
 
   const exitEditMode = () => {
     if (idInput) idInput.value = '';
@@ -344,7 +489,7 @@ const presets = [
       if (typeSel && p.type) typeSel.value = p.type;
       if (hostInput) hostInput.value = p.host || '@';
       if (valueInput) valueInput.value = p.value || '';
-      if (proxiedInput) proxiedInput.checked = Boolean(p.proxied);
+      if (proxiedInput) proxiedInput.checked = isCloudflareProvider ? Boolean(p.proxied) : false;
       guard?.sync();
       showToast(`已填入 ${p.label} 预设，请修改目标后点击保存同步`, 'info');
     });
@@ -358,7 +503,7 @@ const presets = [
       if (hostInput) hostInput.value = rec.host || '@';
       if (valueInput) valueInput.value = rec.value || '';
       if (ttlSel) ttlSel.value = String(rec.ttl || 300);
-      if (proxiedInput) proxiedInput.checked = Boolean(rec.proxied);
+      if (proxiedInput) proxiedInput.checked = isCloudflareProvider ? Boolean(rec.proxied) : false;
       if (submitLabelEl) submitLabelEl.textContent = '更新并同步';
       showInlineAlert(
         'dns-edit-banner',
@@ -385,7 +530,7 @@ const presets = [
           host: String(fd.get('host') || '@'),
           value: String(fd.get('value') || ''),
           ttl: Number(fd.get('ttl') || 300),
-          proxied: proxiedInput?.checked || false,
+          proxied: isCloudflareProvider ? Boolean(proxiedInput?.checked) : false,
         }),
       });
       guard?.commit();

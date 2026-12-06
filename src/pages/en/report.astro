@@ -1,0 +1,228 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Alert from '../../components/ui/Alert.astro';
+import FormActionBar from '../../components/ui/FormActionBar.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const lang = 'en';
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const captcha = config.security.captcha;
+const prefillDomain = (Astro.url.searchParams.get('domain') || '').trim().toLowerCase();
+---
+
+<BaseLayout
+  title={`Abuse & Security Report | ${config.branding.siteName || 'NIUX'}`}
+  description="Report phishing, malware distribution, brand impersonation, or abusive subdomains hosted on NIUX."
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+>
+  <section class="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8 space-y-6">
+    <nav class="flex items-center gap-2 text-xs text-text-muted">
+      <a href="/en/" class="hover:text-text-main">Home</a>
+      <span>/</span>
+      <span class="text-text-main">Report Abuse</span>
+    </nav>
+
+    <div class="rounded-xl border border-border bg-surface p-6 sm:p-8 space-y-6">
+      <div class="flex items-start gap-3 border-b border-border pb-5">
+        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-error/10 text-error">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">flag</span>
+        </div>
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight text-text-main">Abuse & Security Report Center</h1>
+          <p class="mt-1 text-xs text-text-muted leading-relaxed">
+            If you encounter phishing pages, malware hosts, illegal gambling/adult content, or brand impersonation on any subdomain under our registry, submit the details below for immediate review.
+          </p>
+        </div>
+      </div>
+
+      <Alert id="report-form-error" variant="error" title="Submission Failed" hidden />
+      <Alert id="report-form-success" variant="success" title="Abuse Report Received" hidden>
+        Thank you for helping keep the platform safe. Ticket ID: <strong id="report-ticket-id" class="font-mono text-text-main"></strong>. Our security team will prioritize this review.
+      </Alert>
+
+      <form id="abuse-report-form" class="space-y-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="rep-domain" class="block text-xs font-medium text-text-muted mb-1">Reported Domain *</label>
+            <input
+              id="rep-domain"
+              name="domainName"
+              required
+              value={prefillDomain}
+              placeholder="e.g. suspicious.niux.com"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="rep-category" class="block text-xs font-medium text-text-muted mb-1">Abuse Category *</label>
+            <select
+              id="rep-category"
+              name="reasonCategory"
+              required
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            >
+              <option value="phishing">Phishing / Credential Harvesting</option>
+              <option value="malware">Malware / Payload Distribution</option>
+              <option value="gambling_adult">Illegal Gambling / Explicit Content</option>
+              <option value="impersonation">Brand Impersonation / Scam</option>
+              <option value="other">Other Policy Violation</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="rep-evidence" class="block text-xs font-medium text-text-muted mb-1">Evidence URL (Optional)</label>
+            <input
+              id="rep-evidence"
+              name="evidenceUrl"
+              type="url"
+              placeholder="https://..."
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="rep-email" class="block text-xs font-medium text-text-muted mb-1">Contact Email (Optional)</label>
+            <input
+              id="rep-email"
+              name="reporterEmail"
+              type="email"
+              placeholder="security@example.com"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label for="rep-desc" class="block text-xs font-medium text-text-muted mb-1">Evidence & Incident Details *</label>
+          <textarea
+            id="rep-desc"
+            name="description"
+            required
+            rows="4"
+            minlength="10"
+            maxlength="2000"
+            placeholder="Describe the phishing indicators, redirect destinations, impersonated brand, or observed malicious behavior..."
+            class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          ></textarea>
+        </div>
+
+        {captcha.enabled && (
+          <div class="rounded-lg border border-border bg-background/60 p-4 space-y-2">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-text-main">
+              <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">verified_user</span>
+              <span>Human Verification ({captcha.provider === 'hcaptcha' ? 'hCaptcha' : 'Cloudflare Turnstile'})</span>
+            </div>
+            {captcha.siteKey && captcha.provider !== 'hcaptcha' ? (
+              <div
+                id="abuse-turnstile-widget"
+                class="cf-turnstile"
+                data-sitekey={captcha.siteKey}
+                data-callback="onAbuseTurnstileSuccess"
+              ></div>
+            ) : (
+              <label class="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+                <input id="rep-captcha-preview" type="checkbox" required class="rounded border-border" />
+                <span>I confirm this abuse report is submitted in good faith (verification placeholder)</span>
+              </label>
+            )}
+          </div>
+        )}
+
+        <FormActionBar
+          submitLabel="Submit Abuse Report"
+          cancelLabel="Back to Home"
+          submitId="report-submit-btn"
+          cancelHref="/en/"
+          cancelAction="cancel"
+          showDirtyHint={true}
+          dirtyHintText="Unsaved report draft"
+        />
+      </form>
+    </div>
+
+    <!-- Security Contact Card -->
+    <div class="rounded-xl border border-border bg-surface p-6 flex items-start gap-3">
+      <span class="material-symbols-outlined text-[20px] text-primary mt-0.5" aria-hidden="true">shield</span>
+      <div class="space-y-1 text-xs text-text-muted leading-relaxed">
+        <div class="font-semibold text-text-main">Urgent Trust & Safety Escalation</div>
+        <p>
+          For active credential-harvesting campaigns, bulk URL takedowns, or law enforcement inquiries, please email
+          <a href="mailto:abuse@niux.com" class="font-mono font-semibold text-primary hover:underline">abuse@niux.com</a>
+          with the full hostname, UTC timestamps, and supporting headers or screenshots.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  {captcha.enabled && captcha.siteKey && captcha.provider !== 'hcaptcha' && (
+    <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  )}
+</BaseLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    hideInlineAlert,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  let turnstileToken = '';
+  (window as any).onAbuseTurnstileSuccess = (token: string) => {
+    turnstileToken = token || '';
+  };
+
+  const form = document.getElementById('abuse-report-form') as HTMLFormElement | null;
+  const submitBtn = document.getElementById('report-submit-btn') as HTMLButtonElement | null;
+  const successBox = document.getElementById('report-form-success');
+  const ticketEl = document.getElementById('report-ticket-id');
+  const guard = attachFormGuard(form, { resetToast: '' });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('report-form-error');
+    successBox?.classList.add('hidden');
+    if (!submitBtn) return;
+
+    const fd = new FormData(form);
+    const tsInput = form.querySelector<HTMLInputElement>('input[name="cf-turnstile-response"]');
+    const captchaToken = tsInput?.value || turnstileToken || 'preview_ok';
+
+    setButtonLoading(submitBtn, true, 'Submitting...');
+    try {
+      const res = await apiFetch<{ ok: boolean; reportId?: string }>('/api/abuse/report', {
+        method: 'POST',
+        body: JSON.stringify({
+          domainName: String(fd.get('domainName') || '').trim(),
+          reasonCategory: String(fd.get('reasonCategory') || 'other'),
+          evidenceUrl: String(fd.get('evidenceUrl') || '').trim(),
+          reporterEmail: String(fd.get('reporterEmail') || '').trim(),
+          description: String(fd.get('description') || '').trim(),
+          captchaToken,
+        }),
+      });
+      if (ticketEl) ticketEl.textContent = res?.reportId || 'SUBMITTED';
+      successBox?.classList.remove('hidden');
+      form.reset();
+      turnstileToken = '';
+      guard?.commit();
+      showToast('Abuse report submitted. Thank you!', 'success');
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to submit abuse report';
+      showInlineAlert('report-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
+  });
+</script>

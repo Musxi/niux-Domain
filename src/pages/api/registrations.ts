@@ -23,6 +23,7 @@ export const PUT: APIRoute = async (ctx) => {
       ids?: string[];
       action: 'approve' | 'reject' | 'suspend' | 'reactivate' | 'renew';
       reason?: string;
+      days?: number;
     }>(ctx.request);
 
     const targetIds = Array.isArray(body.ids) && body.ids.length > 0 ? body.ids : body.id ? [body.id] : [];
@@ -40,7 +41,8 @@ export const PUT: APIRoute = async (ctx) => {
         tid,
         body.action,
         user.email || user.id,
-        body.reason
+        body.reason,
+        body.days
       );
       updated.push(res.registration);
       totalAffectedDns += res.affectedDnsCount;

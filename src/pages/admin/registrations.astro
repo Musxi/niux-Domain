@@ -15,6 +15,7 @@ const [config, regs, dnsData, inquiries] = await Promise.all([
 
 const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
 const pendingInqs = inquiries.filter((i) => i.status === 'pending');
+const paidDefaultDays = config.security.lifecycle?.paidDefaultDays ?? 365;
 const nowMs = Date.now();
 const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
 const isExpiringSoon = (iso: string) => {
@@ -80,7 +81,7 @@ const isExpiringSoon = (iso: string) => {
       <span class="font-medium text-text-main">已选择 <strong id="reg-bulk-count" class="font-mono tabular-nums">0</strong> 条记录</span>
       <div class="flex items-center gap-2">
         <button type="button" data-bulk-action="approve" class="rounded bg-success px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量通过并同步</button>
-        <button type="button" data-bulk-action="renew" class="rounded bg-primary px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量续期 +1年</button>
+        <button type="button" data-bulk-action="renew" title={`按当前配置顺延 ${paidDefaultDays} 天`} class="rounded bg-primary px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量续期</button>
         <button type="button" data-bulk-action="suspend" class="rounded bg-error px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量挂起停用</button>
       </div>
     </div>
@@ -176,9 +177,10 @@ const isExpiringSoon = (iso: string) => {
                             type="button"
                             data-reg-act="renew"
                             data-reg-id={r.id}
+                            title={`按当前配置顺延 ${paidDefaultDays} 天`}
                             class="rounded border border-border px-2 py-1 text-text-main hover:border-primary hover:text-primary transition whitespace-nowrap"
                           >
-                            续期+1Y
+                            续期 (+{paidDefaultDays}天)
                           </button>
                           <button
                             type="button"
@@ -190,6 +192,17 @@ const isExpiringSoon = (iso: string) => {
                             挂起停用
                           </button>
                         </>
+                      )}
+                      {r.status === 'expired' && (
+                        <button
+                          type="button"
+                          data-reg-act="renew"
+                          data-reg-id={r.id}
+                          title={`按当前配置顺延 ${paidDefaultDays} 天并恢复解析`}
+                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                        >
+                          续期恢复
+                        </button>
                       )}
                       {r.status === 'suspended' && (
                         <button

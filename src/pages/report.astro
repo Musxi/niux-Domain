@@ -1,0 +1,228 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Alert from '../components/ui/Alert.astro';
+import FormActionBar from '../components/ui/FormActionBar.astro';
+import { ServerStore } from '../lib/server/store';
+
+const lang = 'zh';
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+
+const captcha = config.security.captcha;
+const prefillDomain = (Astro.url.searchParams.get('domain') || '').trim().toLowerCase();
+---
+
+<BaseLayout
+  title={`违规与滥用举报中心 | ${config.branding.siteName || 'NIUX'}`}
+  description="向 NIUX 安全团队举报钓鱼网站、恶意软件分发、品牌仿冒或违法违规子域名。"
+  lang={lang}
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+>
+  <section class="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8 space-y-6">
+    <nav class="flex items-center gap-2 text-xs text-text-muted">
+      <a href="/" class="hover:text-text-main">首页</a>
+      <span>/</span>
+      <span class="text-text-main">违规与滥用举报</span>
+    </nav>
+
+    <div class="rounded-xl border border-border bg-surface p-6 sm:p-8 space-y-6">
+      <div class="flex items-start gap-3 border-b border-border pb-5">
+        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-error/10 text-error">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">flag</span>
+        </div>
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight text-text-main">违规与滥用举报中心</h1>
+          <p class="mt-1 text-xs text-text-muted leading-relaxed">
+            如果您发现任何托管在本平台后缀下的钓鱼站点、恶意软件、赌博诈骗或侵权仿冒内容，请通过下方表单提交证据。安全团队核实后将立即暂停违规域名解析。
+          </p>
+        </div>
+      </div>
+
+      <Alert id="report-form-error" variant="error" title="提交失败" hidden />
+      <Alert id="report-form-success" variant="success" title="举报工单已受理" hidden>
+        感谢您的反馈！工单编号：<strong id="report-ticket-id" class="font-mono text-text-main"></strong>。我们将在安全审查队列中优先核查处理。
+      </Alert>
+
+      <form id="abuse-report-form" class="space-y-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="rep-domain" class="block text-xs font-medium text-text-muted mb-1">被举报域名 *</label>
+            <input
+              id="rep-domain"
+              name="domainName"
+              required
+              value={prefillDomain}
+              placeholder="例如 suspicious.niux.com"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="rep-category" class="block text-xs font-medium text-text-muted mb-1">违规分类 *</label>
+            <select
+              id="rep-category"
+              name="reasonCategory"
+              required
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            >
+              <option value="phishing">钓鱼网站 / 窃取账号凭证 (phishing)</option>
+              <option value="malware">恶意软件 / 木马病毒分发 (malware)</option>
+              <option value="gambling_adult">赌博 / 违法成人内容 (gambling_adult)</option>
+              <option value="impersonation">品牌仿冒 / 欺诈宣传 (impersonation)</option>
+              <option value="other">其他违法违规行为 (other)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="rep-evidence" class="block text-xs font-medium text-text-muted mb-1">涉事证据 URL（可选）</label>
+            <input
+              id="rep-evidence"
+              name="evidenceUrl"
+              type="url"
+              placeholder="https://..."
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div>
+            <label for="rep-email" class="block text-xs font-medium text-text-muted mb-1">联系邮箱（可选，用于接收回执）</label>
+            <input
+              id="rep-email"
+              name="reporterEmail"
+              type="email"
+              placeholder="security@example.com"
+              class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label for="rep-desc" class="block text-xs font-medium text-text-muted mb-1">详细违规说明与证据描述 *</label>
+          <textarea
+            id="rep-desc"
+            name="description"
+            required
+            rows="4"
+            minlength="10"
+            maxlength="2000"
+            placeholder="请描述您观察到的钓鱼页面特征、跳转目标、受仿冒品牌或相关访问日志摘要..."
+            class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main focus:border-primary focus:outline-none"
+          ></textarea>
+        </div>
+
+        {captcha.enabled && (
+          <div class="rounded-lg border border-border bg-background/60 p-4 space-y-2">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-text-main">
+              <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">verified_user</span>
+              <span>人机防刷验证 ({captcha.provider === 'hcaptcha' ? 'hCaptcha' : 'Cloudflare Turnstile'})</span>
+            </div>
+            {captcha.siteKey && captcha.provider !== 'hcaptcha' ? (
+              <div
+                id="abuse-turnstile-widget"
+                class="cf-turnstile"
+                data-sitekey={captcha.siteKey}
+                data-callback="onAbuseTurnstileSuccess"
+              ></div>
+            ) : (
+              <label class="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+                <input id="rep-captcha-preview" type="checkbox" required class="rounded border-border" />
+                <span>我确认提交内容真实准确，非自动化恶意刷单（人机验证占位）</span>
+              </label>
+            )}
+          </div>
+        )}
+
+        <FormActionBar
+          submitLabel="提交违规举报"
+          cancelLabel="返回首页"
+          submitId="report-submit-btn"
+          cancelHref="/"
+          cancelAction="cancel"
+          showDirtyHint={true}
+          dirtyHintText="举报内容尚未提交"
+        />
+      </form>
+    </div>
+
+    <!-- Security Contact Card -->
+    <div class="rounded-xl border border-border bg-surface p-6 flex items-start gap-3">
+      <span class="material-symbols-outlined text-[20px] text-primary mt-0.5" aria-hidden="true">shield</span>
+      <div class="space-y-1 text-xs text-text-muted leading-relaxed">
+        <div class="font-semibold text-text-main">紧急安全联络与执法协查通道</div>
+        <p>
+          如遇高危凭证窃取、金融仿冒或需提交批量恶意 URL 清单，请直接发送邮件至
+          <a href="mailto:abuse@niux.com" class="font-mono font-semibold text-primary hover:underline">abuse@niux.com</a>，
+          并附上涉事域名、时间戳与原始响应截图，安全值班团队将快速响应处置。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  {captcha.enabled && captcha.siteKey && captcha.provider !== 'hcaptcha' && (
+    <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  )}
+</BaseLayout>
+
+<script>
+  import {
+    apiFetch,
+    attachFormGuard,
+    hideInlineAlert,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../scripts/ui';
+
+  let turnstileToken = '';
+  (window as any).onAbuseTurnstileSuccess = (token: string) => {
+    turnstileToken = token || '';
+  };
+
+  const form = document.getElementById('abuse-report-form') as HTMLFormElement | null;
+  const submitBtn = document.getElementById('report-submit-btn') as HTMLButtonElement | null;
+  const successBox = document.getElementById('report-form-success');
+  const ticketEl = document.getElementById('report-ticket-id');
+  const guard = attachFormGuard(form, { resetToast: '' });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideInlineAlert('report-form-error');
+    successBox?.classList.add('hidden');
+    if (!submitBtn) return;
+
+    const fd = new FormData(form);
+    const tsInput = form.querySelector<HTMLInputElement>('input[name="cf-turnstile-response"]');
+    const captchaToken = tsInput?.value || turnstileToken || 'preview_ok';
+
+    setButtonLoading(submitBtn, true, '提交中...');
+    try {
+      const res = await apiFetch<{ ok: boolean; reportId?: string }>('/api/abuse/report', {
+        method: 'POST',
+        body: JSON.stringify({
+          domainName: String(fd.get('domainName') || '').trim(),
+          reasonCategory: String(fd.get('reasonCategory') || 'other'),
+          evidenceUrl: String(fd.get('evidenceUrl') || '').trim(),
+          reporterEmail: String(fd.get('reporterEmail') || '').trim(),
+          description: String(fd.get('description') || '').trim(),
+          captchaToken,
+        }),
+      });
+      if (ticketEl) ticketEl.textContent = res?.reportId || 'SUBMITTED';
+      successBox?.classList.remove('hidden');
+      form.reset();
+      turnstileToken = '';
+      guard?.commit();
+      showToast('违规举报已提交，感谢您维护社区安全！', 'success');
+    } catch (err: any) {
+      const msg = err?.message || '举报提交失败，请稍后重试';
+      showInlineAlert('report-form-error', msg);
+      showToast(msg, 'error');
+    } finally {
+      setButtonLoading(submitBtn, false);
+    }
+  });
+</script>

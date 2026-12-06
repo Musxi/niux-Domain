@@ -4,6 +4,7 @@ import BandIntegrationsPanel from '../../components/admin/BandIntegrationsPanel.
 import Alert from '../../components/ui/Alert.astro';
 import Button from '../../components/ui/Button.astro';
 import FormActionBar from '../../components/ui/FormActionBar.astro';
+import Modal from '../../components/ui/Modal.astro';
 import {
   getBandAuthSettings,
   getBandFeedSettings,
@@ -28,7 +29,24 @@ const bandFeed = toPublicBandFeedConfig(rawBandFeed, Astro.locals.env, Astro.loc
 
 const pendingRegs = regs.filter((r) => r.status === 'pending_verification');
 const pendingInqs = inquiries.filter((i) => i.status === 'pending');
-const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
+const allRecTypes = ['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'];
+const lifecycle = {
+  expiryMode: 'manual_renew' as const,
+  freeDefaultDays: 180,
+  paidDefaultDays: 365,
+  renewWindowDays: 30,
+  graceDays: 14,
+  ...(config.security.lifecycle || {}),
+};
+const contentSafety = {
+  dohPrecheckMode: 'family' as const,
+  criticalRiskThreshold: 85,
+  autoSuspendOnCritical: false,
+  aiDailyLimit: 300,
+  ...(config.security.contentSafety || {}),
+};
+const globalApiDailyWriteBudget = config.security.globalApiDailyWriteBudget ?? 30000;
+const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘缓存约 10 分钟内更新';
 ---
 
 <AdminLayout
@@ -172,6 +190,183 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
           </div>
         </div>
 
+        <!-- Domain Lifecycle & Expiry Policy -->
+        <div class="space-y-4 border-t border-border pt-5">
+          <div class="flex items-start gap-2.5">
+            <span class="material-symbols-outlined text-[18px] text-primary mt-0.5" aria-hidden="true">schedule</span>
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">域名生命周期与到期策略</h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                动态控制免费与付费域名默认有效期、续期开放窗口及超期宽限回收机制（付费买断域名永不自动回收）。
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="flex items-start gap-2.5 rounded-lg border border-border bg-background/50 p-3.5 cursor-pointer">
+              <input
+                type="radio"
+                name="secExpiryMode"
+                value="manual_renew"
+                checked={lifecycle.expiryMode === 'manual_renew'}
+                class="mt-0.5"
+              />
+              <div class="text-xs">
+                <div class="font-semibold text-text-main">窗口内手动免费续期</div>
+                <p class="mt-0.5 text-text-muted">到期前窗口内由用户手动一键免费续期，超宽限期回收。</p>
+              </div>
+            </label>
+            <label class="flex items-start gap-2.5 rounded-lg border border-border bg-background/50 p-3.5 cursor-pointer">
+              <input
+                type="radio"
+                name="secExpiryMode"
+                value="auto_active"
+                checked={lifecycle.expiryMode === 'auto_active'}
+                class="mt-0.5"
+              />
+              <div class="text-xs">
+                <div class="font-semibold text-text-main">窗口期活跃自动续期</div>
+                <p class="mt-0.5 text-text-muted">用户在窗口期内登录控制台即自动顺延，仅回收长期失联域名。</p>
+              </div>
+            </label>
+            <label class="flex items-start gap-2.5 rounded-lg border border-border bg-background/50 p-3.5 cursor-pointer">
+              <input
+                type="radio"
+                name="secExpiryMode"
+                value="never_expire"
+                checked={lifecycle.expiryMode === 'never_expire'}
+                class="mt-0.5"
+              />
+              <div class="text-xs">
+                <div class="font-semibold text-text-main">永不过期</div>
+                <p class="mt-0.5 text-text-muted">免费域名长期有效，不自动暂停或释放回公池。</p>
+              </div>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label for="sec-free-days" class="block text-text-muted mb-1">免费域名默认有效天数</label>
+              <input
+                id="sec-free-days"
+                type="number"
+                min="1"
+                max="3650"
+                value={lifecycle.freeDefaultDays}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+            <div>
+              <label for="sec-paid-days" class="block text-text-muted mb-1">付费/会员默认天数</label>
+              <input
+                id="sec-paid-days"
+                type="number"
+                min="1"
+                max="3650"
+                value={lifecycle.paidDefaultDays}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+            <div>
+              <label for="sec-renew-window" class="block text-text-muted mb-1">续期开放窗口（天）</label>
+              <input
+                id="sec-renew-window"
+                type="number"
+                min="1"
+                max="365"
+                value={lifecycle.renewWindowDays}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+            <div>
+              <label for="sec-grace-days" class="block text-text-muted mb-1">过期宽限期（天）</label>
+              <input
+                id="sec-grace-days"
+                type="number"
+                min="0"
+                max="365"
+                value={lifecycle.graceDays}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- Content Safety & Platform Quota Protection -->
+        <div class="space-y-4 border-t border-border pt-5">
+          <div class="flex items-start gap-2.5">
+            <span class="material-symbols-outlined text-[18px] text-primary mt-0.5" aria-hidden="true">shield</span>
+            <div>
+              <h3 class="text-sm font-semibold text-text-main">内容安全巡检与平台额度保护</h3>
+              <p class="text-xs text-text-muted mt-0.5">
+                配置事前 DoH 安全拦截级别、高危域名自动暂停阈值，以及 Workers AI 与 D1 全局每日写入预算。
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs items-end">
+            <div>
+              <label for="sec-doh-mode" class="block text-text-muted mb-1">事前 DoH 安全拦截级别</label>
+              <select
+                id="sec-doh-mode"
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 text-text-main"
+              >
+                <option value="family" selected={contentSafety.dohPrecheckMode === 'family'}>
+                  1.1.1.3（拦截恶意 + 成人）
+                </option>
+                <option value="security" selected={contentSafety.dohPrecheckMode === 'security'}>
+                  1.1.1.2（仅拦截恶意/钓鱼）
+                </option>
+                <option value="off" selected={contentSafety.dohPrecheckMode === 'off'}>
+                  关闭事前 DoH 拦截
+                </option>
+              </select>
+            </div>
+            <div>
+              <label for="sec-risk-threshold" class="block text-text-muted mb-1">高危风险阈值 (50-100)</label>
+              <input
+                id="sec-risk-threshold"
+                type="number"
+                min="50"
+                max="100"
+                value={contentSafety.criticalRiskThreshold}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+            <div>
+              <label for="sec-ai-limit" class="block text-text-muted mb-1">Workers AI 每日调用上限</label>
+              <input
+                id="sec-ai-limit"
+                type="number"
+                min="0"
+                max="10000"
+                value={contentSafety.aiDailyLimit}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+            <div>
+              <label for="sec-global-api-budget" class="block text-text-muted mb-1">平台全局 API 日写预算</label>
+              <input
+                id="sec-global-api-budget"
+                type="number"
+                min="100"
+                max="90000"
+                value={globalApiDailyWriteBudget}
+                class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono tabular-nums text-text-main"
+              />
+            </div>
+          </div>
+
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-text-main cursor-pointer">
+            <input
+              id="sec-auto-suspend"
+              type="checkbox"
+              checked={Boolean(contentSafety.autoSuspendOnCritical)}
+            />
+            <span>命中高危风险阈值时自动暂停域名解析（autoSuspendOnCritical）</span>
+          </label>
+        </div>
+
         <FormActionBar
           submitLabel="保存安全与风控配置"
           submitId="save-security-btn"
@@ -182,7 +377,9 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
           cancelDisabledInitially={true}
           showDirtyHint={true}
           size="sm"
-        />
+        >
+          <span slot="extra" class="text-[11px] text-text-muted">{cacheNoticeText}</span>
+        </FormActionBar>
       </div>
     </section>
 
@@ -351,6 +548,38 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
                     ))}
                   </div>
                 </div>
+
+                <div class="border-t border-border/70 pt-3 space-y-2.5">
+                  <label class="inline-flex items-center gap-2 text-text-main cursor-pointer">
+                    <input
+                      id={`plan-${meta.id}-api-enabled`}
+                      type="checkbox"
+                      checked={Boolean(p.apiEnabled)}
+                    />
+                    <span>开放开发者个人 DNS API (apiEnabled)</span>
+                  </label>
+                  <label class="inline-flex items-center gap-2 text-text-main cursor-pointer">
+                    <input
+                      id={`plan-${meta.id}-acme-txt`}
+                      type="checkbox"
+                      checked={Boolean(p.allowAcmeTxt)}
+                    />
+                    <span>单独放行 ACME 证书 _acme-challenge TXT (allowAcmeTxt)</span>
+                  </label>
+                  <div>
+                    <label for={`plan-${meta.id}-api-limit`} class="block text-text-muted mb-1">
+                      API 每日写次数上限 (apiDailyWriteLimit)
+                    </label>
+                    <input
+                      id={`plan-${meta.id}-api-limit`}
+                      type="number"
+                      min="0"
+                      max="100000"
+                      value={p.apiDailyWriteLimit ?? (meta.id === 'enterprise' ? 2000 : meta.id === 'pro' ? 300 : 30)}
+                      class="h-9 w-full rounded border border-border bg-surface px-2.5 font-mono tabular-nums text-text-main"
+                    />
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -366,7 +595,9 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
           cancelDisabledInitially={true}
           showDirtyHint={true}
           size="sm"
-        />
+        >
+          <span slot="extra" class="text-[11px] text-text-muted">{cacheNoticeText}</span>
+        </FormActionBar>
       </div>
     </section>
 
@@ -531,16 +762,43 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
 
   <script id="settings-config-json" type="application/json" set:html={safeJsonLd(config)} />
   <script id="settings-audit-json" type="application/json" set:html={safeJsonLd(auditLogs)} />
+
+  <!-- Lifecycle Mode Switch Confirmation Modal (no FormActionBar to preserve exact barCount === 4) -->
+  <Modal id="lifecycle-switch-dialog" title="确认切换域名到期模式" size="sm" dirtyGuard={false}>
+    <div class="p-6 space-y-3 text-xs leading-relaxed text-text-muted">
+      <div class="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/[0.08] p-3 text-text-main">
+        <span class="material-symbols-outlined text-[18px] text-warning shrink-0" aria-hidden="true">warning</span>
+        <div>
+          从「永不过期」切换到 <strong id="lifecycle-target-mode-label" class="font-mono"></strong> 后，系统检测将影响
+          <strong id="lifecycle-affected-count" class="mx-1 font-mono text-sm text-warning tabular-nums">0</strong>
+          个存量已过期免费域名。
+        </div>
+      </div>
+      <p>
+        为防止存量域名瞬间批量断服，切换保存时系统将自动为这些已过期免费域名从当前时刻起算宽限期，之后再进入常规到期巡检流程。
+      </p>
+    </div>
+    <div slot="footer" class="flex items-center justify-end gap-3">
+      <Button variant="secondary" size="sm" type="button" id="lifecycle-cancel-btn">
+        取消
+      </Button>
+      <Button variant="primary" size="sm" type="button" id="lifecycle-confirm-btn">
+        确认切换并保存
+      </Button>
+    </div>
+  </Modal>
 </AdminLayout>
 
 <script>
   import {
     apiFetch,
     attachFormGuard,
+    closeModal,
     confirmDiscardIfDirty,
     downloadCsv,
     escapeHtml,
     hideInlineAlert,
+    openModal,
     setButtonLoading,
     showInlineAlert,
     showToast,
@@ -675,31 +933,68 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
     }
   });
 
+  let savedExpiryMode: string = currentConfig.security?.lifecycle?.expiryMode || 'manual_renew';
+
   // Save Security Config
   const saveSecBtn = document.getElementById('save-security-btn') as HTMLButtonElement | null;
-  saveSecBtn?.addEventListener('click', async () => {
-    hideInlineAlert('sec-form-error');
+  const lifecycleCancelBtn = document.getElementById('lifecycle-cancel-btn') as HTMLButtonElement | null;
+  const lifecycleConfirmBtn = document.getElementById('lifecycle-confirm-btn') as HTMLButtonElement | null;
+
+  const collectSecurityPayload = () => {
     const mode = (document.querySelector('input[name="globalApprovalMode"]:checked') as HTMLInputElement)?.value || 'auto';
     const captchaEnabled = (document.getElementById('sec-captcha-enabled') as HTMLInputElement)?.checked || false;
     const captchaProvider = (document.getElementById('sec-captcha-provider') as HTMLSelectElement)?.value || 'turnstile';
     const captchaSiteKey = (document.getElementById('sec-captcha-sitekey') as HTMLInputElement)?.value || '';
+    const expiryMode = (document.querySelector('input[name="secExpiryMode"]:checked') as HTMLInputElement)?.value || 'manual_renew';
+    const freeDefaultDays = Number((document.getElementById('sec-free-days') as HTMLInputElement)?.value ?? 180);
+    const paidDefaultDays = Number((document.getElementById('sec-paid-days') as HTMLInputElement)?.value ?? 365);
+    const renewWindowDays = Number((document.getElementById('sec-renew-window') as HTMLInputElement)?.value ?? 30);
+    const graceDays = Number((document.getElementById('sec-grace-days') as HTMLInputElement)?.value ?? 14);
+    const dohPrecheckMode = (document.getElementById('sec-doh-mode') as HTMLSelectElement)?.value || 'family';
+    const criticalRiskThreshold = Number((document.getElementById('sec-risk-threshold') as HTMLInputElement)?.value ?? 85);
+    const autoSuspendOnCritical = Boolean((document.getElementById('sec-auto-suspend') as HTMLInputElement)?.checked);
+    const aiDailyLimit = Number((document.getElementById('sec-ai-limit') as HTMLInputElement)?.value ?? 300);
+    const globalApiDailyWriteBudget = Number((document.getElementById('sec-global-api-budget') as HTMLInputElement)?.value ?? 30000);
+
+    return {
+      registrationApprovalMode: mode,
+      reservedPrefixes: reservedList,
+      blockedTargets: blockedList,
+      captcha: { enabled: captchaEnabled, provider: captchaProvider, siteKey: captchaSiteKey },
+      lifecycle: {
+        expiryMode,
+        freeDefaultDays,
+        paidDefaultDays,
+        renewWindowDays,
+        graceDays,
+      },
+      contentSafety: {
+        dohPrecheckMode,
+        criticalRiskThreshold,
+        autoSuspendOnCritical,
+        aiDailyLimit,
+      },
+      globalApiDailyWriteBudget,
+    };
+  };
+
+  const commitSecurityConfig = async (securityPayload: ReturnType<typeof collectSecurityPayload>) => {
     setButtonLoading(saveSecBtn, true, '保存中...');
     try {
-      await apiFetch('/api/system/config', {
+      const res = await apiFetch<{ ok: boolean; switchedLifecycleAffectedCount?: number }>('/api/system/config', {
         method: 'POST',
-        body: JSON.stringify({
-          security: {
-            registrationApprovalMode: mode,
-            reservedPrefixes: reservedList,
-            blockedTargets: blockedList,
-            captcha: { enabled: captchaEnabled, provider: captchaProvider, siteKey: captchaSiteKey },
-          },
-        }),
+        body: JSON.stringify({ security: securityPayload }),
       });
       savedReservedList = [...reservedList];
       savedBlockedList = [...blockedList];
+      savedExpiryMode = securityPayload.lifecycle.expiryMode;
+      currentConfig.security = { ...(currentConfig.security || {}), ...securityPayload };
       secGuard?.commit();
-      showToast('安全风控与审核策略已保存', 'success');
+      const extraNote =
+        typeof res?.switchedLifecycleAffectedCount === 'number' && res.switchedLifecycleAffectedCount > 0
+          ? `（已为 ${res.switchedLifecycleAffectedCount} 个存量过期域名初始化宽限期）`
+          : '';
+      showToast(`安全风控与生命周期策略已保存${extraNote}`, 'success');
     } catch (err: any) {
       const msg = err?.message || '保存失败';
       showInlineAlert('sec-form-error', msg);
@@ -707,6 +1002,56 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
     } finally {
       setButtonLoading(saveSecBtn, false);
     }
+  };
+
+  const askLifecycleSwitchConfirm = (targetMode: string, affectedCount: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      const countEl = document.getElementById('lifecycle-affected-count');
+      const modeEl = document.getElementById('lifecycle-target-mode-label');
+      if (countEl) countEl.textContent = String(affectedCount);
+      if (modeEl) modeEl.textContent = targetMode === 'auto_active' ? '活跃自动续期 (auto_active)' : '手动免费续期 (manual_renew)';
+
+      const cleanup = (confirmed: boolean) => {
+        lifecycleConfirmBtn?.removeEventListener('click', onConfirm);
+        lifecycleCancelBtn?.removeEventListener('click', onCancel);
+        void closeModal('lifecycle-switch-dialog', { force: true });
+        resolve(confirmed);
+      };
+      const onConfirm = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+
+      lifecycleConfirmBtn?.addEventListener('click', onConfirm);
+      lifecycleCancelBtn?.addEventListener('click', onCancel);
+      openModal('lifecycle-switch-dialog', { focusSelector: '#lifecycle-confirm-btn' });
+    });
+  };
+
+  saveSecBtn?.addEventListener('click', async () => {
+    hideInlineAlert('sec-form-error');
+    const securityPayload = collectSecurityPayload();
+    const targetMode = securityPayload.lifecycle.expiryMode;
+
+    if (savedExpiryMode === 'never_expire' && (targetMode === 'manual_renew' || targetMode === 'auto_active')) {
+      setButtonLoading(saveSecBtn, true, '预检影响中...');
+      try {
+        const preview = await apiFetch<{ affectedCount: number }>(
+          `/api/system/config?previewLifecycleSwitch=${encodeURIComponent(targetMode)}`
+        );
+        setButtonLoading(saveSecBtn, false);
+        if ((preview?.affectedCount ?? 0) > 0) {
+          const ok = await askLifecycleSwitchConfirm(targetMode, preview.affectedCount);
+          if (!ok) return;
+        }
+      } catch (err: any) {
+        setButtonLoading(saveSecBtn, false);
+        const msg = err?.message || '生命周期切换预检失败';
+        showInlineAlert('sec-form-error', msg);
+        showToast(msg, 'error');
+        return;
+      }
+    }
+
+    await commitSecurityConfig(securityPayload);
   });
 
   // Save CMS Config
@@ -766,6 +1111,9 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
       const maxHostedDomains = Number((document.getElementById(`plan-${tid}-hosted`) as HTMLInputElement).value);
       const allowIndexNow = Boolean((document.getElementById(`plan-${tid}-indexnow`) as HTMLInputElement).checked);
       const allowBaiduPush = Boolean((document.getElementById(`plan-${tid}-baidu`) as HTMLInputElement).checked);
+      const apiEnabled = Boolean((document.getElementById(`plan-${tid}-api-enabled`) as HTMLInputElement).checked);
+      const allowAcmeTxt = Boolean((document.getElementById(`plan-${tid}-acme-txt`) as HTMLInputElement).checked);
+      const apiDailyWriteLimit = Number((document.getElementById(`plan-${tid}-api-limit`) as HTMLInputElement).value);
       const allowedRecordTypes = Array.from(document.querySelectorAll(`.plan-${tid}-rt:checked`)).map(
         (el: any) => el.value
       );
@@ -777,6 +1125,9 @@ const allRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
         priceCny,
         priceUsd,
         allowedRecordTypes,
+        apiEnabled,
+        allowAcmeTxt,
+        apiDailyWriteLimit,
       };
       nextGeoTiers[tid] = {
         ...(baseGeo.tiers?.[tid] || {}),

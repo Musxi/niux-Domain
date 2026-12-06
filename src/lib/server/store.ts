@@ -1,34 +1,44 @@
 import type {
+  AbuseReasonCategory,
+  AbuseReport,
+  AbuseReportStatus,
   ApprovalPolicy,
   AuditLogEntry,
   CommunityPost,
+  DnsProviderType,
   DnsRecord,
+  DomainExpiryMode,
   DomainInquiry,
   DomainListing,
   DomainOrder,
   DomainRegistrationData,
+  DomainSafetyScan,
   GeoActionKey,
   GeoAuditSnapshot,
   GeoCreditLedgerEntry,
   GeoHostedAsset,
   GeoProject,
   GeoPushLog,
-  GeoTierId,
   GlobalDnsRecord,
   InquiryStatus,
   Language,
   MarketStats,
   RecordType,
+  SafetyActionTaken,
+  SafetyVerdict,
   ShowcaseItem,
   ShowcaseStatus,
   SystemConfig,
   User,
+  UserApiKeyRecord,
   UserGeoWallet,
   UserPlan,
+  ZoneDnsCredentialPublic,
 } from '../../types';
 import {
   BASE_STATS,
   DEFAULT_CONFIG,
+  DEFAULT_SECURITY_CONFIG,
   DEFAULT_ZONES,
   mergeSystemConfig,
   resolveEffectiveApprovalPolicy,
@@ -49,8 +59,36 @@ import {
 } from '../defaults';
 import { normalizeGeoTierId, resolveEffectiveGeoTier } from '../geo/registry';
 import { resolveLocalizedPrice } from '../i18n';
-import { revokeRecordFromEdge, syncRecordToEdge } from './cloudflare';
+import { generateApiKey, hashApiKey, isValidApiKeyFormat, resolveUserByApiKey } from './apiKeys';
+import { decryptSecret, encryptSecret } from './crypto';
+import {
+  normalizeDnsProvider,
+  resolveZoneDnsCredential,
+  revokeRecordViaProvider,
+  syncRecordViaProvider,
+  type DnsProviderZoneRef,
+  type ZoneDnsCredentialResolved,
+} from './dns/provider';
+import {
+  checkBrandAndAbuseLabel,
+  checkCloudflareSafetyDns,
+  type SafetyEvaluationResult,
+} from './safetyScanner';
 import { sanitizeSystemConfig, ServerValidators } from './security';
+
+interface StoredZoneCredentialMemory {
+  domainId: string;
+  provider: DnsProviderType;
+  upstreamZone: string;
+  keyIdEnc: string;
+  secretEnc: string;
+  keyHint: string;
+  updatedAt: string;
+}
+
+interface StoredApiKeyMemory extends UserApiKeyRecord {
+  keyHash: string;
+}
 
 interface MemoryStoreState {
   config: SystemConfig;
@@ -69,6 +107,11 @@ interface MemoryStoreState {
   geoProjects: GeoProject[];
   geoPushLogs: GeoPushLog[];
   geoCreditLedger: GeoCreditLedgerEntry[];
+  zoneCredentials: Record<string, StoredZoneCredentialMemory>;
+  safetyScans: DomainSafetyScan[];
+  abuseReports: AbuseReport[];
+  apiKeys: StoredApiKeyMemory[];
+  domainLastScannedAt: Record<string, string>;
 }
 
 function getMemoryStore(): MemoryStoreState {
@@ -91,9 +134,37 @@ function getMemoryStore(): MemoryStoreState {
       geoProjects: [],
       geoPushLogs: structuredClone(SEED_GEO_PUSH_LOGS),
       geoCreditLedger: structuredClone(SEED_GEO_CREDIT_LEDGER),
+      zoneCredentials: {},
+      safetyScans: [],
+      abuseReports: [],
+      apiKeys: [],
+      domainLastScannedAt: {},
     };
+  } else {
+    if (!g.__NIUX_ASTRO_STORE__.zoneCredentials) g.__NIUX_ASTRO_STORE__.zoneCredentials = {};
+    if (!Array.isArray(g.__NIUX_ASTRO_STORE__.safetyScans)) g.__NIUX_ASTRO_STORE__.safetyScans = [];
+    if (!Array.isArray(g.__NIUX_ASTRO_STORE__.abuseReports)) g.__NIUX_ASTRO_STORE__.abuseReports = [];
+    if (!Array.isArray(g.__NIUX_ASTRO_STORE__.apiKeys)) g.__NIUX_ASTRO_STORE__.apiKeys = [];
+    if (!g.__NIUX_ASTRO_STORE__.domainLastScannedAt) g.__NIUX_ASTRO_STORE__.domainLastScannedAt = {};
   }
   return g.__NIUX_ASTRO_STORE__;
+}
+
+/**
+ * Escapes `%`, `_`, and `\` and caps raw input length at 40 chars for safe D1 LIKE queries (`ESCAPE '\'`).
+ */
+export function safeD1LikePattern(raw: string): string {
+  const truncated = (raw || '').trim().slice(0, 40);
+  const escaped = truncated.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+  return `%${escaped}%`;
+}
+
+const LAST_ACTIVE_DEDUPE_MS = 24 * 60 * 60 * 1000;
+const MAX_LAST_ACTIVE_CACHE = 2000;
+const storeLastActiveCache = new Map<string, number>();
+
+export function resetLastActiveMemo(): void {
+  storeLastActiveCache.clear();
 }
 
 function mapDomainRow(r: any): DomainListing {
@@ -119,6 +190,7 @@ function mapDomainRow(r: any): DomainListing {
     allowRegistration: Boolean(r.allow_registration),
     registrationQuota: Number(r.registration_quota ?? 0),
     cfZoneId: r.cf_zone_id || '',
+    dnsProvider: normalizeDnsProvider(r.dns_provider),
     approvalPolicy: (r.approval_policy === 'auto' || r.approval_policy === 'manual'
       ? r.approval_policy
       : 'inherit') as ApprovalPolicy,
@@ -126,6 +198,24 @@ function mapDomainRow(r: any): DomainListing {
     registeredDate: r.registered_date || undefined,
     expiryDate: r.expiry_date || undefined,
   };
+}
+
+function extractTargetForDoh(recordType: RecordType, value: string): string | null {
+  const clean = (value || '').trim();
+  if (!clean) return null;
+  if (recordType === 'REDIRECT' || recordType === 'CNAME' || recordType === 'A' || recordType === 'AAAA') {
+    return clean;
+  }
+  if (recordType === 'MX') {
+    const parts = clean.split(/\s+/);
+    return parts.length === 2 ? parts[1] : clean;
+  }
+  return null;
+}
+
+function isAcmeChallengeTxt(host: string, recordType: RecordType): boolean {
+  const cleanHost = (host || '@').trim().toLowerCase();
+  return recordType === 'TXT' && (cleanHost === '_acme-challenge' || cleanHost.startsWith('_acme-challenge.'));
 }
 
 let configMemo: { value: SystemConfig; at: number } | null = null;
@@ -209,10 +299,129 @@ export const ServerStore = {
     return getMemoryStore().config;
   },
 
-  async saveConfig(env: CloudflareEnv, incoming: any, operator = 'admin'): Promise<SystemConfig> {
+  async previewLifecycleModeSwitch(
+    env: CloudflareEnv,
+    targetMode: DomainExpiryMode
+  ): Promise<{ affectedCount: number }> {
+    if (targetMode !== 'manual_renew' && targetMode !== 'auto_active') {
+      return { affectedCount: 0 };
+    }
+    const nowIso = new Date().toISOString();
+    if (env.DB) {
+      try {
+        const row = await env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM registrations
+           WHERE is_paid = 0 AND status IN ('active', 'expired') AND expires_at <= ?`
+        )
+          .bind(nowIso)
+          .first<{ cnt: number }>();
+        return { affectedCount: Number(row?.cnt || 0) };
+      } catch {
+        return { affectedCount: 0 };
+      }
+    }
+    const nowMs = Date.now();
+    const affectedCount = getMemoryStore().registrations.filter(
+      (r) =>
+        !r.isPaid &&
+        (r.status === 'active' || r.status === 'expired') &&
+        Number.isFinite(Date.parse(r.expiresAt)) &&
+        Date.parse(r.expiresAt) <= nowMs
+    ).length;
+    return { affectedCount };
+  },
+
+  async saveConfigWithMeta(
+    env: CloudflareEnv,
+    incoming: any,
+    operator = 'admin'
+  ): Promise<{ config: SystemConfig; switchedLifecycleAffectedCount?: number }> {
     const clean = sanitizeSystemConfig(incoming);
     const current = await this.getConfig(env);
-    const merged = mergeSystemConfig({ ...current, ...clean });
+
+    const nextPlans = clean.plans
+      ? {
+          free: { ...current.plans.free, ...(clean.plans.free || {}) },
+          pro: { ...current.plans.pro, ...(clean.plans.pro || {}) },
+          enterprise: { ...current.plans.enterprise, ...(clean.plans.enterprise || {}) },
+        }
+      : current.plans;
+
+    const nextSecurity = clean.security
+      ? {
+          ...current.security,
+          ...clean.security,
+          captcha: { ...current.security.captcha, ...(clean.security.captcha || {}) },
+          lifecycle: {
+            ...(current.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!),
+            ...(clean.security.lifecycle || {}),
+          },
+          contentSafety: {
+            ...(current.security.contentSafety || DEFAULT_SECURITY_CONFIG.contentSafety!),
+            ...(clean.security.contentSafety || {}),
+          },
+          globalApiDailyWriteBudget:
+            clean.security.globalApiDailyWriteBudget ??
+            current.security.globalApiDailyWriteBudget ??
+            DEFAULT_SECURITY_CONFIG.globalApiDailyWriteBudget,
+        }
+      : current.security;
+
+    const merged = mergeSystemConfig({
+      ...current,
+      ...clean,
+      plans: nextPlans,
+      security: nextSecurity,
+    });
+
+    const prevMode = current.security.lifecycle?.expiryMode || 'manual_renew';
+    const nextMode = merged.security.lifecycle?.expiryMode || 'manual_renew';
+    let switchedLifecycleAffectedCount: number | undefined;
+
+    if (
+      prevMode === 'never_expire' &&
+      (nextMode === 'manual_renew' || nextMode === 'auto_active')
+    ) {
+      const graceDays = Math.max(0, merged.security.lifecycle?.graceDays ?? 14);
+      const nowIso = new Date().toISOString();
+      const graceUntilIso = new Date(Date.now() + graceDays * 86_400_000).toISOString();
+
+      if (env.DB) {
+        try {
+          const res = await env.DB.prepare(
+            `UPDATE registrations
+             SET grace_until = ?
+             WHERE is_paid = 0
+               AND status IN ('active', 'expired')
+               AND expires_at <= ?
+               AND (grace_until IS NULL OR grace_until < ?)`
+          )
+            .bind(graceUntilIso, nowIso, graceUntilIso)
+            .run();
+          switchedLifecycleAffectedCount = Number(res.meta?.changes || 0);
+        } catch (err) {
+          console.warn('D1 lifecycle switch grace_until update warning:', err);
+          switchedLifecycleAffectedCount = 0;
+        }
+      } else {
+        const nowMs = Date.now();
+        let count = 0;
+        for (const r of getMemoryStore().registrations) {
+          if (
+            !r.isPaid &&
+            (r.status === 'active' || r.status === 'expired') &&
+            Number.isFinite(Date.parse(r.expiresAt)) &&
+            Date.parse(r.expiresAt) <= nowMs
+          ) {
+            if (!r.graceUntil || Date.parse(r.graceUntil) < Date.parse(graceUntilIso)) {
+              r.graceUntil = graceUntilIso;
+            }
+            count += 1;
+          }
+        }
+        switchedLifecycleAffectedCount = count;
+      }
+    }
 
     if (env.DB) {
       await env.DB.prepare(
@@ -225,12 +434,26 @@ export const ServerStore = {
     }
     configMemo = null;
 
-    await this.logAudit(env, 'Update System Config', operator, 'info', 'Updated CMS / Plans / Security configuration');
-    return merged;
+    await this.logAudit(
+      env,
+      'Update System Config',
+      operator,
+      'info',
+      switchedLifecycleAffectedCount !== undefined
+        ? `Updated CMS / Plans / Security configuration (lifecycle switch protected ${switchedLifecycleAffectedCount} expired free domain(s))`
+        : 'Updated CMS / Plans / Security configuration'
+    );
+    return { config: merged, switchedLifecycleAffectedCount };
   },
 
-  // --- Zones ---
+  async saveConfig(env: CloudflareEnv, incoming: any, operator = 'admin'): Promise<SystemConfig> {
+    const res = await this.saveConfigWithMeta(env, incoming, operator);
+    return res.config;
+  },
+
+  // --- Zones & Isolated Multi-DNS Credentials ---
   async getZones(env: CloudflareEnv): Promise<DomainListing[]> {
+    // Strictly query `domains` only — NEVER JOIN or return `zone_dns_credentials`.
     if (env.DB) {
       try {
         const res = await env.DB.prepare(
@@ -243,7 +466,10 @@ export const ServerStore = {
         // fallback below
       }
     }
-    return getMemoryStore().zones;
+    return getMemoryStore().zones.map((z) => ({
+      ...z,
+      dnsProvider: normalizeDnsProvider(z.dnsProvider),
+    }));
   },
 
   async upsertZone(env: CloudflareEnv, zone: Partial<DomainListing>, operator = 'admin'): Promise<DomainListing> {
@@ -253,6 +479,29 @@ export const ServerStore = {
     }
     const parts = fullAddress.split('.');
     const id = zone.id || `zone_${fullAddress.replace(/[^a-z0-9]/g, '_')}`;
+    const nextProvider = normalizeDnsProvider(zone.dnsProvider);
+
+    const existingZones = await this.getZones(env);
+    const existingZone = existingZones.find(
+      (z) => z.id === id || z.fullAddress.toLowerCase() === fullAddress
+    );
+
+    if (existingZone && normalizeDnsProvider(existingZone.dnsProvider) !== nextProvider) {
+      const regs = await this.getRegistrations(env);
+      const hasBoundRegistrations = regs.some((r) => {
+        if (r.status !== 'active' && r.status !== 'pending_verification' && r.status !== 'expired') {
+          return false;
+        }
+        const matched = resolveEffectiveApprovalPolicy(r.domainName, undefined, existingZones).matchedZone;
+        return matched?.id === existingZone.id;
+      });
+      if (hasBoundRegistrations) {
+        throw new Error(
+          `后缀 ${existingZone.fullAddress} 存在活跃、待审或宽限期注册域名，禁止直接切换 DNS 服务商（防止产生孤儿解析记录）。`
+        );
+      }
+    }
+
     const item: DomainListing = {
       id,
       name: parts[0],
@@ -275,6 +524,7 @@ export const ServerStore = {
       allowRegistration: zone.allowRegistration !== false,
       registrationQuota: Number(zone.registrationQuota ?? 1000),
       cfZoneId: (zone.cfZoneId || '').trim(),
+      dnsProvider: nextProvider,
       approvalPolicy:
         zone.approvalPolicy === 'auto' || zone.approvalPolicy === 'manual'
           ? zone.approvalPolicy
@@ -287,8 +537,8 @@ export const ServerStore = {
           id, name, tld, full_address, root_domain, zone_prefix, description,
           price, sale_price, currency, category, gradient_class, letter,
           is_premium, status, listing_type, dns_status, is_marketplace_listed,
-          allow_registration, registration_quota, cf_zone_id, approval_policy
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          allow_registration, registration_quota, cf_zone_id, dns_provider, approval_policy
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           full_address = excluded.full_address,
           description = excluded.description,
@@ -300,6 +550,7 @@ export const ServerStore = {
           allow_registration = excluded.allow_registration,
           registration_quota = excluded.registration_quota,
           cf_zone_id = excluded.cf_zone_id,
+          dns_provider = excluded.dns_provider,
           approval_policy = excluded.approval_policy`
       )
         .bind(
@@ -324,6 +575,7 @@ export const ServerStore = {
           item.allowRegistration ? 1 : 0,
           item.registrationQuota,
           item.cfZoneId || null,
+          item.dnsProvider,
           item.approvalPolicy
         )
         .run();
@@ -339,9 +591,256 @@ export const ServerStore = {
       'Upsert Zone',
       operator,
       'success',
-      `Zone ${item.fullAddress} (policy=${item.approvalPolicy}, cfZoneId=${item.cfZoneId || 'default'})`
+      `Zone ${item.fullAddress} (provider=${item.dnsProvider}, policy=${item.approvalPolicy}, cfZoneId=${item.cfZoneId || 'default'})`
     );
     return item;
+  },
+
+  async getZoneCredentialSummary(env: CloudflareEnv, domainId: string): Promise<ZoneDnsCredentialPublic> {
+    const zones = await this.getZones(env);
+    const zone = zones.find((z) => z.id === domainId);
+    const fallbackProvider = normalizeDnsProvider(zone?.dnsProvider);
+    const fallbackUpstream = zone?.cfZoneId || '';
+
+    if (env.DB) {
+      try {
+        const row = await env.DB.prepare(
+          `SELECT domain_id, provider, upstream_zone, key_id_enc, secret_enc, key_hint, updated_at
+           FROM zone_dns_credentials WHERE domain_id = ?`
+        )
+          .bind(domainId)
+          .first<{
+            domain_id: string;
+            provider: string;
+            upstream_zone: string;
+            key_id_enc: string;
+            secret_enc: string;
+            key_hint: string;
+            updated_at: string;
+          }>();
+        if (!row) {
+          return {
+            domainId,
+            provider: fallbackProvider,
+            upstreamZone: fallbackUpstream,
+            hasCredential: false,
+            keyHint: '',
+          };
+        }
+        return {
+          domainId: row.domain_id,
+          provider: normalizeDnsProvider(row.provider),
+          upstreamZone: row.upstream_zone || fallbackUpstream,
+          hasCredential: Boolean(row.secret_enc || row.key_id_enc),
+          keyHint: row.key_hint || '',
+          updatedAt: row.updated_at || undefined,
+        };
+      } catch {
+        return {
+          domainId,
+          provider: fallbackProvider,
+          upstreamZone: fallbackUpstream,
+          hasCredential: false,
+          keyHint: '',
+        };
+      }
+    }
+
+    const memCred = getMemoryStore().zoneCredentials[domainId];
+    if (!memCred) {
+      return {
+        domainId,
+        provider: fallbackProvider,
+        upstreamZone: fallbackUpstream,
+        hasCredential: false,
+        keyHint: '',
+      };
+    }
+    return {
+      domainId: memCred.domainId,
+      provider: memCred.provider,
+      upstreamZone: memCred.upstreamZone || fallbackUpstream,
+      hasCredential: Boolean(memCred.secretEnc || memCred.keyIdEnc),
+      keyHint: memCred.keyHint,
+      updatedAt: memCred.updatedAt,
+    };
+  },
+
+  async saveZoneCredential(
+    env: CloudflareEnv,
+    input: {
+      domainId: string;
+      provider?: DnsProviderType | string;
+      upstreamZone?: string;
+      keyId?: string;
+      secret?: string;
+    },
+    operator = 'admin'
+  ): Promise<ZoneDnsCredentialPublic> {
+    const domainId = (input.domainId || '').trim();
+    if (!domainId) {
+      throw new Error('缺少后缀区域 ID（domainId）');
+    }
+
+    const zones = await this.getZones(env);
+    const zone = zones.find((z) => z.id === domainId);
+    const provider = normalizeDnsProvider(input.provider ?? zone?.dnsProvider);
+    const upstreamZone = (input.upstreamZone ?? zone?.cfZoneId ?? '').trim();
+    const rawKeyId = (input.keyId ?? '').trim();
+    const rawSecret = (input.secret ?? '').trim();
+
+    let existingKeyIdEnc = '';
+    let existingSecretEnc = '';
+    let existingHint = '';
+
+    if (env.DB) {
+      const existing = await env.DB.prepare(
+        'SELECT key_id_enc, secret_enc, key_hint FROM zone_dns_credentials WHERE domain_id = ?'
+      )
+        .bind(domainId)
+        .first<{ key_id_enc: string; secret_enc: string; key_hint: string }>();
+      if (existing) {
+        existingKeyIdEnc = existing.key_id_enc || '';
+        existingSecretEnc = existing.secret_enc || '';
+        existingHint = existing.key_hint || '';
+      }
+    } else {
+      const existing = getMemoryStore().zoneCredentials[domainId];
+      if (existing) {
+        existingKeyIdEnc = existing.keyIdEnc || '';
+        existingSecretEnc = existing.secretEnc || '';
+        existingHint = existing.keyHint || '';
+      }
+    }
+
+    const keyIdEnc = rawKeyId ? await encryptSecret(rawKeyId, env) : existingKeyIdEnc;
+    const secretEnc = rawSecret ? await encryptSecret(rawSecret, env) : existingSecretEnc;
+    const keyHint = rawSecret
+      ? rawSecret.slice(-4)
+      : rawKeyId && !existingHint
+      ? rawKeyId.slice(-4)
+      : existingHint;
+    const updatedAt = new Date().toISOString();
+
+    if (env.DB) {
+      await env.DB.prepare(
+        `INSERT INTO zone_dns_credentials (domain_id, provider, upstream_zone, key_id_enc, secret_enc, key_hint, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(domain_id) DO UPDATE SET
+           provider = excluded.provider,
+           upstream_zone = excluded.upstream_zone,
+           key_id_enc = excluded.key_id_enc,
+           secret_enc = excluded.secret_enc,
+           key_hint = excluded.key_hint,
+           updated_at = CURRENT_TIMESTAMP`
+      )
+        .bind(domainId, provider, upstreamZone, keyIdEnc, secretEnc, keyHint)
+        .run();
+
+      if (upstreamZone) {
+        await env.DB.prepare('UPDATE domains SET cf_zone_id = ? WHERE id = ?')
+          .bind(upstreamZone, domainId)
+          .run()
+          .catch(() => {});
+      }
+    } else {
+      const mem = getMemoryStore();
+      mem.zoneCredentials[domainId] = {
+        domainId,
+        provider,
+        upstreamZone,
+        keyIdEnc,
+        secretEnc,
+        keyHint,
+        updatedAt,
+      };
+      if (zone && upstreamZone) {
+        zone.cfZoneId = upstreamZone;
+      }
+    }
+
+    await this.logAudit(
+      env,
+      'Save Zone DNS Credential',
+      operator,
+      'success',
+      `Updated encrypted ${provider} credentials for ${zone?.fullAddress || domainId} (hint=${keyHint || 'none'})`
+    );
+
+    return {
+      domainId,
+      provider,
+      upstreamZone,
+      hasCredential: Boolean(secretEnc || keyIdEnc),
+      keyHint,
+      updatedAt,
+    };
+  },
+
+  async getZoneCredentialSecret(env: CloudflareEnv, domainId: string): Promise<ZoneDnsCredentialResolved> {
+    if (env.DB) {
+      return resolveZoneDnsCredential(env, domainId);
+    }
+    const memCred = getMemoryStore().zoneCredentials[domainId];
+    const zone = getMemoryStore().zones.find((z) => z.id === domainId);
+    if (!memCred) {
+      return {
+        domainId,
+        provider: normalizeDnsProvider(zone?.dnsProvider),
+        upstreamZone: zone?.cfZoneId || '',
+        keyId: '',
+        secret: '',
+        keyHint: '',
+      };
+    }
+    const keyId = memCred.keyIdEnc ? await decryptSecret(memCred.keyIdEnc, env) : '';
+    const secret = memCred.secretEnc ? await decryptSecret(memCred.secretEnc, env) : '';
+    return {
+      domainId: memCred.domainId,
+      provider: memCred.provider,
+      upstreamZone: memCred.upstreamZone || zone?.cfZoneId || '',
+      keyId,
+      secret,
+      keyHint: memCred.keyHint || '',
+    };
+  },
+
+  async resolveZoneProviderContext(
+    env: CloudflareEnv,
+    matchedZone?: DomainListing | null,
+    fallbackDomain?: DomainListing | null
+  ): Promise<{ zone: DnsProviderZoneRef; credential: ZoneDnsCredentialResolved; provider: DnsProviderType }> {
+    const targetId = matchedZone?.id || fallbackDomain?.id || '';
+    const credential = targetId
+      ? await this.getZoneCredentialSecret(env, targetId)
+      : {
+          domainId: '',
+          provider: normalizeDnsProvider(matchedZone?.dnsProvider ?? fallbackDomain?.dnsProvider),
+          upstreamZone: matchedZone?.cfZoneId || fallbackDomain?.cfZoneId || '',
+          keyId: '',
+          secret: '',
+          keyHint: '',
+        };
+    const provider = normalizeDnsProvider(
+      matchedZone?.dnsProvider ?? fallbackDomain?.dnsProvider ?? credential.provider
+    );
+    const upstreamZone =
+      credential.upstreamZone || matchedZone?.cfZoneId || fallbackDomain?.cfZoneId || '';
+    const zone: DnsProviderZoneRef = {
+      id: targetId || undefined,
+      dnsProvider: provider,
+      cfZoneId: upstreamZone,
+      fullAddress: matchedZone?.fullAddress || fallbackDomain?.fullAddress,
+    };
+    return {
+      zone,
+      credential: {
+        ...credential,
+        provider,
+        upstreamZone,
+      },
+      provider,
+    };
   },
 
   async deleteZone(env: CloudflareEnv, id: string, operator = 'admin'): Promise<void> {
@@ -584,6 +1083,105 @@ export const ServerStore = {
     };
   },
 
+  async touchUserLastActive(env: CloudflareEnv, userId: string): Promise<boolean> {
+    const cleanId = (userId || '').trim();
+    if (!cleanId) return false;
+    const nowMs = Date.now();
+    const prev = storeLastActiveCache.get(cleanId);
+    if (prev && nowMs - prev < LAST_ACTIVE_DEDUPE_MS) {
+      return false;
+    }
+    if (!storeLastActiveCache.has(cleanId) && storeLastActiveCache.size >= MAX_LAST_ACTIVE_CACHE) {
+      const oldest = storeLastActiveCache.keys().next().value;
+      if (oldest !== undefined) storeLastActiveCache.delete(oldest);
+    }
+    storeLastActiveCache.set(cleanId, nowMs);
+
+    if (env.DB) {
+      try {
+        await env.DB.prepare('UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = ?')
+          .bind(cleanId)
+          .run();
+      } catch {
+        // Gracefully ignore when column or user is absent in mock D1
+      }
+      return true;
+    }
+    const u = getMemoryStore().users.find((x) => x.id === cleanId);
+    if (u) {
+      u.lastActiveAt = new Date(nowMs).toISOString();
+    }
+    return true;
+  },
+
+  async _validateAndScreenDnsInput(
+    env: CloudflareEnv,
+    config: SystemConfig,
+    user: User,
+    params: {
+      domainFullAddress: string;
+      labelForBrandCheck: string;
+      matchedZone?: DomainListing;
+      host: string;
+      recordType: RecordType;
+      value: string;
+      isAdmin: boolean;
+    }
+  ): Promise<{ provider: DnsProviderType }> {
+    const provider = normalizeDnsProvider(params.matchedZone?.dnsProvider);
+    if (provider !== 'cloudflare' && params.recordType === 'REDIRECT') {
+      throw new Error(`当前后缀（${provider.toUpperCase()}）不支持边缘 302 REDIRECT 记录，请选择 A / AAAA / CNAME / TXT 记录。`);
+    }
+
+    const valCheck = ServerValidators.validateDnsValue(params.recordType, params.value);
+    if (!valCheck.valid) {
+      throw new Error(valCheck.reason || 'DNS 记录值格式不合法');
+    }
+
+    if (!params.isAdmin) {
+      const blocked = ServerValidators.isBlockedTarget(params.value, config.security.blockedTargets);
+      if (blocked.blocked) {
+        throw new Error(`解析目标命中风控黑名单（${blocked.matched}），已被拦截。`);
+      }
+
+      const plan = config.plans[user.plan || 'free'];
+      const acmeAllowed = Boolean(plan?.allowAcmeTxt) && isAcmeChallengeTxt(params.host, params.recordType);
+      if (plan && !plan.allowedRecordTypes.includes(params.recordType) && !acmeAllowed) {
+        throw new Error(`当前套餐不支持 ${params.recordType} 记录类型，请升级套餐或开启对应权限。`);
+      }
+
+      const brandCheck = checkBrandAndAbuseLabel(params.labelForBrandCheck);
+      if (brandCheck.flagged) {
+        await this.logAudit(
+          env,
+          'Safety Precheck Blocked (Brand/Abuse)',
+          user.email || user.id,
+          'warning',
+          `${params.domainFullAddress} (${params.host}): ${brandCheck.reason}`
+        );
+        throw new Error(`域名或主机记录命中高危仿冒/违规词库（${brandCheck.matches.join(', ')}），已被安全策略拦截。`);
+      }
+
+      const dohTarget = extractTargetForDoh(params.recordType, params.value);
+      if (dohTarget) {
+        const dohMode = config.security.contentSafety?.dohPrecheckMode || 'family';
+        const dohRes = await checkCloudflareSafetyDns(dohTarget, dohMode);
+        if (dohRes.blocked) {
+          await this.logAudit(
+            env,
+            'Safety Precheck Blocked (DoH)',
+            user.email || user.id,
+            'warning',
+            `${params.domainFullAddress} -> ${dohTarget}: ${dohRes.reason || 'blocked'}`
+          );
+          throw new Error(dohRes.reason || '解析目标未通过 Cloudflare 安全 DNS 校验，已被拦截。');
+        }
+      }
+    }
+
+    return { provider };
+  },
+
   async registerDomain(
     env: CloudflareEnv,
     user: User,
@@ -615,21 +1213,19 @@ export const ServerStore = {
       throw new Error(labelCheck.reason || '子域名前缀不符合规则或属于保留字');
     }
 
-    const valCheck = ServerValidators.validateDnsValue(input.initialRecordType, input.initialRecordValue);
-    if (!valCheck.valid) {
-      throw new Error(valCheck.reason || '初始 DNS 解析值不合法');
-    }
+    const { effectiveMode, matchedZone } = resolveEffectiveApprovalPolicy(fullAddress, config, zones);
+    const { provider } = await this._validateAndScreenDnsInput(env, config, user, {
+      domainFullAddress: fullAddress,
+      labelForBrandCheck: label,
+      matchedZone,
+      host: '@',
+      recordType: input.initialRecordType,
+      value: input.initialRecordValue,
+      isAdmin,
+    });
 
     if (!isAdmin) {
-      const blocked = ServerValidators.isBlockedTarget(input.initialRecordValue, config.security.blockedTargets);
-      if (blocked.blocked) {
-        throw new Error(`解析目标命中风控黑名单（${blocked.matched}），已被拦截。`);
-      }
-
       const plan = config.plans[user.plan || 'free'];
-      if (plan && !plan.allowedRecordTypes.includes(input.initialRecordType)) {
-        throw new Error(`当前套餐不支持 ${input.initialRecordType} 记录类型，请升级 Pro 解锁。`);
-      }
       if (plan && plan.maxDomainsPerUser >= 0) {
         const ownedCount = domains.filter((d) => d.ownerId === user.id).length;
         if (ownedCount >= plan.maxDomainsPerUser) {
@@ -643,32 +1239,43 @@ export const ServerStore = {
       throw new Error(`${fullAddress} 已被其他用户抢注。`);
     }
 
-    const { effectiveMode, matchedZone } = resolveEffectiveApprovalPolicy(fullAddress, config, zones);
-    const requiresManual = !isAdmin && effectiveMode === 'manual';
+    const nsRequiresReview = !isAdmin && input.initialRecordType === 'NS';
+    const requiresManual = (!isAdmin && effectiveMode === 'manual') || nsRequiresReview;
     const regStatus: DomainRegistrationData['status'] = requiresManual ? 'pending_verification' : 'active';
 
+    const price = existing?.salePrice ?? input.paymentAmount ?? 0;
+    const isPaid = Boolean(price > 0 || input.isPaid);
+    const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
+    const defaultDays = !isPaid && (user.plan || 'free') === 'free' ? lc.freeDefaultDays : lc.paidDefaultDays;
+
     const now = new Date();
-    const expires = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+    const expires = new Date(now.getTime() + Math.max(1, defaultDays) * 86_400_000);
     const domainId = existing?.id || `dom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const regId = `reg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const recId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-    const price = existing?.salePrice ?? input.paymentAmount ?? 0;
-    const isPaid = Boolean(price > 0 || input.isPaid);
-    const proxied = ServerValidators.canProxyRecordType(input.initialRecordType);
+    const proxied =
+      provider === 'cloudflare' && ServerValidators.canProxyRecordType(input.initialRecordType);
 
     let syncStatus: DnsRecord['syncStatus'] = 'paused';
     let cfRecordId: string | null = null;
     let lastError: string | undefined;
 
     if (!requiresManual) {
-      const synced = await syncRecordToEdge(env, matchedZone?.cfZoneId, fullAddress, {
-        type: input.initialRecordType,
-        value: input.initialRecordValue.trim(),
-        ttl: 300,
-        proxied,
-      });
+      const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, existing);
+      const synced = await syncRecordViaProvider(
+        env,
+        providerCtx.zone,
+        fullAddress,
+        {
+          type: input.initialRecordType,
+          value: input.initialRecordValue.trim(),
+          ttl: 300,
+          proxied,
+        },
+        providerCtx.credential
+      );
       syncStatus = synced.syncStatus;
       cfRecordId = synced.cfRecordId;
       lastError = synced.error;
@@ -688,6 +1295,7 @@ export const ServerStore = {
       status: regStatus,
       isPaid,
       paymentAmount: price,
+      renewalCount: 0,
     };
 
     const dnsRecord: DnsRecord = {
@@ -725,10 +1333,11 @@ export const ServerStore = {
           id, name, tld, full_address, root_domain, zone_prefix, description,
           price, sale_price, currency, category, gradient_class, letter,
           is_premium, status, listing_type, dns_status, is_marketplace_listed,
-          allow_registration, cf_zone_id, owner_id, registered_date, expiry_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?, 'sold', 'buy_now', ?, 0, 0, ?, ?, ?, ?)
+          allow_registration, cf_zone_id, dns_provider, owner_id, registered_date, expiry_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, ?, 'sold', 'buy_now', ?, 0, 0, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           status = 'sold', owner_id = excluded.owner_id, dns_status = excluded.dns_status,
+          dns_provider = excluded.dns_provider,
           is_marketplace_listed = 0, registered_date = excluded.registered_date, expiry_date = excluded.expiry_date`
       )
         .bind(
@@ -747,6 +1356,7 @@ export const ServerStore = {
           label.length <= 3 ? 1 : 0,
           requiresManual ? 'pending' : 'verified',
           matchedZone?.cfZoneId || null,
+          provider,
           user.id,
           now.toISOString().split('T')[0],
           expires.toISOString().split('T')[0]
@@ -807,6 +1417,7 @@ export const ServerStore = {
           allowRegistration: false,
           cfZoneId: matchedZone?.cfZoneId || '',
         }),
+        dnsProvider: provider,
         status: 'sold',
         dnsStatus: requiresManual ? 'pending' : 'verified',
         isMarketplaceListed: false,
@@ -824,9 +1435,13 @@ export const ServerStore = {
 
     await this.logAudit(
       env,
-      requiresManual ? 'Register Domain (Pending Review)' : 'Register Domain',
+      nsRequiresReview
+        ? 'NS Delegation Pending Review'
+        : requiresManual
+        ? 'Register Domain (Pending Review)'
+        : 'Register Domain',
       user.email || user.id,
-      'success',
+      nsRequiresReview ? 'warning' : 'success',
       `${fullAddress} [${regStatus}] (${dnsRecord.recordType} -> ${dnsRecord.value})`
     );
 
@@ -858,6 +1473,9 @@ export const ServerStore = {
         suspendReason: r.suspend_reason || undefined,
         isPaid: Boolean(r.is_paid),
         paymentAmount: Number(r.payment_amount || 0),
+        renewalCount: Number(r.renewal_count || 0),
+        lastRenewedAt: r.last_renewed_at || undefined,
+        graceUntil: r.grace_until || undefined,
       }));
     } else {
       const mem = getMemoryStore();
@@ -866,84 +1484,124 @@ export const ServerStore = {
     return list;
   },
 
+  async _pauseDomainRecords(
+    env: CloudflareEnv,
+    domainId: string,
+    domainName: string,
+    providerCtx: { zone: DnsProviderZoneRef; credential: ZoneDnsCredentialResolved }
+  ): Promise<number> {
+    const recs = await this.getDomainRecords(env, domainId);
+    let affected = 0;
+    for (const rec of recs) {
+      const fqdn = rec.host === '@' ? domainName : `${rec.host}.${domainName}`;
+      await revokeRecordViaProvider(
+        env,
+        providerCtx.zone,
+        fqdn,
+        { type: rec.recordType, cfRecordId: rec.cfRecordId },
+        providerCtx.credential
+      );
+      if (env.DB) {
+        await env.DB.prepare(
+          "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+        )
+          .bind(rec.id)
+          .run();
+      } else {
+        rec.isActive = false;
+        rec.cfRecordId = undefined;
+        rec.syncStatus = 'paused';
+        rec.lastUpdated = new Date().toISOString();
+      }
+      affected += 1;
+    }
+    return affected;
+  },
+
+  async _restoreDomainRecords(
+    env: CloudflareEnv,
+    domainId: string,
+    domainName: string,
+    providerCtx: { zone: DnsProviderZoneRef; credential: ZoneDnsCredentialResolved; provider: DnsProviderType }
+  ): Promise<{ affectedDnsCount: number; failedDnsCount: number }> {
+    const recs = await this.getDomainRecords(env, domainId);
+    let affectedDnsCount = 0;
+    let failedDnsCount = 0;
+    for (const rec of recs) {
+      const fqdn = rec.host === '@' ? domainName : `${rec.host}.${domainName}`;
+      const effectiveProxied = providerCtx.provider === 'cloudflare' ? rec.proxied : false;
+      const synced = await syncRecordViaProvider(
+        env,
+        providerCtx.zone,
+        fqdn,
+        {
+          type: rec.recordType,
+          value: rec.value,
+          ttl: rec.ttl || 300,
+          proxied: effectiveProxied,
+          priority: rec.priority,
+          cfRecordId: rec.cfRecordId,
+        },
+        providerCtx.credential
+      );
+      if (env.DB) {
+        await env.DB.prepare(
+          'UPDATE domain_records SET is_active = 1, proxied = ?, cf_record_id = ?, sync_status = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+        )
+          .bind(effectiveProxied ? 1 : 0, synced.cfRecordId, synced.syncStatus, synced.error || null, rec.id)
+          .run();
+      } else {
+        rec.isActive = true;
+        rec.proxied = effectiveProxied;
+        rec.cfRecordId = synced.cfRecordId || undefined;
+        rec.syncStatus = synced.syncStatus;
+        rec.lastError = synced.error;
+        rec.lastUpdated = new Date().toISOString();
+      }
+      if (synced.syncStatus === 'failed') failedDnsCount += 1;
+      else affectedDnsCount += 1;
+    }
+    return { affectedDnsCount, failedDnsCount };
+  },
+
   async mutateRegistration(
     env: CloudflareEnv,
     id: string,
     action: 'approve' | 'reject' | 'suspend' | 'reactivate' | 'renew',
     operator: string,
-    reason?: string
+    reason?: string,
+    days?: number
   ): Promise<{ registration: DomainRegistrationData; affectedDnsCount: number; failedDnsCount: number }> {
-    const regs = await this.getRegistrations(env);
+    const [regs, domains, zones, config] = await Promise.all([
+      this.getRegistrations(env),
+      this.getDomains(env),
+      this.getZones(env),
+      this.getConfig(env),
+    ]);
     const reg = regs.find((r) => r.id === id);
     if (!reg) throw new Error('未找到对应的注册记录');
 
-    const domains = await this.getDomains(env);
-    const zones = await this.getZones(env);
-    const dom = domains.find((d) => d.id === reg.domainId || d.fullAddress.toLowerCase() === reg.domainName.toLowerCase());
+    const dom = domains.find(
+      (d) => d.id === reg.domainId || d.fullAddress.toLowerCase() === reg.domainName.toLowerCase()
+    );
     const domainId = dom?.id || reg.domainId || '';
-    const matchedZone = resolveEffectiveApprovalPolicy(reg.domainName, undefined, zones).matchedZone;
-    const cfZoneId = dom?.cfZoneId || matchedZone?.cfZoneId;
+    const matchedZone = resolveEffectiveApprovalPolicy(reg.domainName, config, zones).matchedZone;
+    const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
 
     let affectedDnsCount = 0;
     let failedDnsCount = 0;
 
-    const pauseAll = async () => {
-      const recs = await this.getDomainRecords(env, domainId);
-      for (const rec of recs) {
-        const fqdn = rec.host === '@' ? reg.domainName : `${rec.host}.${reg.domainName}`;
-        await revokeRecordFromEdge(env, cfZoneId, fqdn, { type: rec.recordType, cfRecordId: rec.cfRecordId });
-        if (env.DB) {
-          await env.DB.prepare(
-            "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-          )
-            .bind(rec.id)
-            .run();
-        } else {
-          rec.isActive = false;
-          rec.cfRecordId = undefined;
-          rec.syncStatus = 'paused';
-          rec.lastUpdated = new Date().toISOString();
-        }
-        affectedDnsCount += 1;
-      }
-    };
-
-    const restoreAll = async () => {
-      const recs = await this.getDomainRecords(env, domainId);
-      for (const rec of recs) {
-        const fqdn = rec.host === '@' ? reg.domainName : `${rec.host}.${reg.domainName}`;
-        const synced = await syncRecordToEdge(env, cfZoneId, fqdn, {
-          type: rec.recordType,
-          value: rec.value,
-          ttl: rec.ttl || 300,
-          proxied: rec.proxied,
-          priority: rec.priority,
-          cfRecordId: rec.cfRecordId,
-        });
-        if (env.DB) {
-          await env.DB.prepare(
-            'UPDATE domain_records SET is_active = 1, cf_record_id = ?, sync_status = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-          )
-            .bind(synced.cfRecordId, synced.syncStatus, synced.error || null, rec.id)
-            .run();
-        } else {
-          rec.isActive = true;
-          rec.cfRecordId = synced.cfRecordId || undefined;
-          rec.syncStatus = synced.syncStatus;
-          rec.lastError = synced.error;
-          rec.lastUpdated = new Date().toISOString();
-        }
-        if (synced.syncStatus === 'failed') failedDnsCount += 1;
-        else affectedDnsCount += 1;
-      }
-    };
-
     if (action === 'approve' || action === 'reactivate') {
-      await restoreAll();
+      const restored = await this._restoreDomainRecords(env, domainId, reg.domainName, providerCtx);
+      affectedDnsCount = restored.affectedDnsCount;
+      failedDnsCount = restored.failedDnsCount;
       reg.status = 'active';
       reg.suspendReason = undefined;
+      reg.graceUntil = undefined;
       if (env.DB) {
-        await env.DB.prepare("UPDATE registrations SET status = 'active', suspend_reason = NULL WHERE id = ?")
+        await env.DB.prepare(
+          "UPDATE registrations SET status = 'active', suspend_reason = NULL, grace_until = NULL WHERE id = ?"
+        )
           .bind(id)
           .run();
         if (domainId) {
@@ -960,7 +1618,7 @@ export const ServerStore = {
         `${reg.domainName} activated; restored ${affectedDnsCount} DNS record(s)`
       );
     } else if (action === 'suspend' || action === 'reject') {
-      await pauseAll();
+      affectedDnsCount = await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx);
       reg.status = 'suspended';
       reg.suspendReason = reason?.trim() || (action === 'reject' ? '审核未通过' : '违反平台使用条款');
       if (env.DB) {
@@ -981,23 +1639,344 @@ export const ServerStore = {
         `${reg.domainName} suspended (${reg.suspendReason}); paused ${affectedDnsCount} live DNS record(s)`
       );
     } else if (action === 'renew') {
-      const base = new Date(reg.expiresAt || Date.now());
-      const nextExp = new Date(Math.max(base.getTime(), Date.now()) + 365 * 24 * 60 * 60 * 1000);
+      const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
+      const renewDays =
+        typeof days === 'number' && Number.isFinite(days) && days > 0
+          ? Math.max(1, Math.min(3650, Math.round(days)))
+          : lc.paidDefaultDays;
+      const baseMs = Math.max(new Date(reg.expiresAt || Date.now()).getTime() || Date.now(), Date.now());
+      const nextExp = new Date(baseMs + renewDays * 86_400_000);
+      const nowIso = new Date().toISOString();
+      const wasExpired = reg.status === 'expired';
+      const isSuspended = reg.status === 'suspended';
+
       reg.expiresAt = nextExp.toISOString();
+      reg.renewalCount = (reg.renewalCount || 0) + 1;
+      reg.lastRenewedAt = nowIso;
+      reg.graceUntil = undefined;
+
+      if (wasExpired) {
+        const restored = await this._restoreDomainRecords(env, domainId, reg.domainName, providerCtx);
+        affectedDnsCount = restored.affectedDnsCount;
+        failedDnsCount = restored.failedDnsCount;
+        reg.status = 'active';
+      }
+      // Red line: if reg.status === 'suspended', NEVER restore DNS or change status to 'active'
+
       if (env.DB) {
-        await env.DB.prepare('UPDATE registrations SET expires_at = ? WHERE id = ?').bind(reg.expiresAt, id).run();
+        await env.DB.prepare(
+          `UPDATE registrations
+           SET expires_at = ?, renewal_count = ?, last_renewed_at = ?, grace_until = NULL, status = ?
+           WHERE id = ?`
+        )
+          .bind(reg.expiresAt, reg.renewalCount, nowIso, reg.status, id)
+          .run();
         if (domainId) {
-          await env.DB.prepare('UPDATE domains SET expiry_date = ? WHERE id = ?')
+          await env.DB.prepare(
+            wasExpired
+              ? "UPDATE domains SET expiry_date = ?, dns_status = 'verified' WHERE id = ?"
+              : 'UPDATE domains SET expiry_date = ? WHERE id = ?'
+          )
             .bind(reg.expiresAt.split('T')[0], domainId)
             .run();
         }
       } else if (dom) {
         dom.expiryDate = reg.expiresAt.split('T')[0];
+        if (wasExpired && !isSuspended) dom.dnsStatus = 'verified';
       }
-      await this.logAudit(env, 'Renew Domain (+1Y)', operator, 'success', `Renewed ${reg.domainName} until ${reg.expiresAt.split('T')[0]}`);
+
+      await this.logAudit(
+        env,
+        `Renew Domain (+${renewDays}d)`,
+        operator,
+        'success',
+        `Renewed ${reg.domainName} until ${reg.expiresAt.split('T')[0]}${wasExpired ? ` (restored ${affectedDnsCount} DNS record(s))` : isSuspended ? ' (kept suspended)' : ''}`
+      );
     }
 
     return { registration: reg, affectedDnsCount, failedDnsCount };
+  },
+
+  async renewUserDomain(
+    env: CloudflareEnv,
+    user: User,
+    domainIdOrRegId: string
+  ): Promise<{ registration: DomainRegistrationData; affectedDnsCount: number; failedDnsCount: number }> {
+    const cleanId = (domainIdOrRegId || '').trim();
+    if (!cleanId) throw new Error('缺少域名 ID（domainId）');
+
+    const [regs, domains, zones, config] = await Promise.all([
+      this.getRegistrations(env),
+      this.getDomains(env),
+      this.getZones(env),
+      this.getConfig(env),
+    ]);
+
+    const dom = domains.find((d) => d.id === cleanId || d.fullAddress.toLowerCase() === cleanId.toLowerCase());
+    const reg = regs.find(
+      (r) =>
+        r.domainId === cleanId ||
+        r.id === cleanId ||
+        (dom && (r.domainId === dom.id || r.domainName.toLowerCase() === dom.fullAddress.toLowerCase()))
+    );
+    if (!reg) throw new Error('未找到对应的域名注册记录');
+    if (reg.ownerId !== user.id) {
+      throw new Error('无权操作他人名下的域名续期');
+    }
+
+    // Asset safety red line 2: suspended domains can NEVER be self-renewed to restore DNS
+    if (reg.status === 'suspended') {
+      throw new Error('违规挂起的域名严禁通过自助续期恢复解析，请联系平台管理员处理。');
+    }
+    if (reg.status === 'pending_verification') {
+      throw new Error('待审核状态的域名暂不支持自助续期。');
+    }
+
+    const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
+    if (lc.expiryMode === 'never_expire' && reg.status !== 'expired') {
+      throw new Error('当前平台处于永不过期模式，您的域名长期有效无需手动续期。');
+    }
+
+    const nowMs = Date.now();
+    const expMs = Date.parse(reg.expiresAt);
+    const remainingDays = Number.isFinite(expMs) ? (expMs - nowMs) / 86_400_000 : 0;
+
+    if (reg.status !== 'expired' && remainingDays > lc.renewWindowDays) {
+      throw new Error(
+        `距离到期还有 ${Math.ceil(remainingDays)} 天，仅在到期前 ${lc.renewWindowDays} 天内或过期宽限期内开放免费续期。`
+      );
+    }
+
+    const renewDays = Math.max(1, lc.freeDefaultDays || 180);
+    const domainId = dom?.id || reg.domainId || '';
+    const matchedZone = resolveEffectiveApprovalPolicy(reg.domainName, config, zones).matchedZone;
+    const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+
+    const baseMs = Math.max(Number.isFinite(expMs) ? expMs : nowMs, nowMs);
+    const nextExp = new Date(baseMs + renewDays * 86_400_000);
+    const nowIso = new Date(nowMs).toISOString();
+    const wasExpired = reg.status === 'expired';
+
+    let affectedDnsCount = 0;
+    let failedDnsCount = 0;
+    if (wasExpired && domainId) {
+      const restored = await this._restoreDomainRecords(env, domainId, reg.domainName, providerCtx);
+      affectedDnsCount = restored.affectedDnsCount;
+      failedDnsCount = restored.failedDnsCount;
+    }
+
+    reg.expiresAt = nextExp.toISOString();
+    reg.status = 'active';
+    reg.renewalCount = (reg.renewalCount || 0) + 1;
+    reg.lastRenewedAt = nowIso;
+    reg.graceUntil = undefined;
+
+    if (env.DB) {
+      await env.DB.prepare(
+        `UPDATE registrations
+         SET expires_at = ?, status = 'active', renewal_count = ?, last_renewed_at = ?, grace_until = NULL
+         WHERE id = ?`
+      )
+        .bind(reg.expiresAt, reg.renewalCount, nowIso, reg.id)
+        .run();
+      if (domainId) {
+        await env.DB.prepare("UPDATE domains SET expiry_date = ?, dns_status = 'verified' WHERE id = ?")
+          .bind(reg.expiresAt.split('T')[0], domainId)
+          .run();
+      }
+    } else if (dom) {
+      dom.expiryDate = reg.expiresAt.split('T')[0];
+      dom.dnsStatus = 'verified';
+    }
+
+    await this.logAudit(
+      env,
+      'User Self-Renew Domain',
+      user.email || user.id,
+      'success',
+      `${reg.domainName} renewed +${renewDays}d until ${reg.expiresAt.split('T')[0]}${wasExpired ? ` (restored ${affectedDnsCount} DNS record(s))` : ''}`
+    );
+
+    return { registration: reg, affectedDnsCount, failedDnsCount };
+  },
+
+  async reconcileExpiredDomains(
+    env: CloudflareEnv,
+    limit = 10
+  ): Promise<{
+    skipped: boolean;
+    reason?: string;
+    checked: number;
+    autoRenewed: number;
+    expiredPaused: number;
+    released: number;
+  }> {
+    const batchLimit = Math.max(1, Math.min(10, Math.floor(limit || 10)));
+    const config = await this.getConfig(env);
+    const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
+
+    if (lc.expiryMode === 'never_expire') {
+      return {
+        skipped: true,
+        reason: 'never_expire',
+        checked: 0,
+        autoRenewed: 0,
+        expiredPaused: 0,
+        released: 0,
+      };
+    }
+
+    const [regs, domains, zones, users] = await Promise.all([
+      this.getRegistrations(env),
+      this.getDomains(env),
+      this.getZones(env),
+      this.getUsers(env),
+    ]);
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const graceDays = Math.max(0, lc.graceDays ?? 14);
+    const activeWindowMs = Math.max(1, lc.renewWindowDays ?? 30) * 86_400_000;
+    const freeDays = Math.max(1, lc.freeDefaultDays ?? 180);
+
+    // Asset safety red line 1: ONLY process unpaid free domains (isPaid === false)
+    const candidates = regs
+      .filter((r) => {
+        if (r.isPaid) return false;
+        if (r.status === 'active') {
+          const expMs = Date.parse(r.expiresAt);
+          return Number.isFinite(expMs) && expMs <= nowMs;
+        }
+        if (r.status === 'expired') {
+          const graceMs = r.graceUntil
+            ? Date.parse(r.graceUntil)
+            : Date.parse(r.expiresAt) + graceDays * 86_400_000;
+          return Number.isFinite(graceMs) && graceMs <= nowMs;
+        }
+        return false;
+      })
+      .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))
+      .slice(0, batchLimit);
+
+    let lastActiveMap = new Map<string, number>();
+    if (lc.expiryMode === 'auto_active' && candidates.some((c) => c.status === 'active')) {
+      if (env.DB) {
+        try {
+          const ownerIds = Array.from(new Set(candidates.map((c) => c.ownerId).filter(Boolean)));
+          for (const oid of ownerIds) {
+            const uRow = await env.DB.prepare('SELECT id, last_active_at FROM users WHERE id = ?')
+              .bind(oid)
+              .first<{ id: string; last_active_at: string | null }>();
+            if (uRow?.last_active_at) {
+              const parsed = Date.parse(uRow.last_active_at);
+              if (Number.isFinite(parsed)) lastActiveMap.set(oid, parsed);
+            }
+          }
+        } catch {
+          // ignore if column unavailable
+        }
+      } else {
+        for (const u of users) {
+          if (u.lastActiveAt) {
+            const parsed = Date.parse(u.lastActiveAt);
+            if (Number.isFinite(parsed)) lastActiveMap.set(u.id, parsed);
+          }
+        }
+      }
+    }
+
+    let checked = 0;
+    let autoRenewed = 0;
+    let expiredPaused = 0;
+    let released = 0;
+
+    for (const reg of candidates) {
+      checked += 1;
+      const dom = domains.find(
+        (d) => d.id === reg.domainId || d.fullAddress.toLowerCase() === reg.domainName.toLowerCase()
+      );
+      const domainId = dom?.id || reg.domainId || '';
+      const matchedZone = resolveEffectiveApprovalPolicy(reg.domainName, config, zones).matchedZone;
+      const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+
+      if (reg.status === 'active') {
+        const lastActiveMs = lastActiveMap.get(reg.ownerId);
+        if (
+          lc.expiryMode === 'auto_active' &&
+          lastActiveMs !== undefined &&
+          nowMs - lastActiveMs <= activeWindowMs
+        ) {
+          const expMs = Date.parse(reg.expiresAt);
+          const nextExpIso = new Date(Math.max(expMs, nowMs) + freeDays * 86_400_000).toISOString();
+          reg.expiresAt = nextExpIso;
+          reg.renewalCount = (reg.renewalCount || 0) + 1;
+          reg.lastRenewedAt = nowIso;
+          reg.graceUntil = undefined;
+          if (env.DB) {
+            await env.DB.prepare(
+              'UPDATE registrations SET expires_at = ?, renewal_count = ?, last_renewed_at = ?, grace_until = NULL WHERE id = ?'
+            )
+              .bind(nextExpIso, reg.renewalCount, nowIso, reg.id)
+              .run();
+            if (domainId) {
+              await env.DB.prepare('UPDATE domains SET expiry_date = ? WHERE id = ?')
+                .bind(nextExpIso.split('T')[0], domainId)
+                .run();
+            }
+          } else if (dom) {
+            dom.expiryDate = nextExpIso.split('T')[0];
+          }
+          await this.logAudit(
+            env,
+            'Auto-Renew Active Domain',
+            'system:expiry-reconciler',
+            'info',
+            `${reg.domainName} auto-renewed +${freeDays}d due to recent user activity`
+          );
+          autoRenewed += 1;
+          continue;
+        }
+
+        // Transition active -> expired, pause DNS, and set grace_until
+        const expMs = Date.parse(reg.expiresAt);
+        const computedGraceMs = (Number.isFinite(expMs) ? expMs : nowMs) + graceDays * 86_400_000;
+        const existingGraceMs = reg.graceUntil ? Date.parse(reg.graceUntil) : 0;
+        const graceUntilIso = new Date(Math.max(computedGraceMs, existingGraceMs)).toISOString();
+
+        const pausedCount = domainId
+          ? await this._pauseDomainRecords(env, domainId, reg.domainName, providerCtx)
+          : 0;
+        reg.status = 'expired';
+        reg.graceUntil = graceUntilIso;
+
+        if (env.DB) {
+          await env.DB.prepare("UPDATE registrations SET status = 'expired', grace_until = ? WHERE id = ?")
+            .bind(graceUntilIso, reg.id)
+            .run();
+          if (domainId) {
+            await env.DB.prepare("UPDATE domains SET dns_status = 'pending' WHERE id = ?")
+              .bind(domainId)
+              .run();
+          }
+        } else if (dom) {
+          dom.dnsStatus = 'pending';
+        }
+
+        await this.logAudit(
+          env,
+          'Expire Domain (Grace Period)',
+          'system:expiry-reconciler',
+          'warning',
+          `${reg.domainName} expired; paused ${pausedCount} DNS record(s); grace until ${graceUntilIso.split('T')[0]}`
+        );
+        expiredPaused += 1;
+      } else if (reg.status === 'expired') {
+        await this.releaseRegistration(env, reg.id, 'system:expiry-reconciler');
+        released += 1;
+      }
+    }
+
+    return { skipped: false, checked, autoRenewed, expiredPaused, released };
   },
 
   async releaseRegistration(env: CloudflareEnv, id: string, operator: string): Promise<void> {
@@ -1005,22 +1984,32 @@ export const ServerStore = {
     const reg = regs.find((r) => r.id === id);
     if (!reg) return;
 
-    const domains = await this.getDomains(env);
-    const zones = await this.getZones(env);
-    const dom = domains.find((d) => d.id === reg.domainId || d.fullAddress.toLowerCase() === reg.domainName.toLowerCase());
+    const [domains, zones] = await Promise.all([this.getDomains(env), this.getZones(env)]);
+    const dom = domains.find(
+      (d) => d.id === reg.domainId || d.fullAddress.toLowerCase() === reg.domainName.toLowerCase()
+    );
     const domainId = dom?.id || reg.domainId || '';
-    const cfZoneId = dom?.cfZoneId || resolveEffectiveApprovalPolicy(reg.domainName, undefined, zones).matchedZone?.cfZoneId;
+    const matchedZone = resolveEffectiveApprovalPolicy(reg.domainName, undefined, zones).matchedZone;
+    const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
 
     const recs = await this.getDomainRecords(env, domainId);
     for (const rec of recs) {
       const fqdn = rec.host === '@' ? reg.domainName : `${rec.host}.${reg.domainName}`;
-      await revokeRecordFromEdge(env, cfZoneId, fqdn, { type: rec.recordType, cfRecordId: rec.cfRecordId });
+      await revokeRecordViaProvider(
+        env,
+        providerCtx.zone,
+        fqdn,
+        { type: rec.recordType, cfRecordId: rec.cfRecordId },
+        providerCtx.credential
+      );
     }
 
     if (env.DB) {
       if (domainId) {
         await env.DB.prepare('DELETE FROM domain_records WHERE domain_id = ?').bind(domainId).run();
-        await env.DB.prepare("UPDATE domains SET status = 'available', owner_id = NULL WHERE id = ?").bind(domainId).run();
+        await env.DB.prepare("UPDATE domains SET status = 'available', owner_id = NULL WHERE id = ?")
+          .bind(domainId)
+          .run();
       }
       await env.DB.prepare('DELETE FROM registrations WHERE id = ?').bind(id).run();
     } else {
@@ -1033,7 +2022,13 @@ export const ServerStore = {
       }
     }
 
-    await this.logAudit(env, 'Force Release Domain', operator, 'warning', `Released ${reg.domainName} and purged ${recs.length} DNS record(s)`);
+    await this.logAudit(
+      env,
+      'Force Release Domain',
+      operator,
+      'warning',
+      `Released ${reg.domainName} and purged ${recs.length} DNS record(s)`
+    );
   },
 
   // --- DNS Records & Global DNS Monitor ---
@@ -1075,6 +2070,7 @@ export const ServerStore = {
       ttl?: number;
       proxied?: boolean;
       priority?: number;
+      allowDuplicateTxt?: boolean;
     }
   ): Promise<DnsRecord> {
     const [config, domains, regs, zones] = await Promise.all([
@@ -1092,41 +2088,78 @@ export const ServerStore = {
       throw new Error('无权修改该域名的 DNS 解析记录');
     }
 
-    const reg = regs.find((r) => r.domainId === dom.id || r.domainName.toLowerCase() === dom.fullAddress.toLowerCase());
-    if (!isAdmin && reg && (reg.status === 'suspended' || reg.status === 'pending_verification')) {
-      throw new Error('当前域名处于挂起或待审核状态，暂不可修改解析记录');
+    const reg = regs.find(
+      (r) => r.domainId === dom.id || r.domainName.toLowerCase() === dom.fullAddress.toLowerCase()
+    );
+    if (!isAdmin && reg) {
+      if (reg.status === 'expired') {
+        throw new Error('当前域名已过期（处于宽限期），请先完成续期恢复后再修改或新增解析记录。');
+      }
+      if (reg.status === 'suspended' || reg.status === 'pending_verification') {
+        throw new Error('当前域名处于挂起或待审核状态，暂不可修改解析记录');
+      }
     }
 
     const host = (input.host || '@').trim().toLowerCase() || '@';
     const cleanVal = input.value.trim();
-    const valCheck = ServerValidators.validateDnsValue(input.recordType, cleanVal);
-    if (!valCheck.valid) throw new Error(valCheck.reason || 'DNS 记录值格式不合法');
+    const matchedZone = resolveEffectiveApprovalPolicy(dom.fullAddress, config, zones).matchedZone;
+    const brandLabel = host === '@' ? dom.fullAddress : host;
 
-    if (!isAdmin) {
-      const blocked = ServerValidators.isBlockedTarget(cleanVal, config.security.blockedTargets);
-      if (blocked.blocked) throw new Error(`解析目标命中风控黑名单（${blocked.matched}），禁止配置`);
-
-      const plan = config.plans[user.plan || 'free'];
-      if (plan && !plan.allowedRecordTypes.includes(input.recordType)) {
-        throw new Error(`当前套餐不支持 ${input.recordType} 记录，请升级 Pro`);
-      }
-    }
+    const { provider } = await this._validateAndScreenDnsInput(env, config, user, {
+      domainFullAddress: dom.fullAddress,
+      labelForBrandCheck: brandLabel,
+      matchedZone,
+      host,
+      recordType: input.recordType,
+      value: cleanVal,
+      isAdmin,
+    });
 
     const existingRecs = await this.getDomainRecords(env, dom.id);
-    const existing = input.id ? existingRecs.find((r) => r.id === input.id) : undefined;
+    const shouldInsertNew = Boolean(input.allowDuplicateTxt) && !input.id;
+    const existing = !shouldInsertNew && input.id ? existingRecs.find((r) => r.id === input.id) : undefined;
     const recId = existing?.id || `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const fqdn = host === '@' ? dom.fullAddress : `${host}.${dom.fullAddress}`;
-    const cfZoneId = dom.cfZoneId || resolveEffectiveApprovalPolicy(dom.fullAddress, config, zones).matchedZone?.cfZoneId;
-    const proxied = ServerValidators.canProxyRecordType(input.recordType) ? Boolean(input.proxied) : false;
+    const proxied =
+      provider === 'cloudflare' && ServerValidators.canProxyRecordType(input.recordType)
+        ? Boolean(input.proxied)
+        : false;
 
-    const synced = await syncRecordToEdge(env, cfZoneId, fqdn, {
-      type: input.recordType,
-      value: cleanVal,
-      ttl: Number(input.ttl || 300),
-      proxied,
-      priority: input.priority,
-      cfRecordId: existing?.cfRecordId,
-    });
+    const nsRequiresReview = !isAdmin && input.recordType === 'NS';
+    let synced: { syncStatus: DnsRecord['syncStatus']; cfRecordId: string | null; error?: string };
+
+    if (nsRequiresReview) {
+      synced = { syncStatus: 'paused' as any, cfRecordId: existing?.cfRecordId || null };
+      if (reg) {
+        reg.status = 'pending_verification';
+        if (env.DB) {
+          await env.DB.prepare("UPDATE registrations SET status = 'pending_verification' WHERE id = ?")
+            .bind(reg.id)
+            .run();
+          await env.DB.prepare("UPDATE domains SET dns_status = 'pending' WHERE id = ?")
+            .bind(dom.id)
+            .run();
+        } else {
+          dom.dnsStatus = 'pending';
+        }
+      }
+    } else {
+      const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+      synced = await syncRecordViaProvider(
+        env,
+        providerCtx.zone,
+        fqdn,
+        {
+          type: input.recordType,
+          value: cleanVal,
+          ttl: Number(input.ttl || 300),
+          proxied,
+          priority: input.priority,
+          cfRecordId: existing?.cfRecordId,
+        },
+        providerCtx.credential
+      );
+    }
 
     const saved: DnsRecord = {
       id: recId,
@@ -1140,7 +2173,7 @@ export const ServerStore = {
       cfRecordId: synced.cfRecordId || undefined,
       syncStatus: synced.syncStatus,
       lastError: synced.error,
-      isActive: true,
+      isActive: !nsRequiresReview,
       lastUpdated: new Date().toISOString(),
     };
 
@@ -1148,16 +2181,16 @@ export const ServerStore = {
       await env.DB.prepare(
         `INSERT INTO domain_records (
           id, domain_id, host, type, value, ttl, proxied, priority, cf_record_id, sync_status, last_error, is_active, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(id) DO UPDATE SET
           host = excluded.host, type = excluded.type, value = excluded.value, ttl = excluded.ttl,
           proxied = excluded.proxied, priority = excluded.priority, cf_record_id = excluded.cf_record_id,
-          sync_status = excluded.sync_status, last_error = excluded.last_error, is_active = 1, updated_at = CURRENT_TIMESTAMP`
+          sync_status = excluded.sync_status, last_error = excluded.last_error, is_active = excluded.is_active, updated_at = CURRENT_TIMESTAMP`
       )
         .bind(
           saved.id, saved.domainId, saved.host, saved.recordType, saved.value, saved.ttl,
           saved.proxied ? 1 : 0, saved.priority ?? null, saved.cfRecordId || null,
-          saved.syncStatus, saved.lastError || null
+          saved.syncStatus, saved.lastError || null, saved.isActive ? 1 : 0
         )
         .run();
     } else {
@@ -1169,29 +2202,52 @@ export const ServerStore = {
 
     await this.logAudit(
       env,
-      'Save DNS Record',
+      nsRequiresReview ? 'NS Delegation Pending Review' : 'Save DNS Record',
       user.email || user.id,
-      saved.syncStatus === 'failed' ? 'error' : 'success',
+      nsRequiresReview ? 'warning' : saved.syncStatus === 'failed' ? 'error' : 'success',
       `${fqdn} ${saved.recordType} -> ${saved.value} [${saved.syncStatus}]`
     );
     return saved;
   },
 
   async deleteDomainRecord(env: CloudflareEnv, user: User, domainId: string, recordId: string, reason?: string): Promise<void> {
-    const [domains, zones] = await Promise.all([this.getDomains(env), this.getZones(env)]);
+    const [domains, zones, regs] = await Promise.all([
+      this.getDomains(env),
+      this.getZones(env),
+      this.getRegistrations(env),
+    ]);
     const dom = domains.find((d) => d.id === domainId);
     if (!dom) throw new Error('未找到目标域名');
 
     const isAdmin = user.role === 'admin';
     if (!isAdmin && dom.ownerId !== user.id) throw new Error('无权删除该 DNS 记录');
 
+    const reg = regs.find(
+      (r) => r.domainId === dom.id || r.domainName.toLowerCase() === dom.fullAddress.toLowerCase()
+    );
+    if (!isAdmin && reg) {
+      if (reg.status === 'expired') {
+        throw new Error('当前域名已过期（处于宽限期），请先完成续期后再修改或删除解析记录。');
+      }
+      if (reg.status === 'suspended' || reg.status === 'pending_verification') {
+        throw new Error('当前域名处于挂起或待审核状态，暂不可删除解析记录');
+      }
+    }
+
     const recs = await this.getDomainRecords(env, domainId);
     const target = recs.find((r) => r.id === recordId);
     if (!target) return;
 
     const fqdn = target.host === '@' ? dom.fullAddress : `${target.host}.${dom.fullAddress}`;
-    const cfZoneId = dom.cfZoneId || resolveEffectiveApprovalPolicy(dom.fullAddress, undefined, zones).matchedZone?.cfZoneId;
-    await revokeRecordFromEdge(env, cfZoneId, fqdn, { type: target.recordType, cfRecordId: target.cfRecordId });
+    const matchedZone = resolveEffectiveApprovalPolicy(dom.fullAddress, undefined, zones).matchedZone;
+    const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+    await revokeRecordViaProvider(
+      env,
+      providerCtx.zone,
+      fqdn,
+      { type: target.recordType, cfRecordId: target.cfRecordId },
+      providerCtx.credential
+    );
 
     if (env.DB) {
       await env.DB.prepare('DELETE FROM domain_records WHERE id = ?').bind(recordId).run();
@@ -1272,29 +2328,45 @@ export const ServerStore = {
   },
 
   async retryGlobalDnsRecord(env: CloudflareEnv, recordId: string, operator: string): Promise<GlobalDnsRecord | null> {
-    const { records } = await this.getGlobalDnsRecords(env);
+    const [{ records }, zones, domains] = await Promise.all([
+      this.getGlobalDnsRecords(env),
+      this.getZones(env),
+      this.getDomains(env),
+    ]);
     const target = records.find((r) => r.id === recordId);
     if (!target) return null;
 
-    const synced = await syncRecordToEdge(env, target.cfZoneId, target.fqdn, {
-      type: target.recordType,
-      value: target.value,
-      ttl: target.ttl || 300,
-      proxied: target.proxied,
-      priority: target.priority,
-      cfRecordId: target.cfRecordId,
-    });
+    const dom = domains.find((d) => d.id === target.domainId);
+    const matchedZone = resolveEffectiveApprovalPolicy(target.domainFullAddress, undefined, zones).matchedZone;
+    const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+    const effectiveProxied = providerCtx.provider === 'cloudflare' ? target.proxied : false;
+
+    const synced = await syncRecordViaProvider(
+      env,
+      providerCtx.zone,
+      target.fqdn,
+      {
+        type: target.recordType,
+        value: target.value,
+        ttl: target.ttl || 300,
+        proxied: effectiveProxied,
+        priority: target.priority,
+        cfRecordId: target.cfRecordId,
+      },
+      providerCtx.credential
+    );
 
     if (env.DB) {
       await env.DB.prepare(
-        'UPDATE domain_records SET is_active = 1, cf_record_id = ?, sync_status = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+        'UPDATE domain_records SET is_active = 1, proxied = ?, cf_record_id = ?, sync_status = ?, last_error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
       )
-        .bind(synced.cfRecordId, synced.syncStatus, synced.error || null, recordId)
+        .bind(effectiveProxied ? 1 : 0, synced.cfRecordId, synced.syncStatus, synced.error || null, recordId)
         .run();
     } else {
       const raw = getMemoryStore().records.find((r) => r.id === recordId);
       if (raw) {
         raw.isActive = true;
+        raw.proxied = effectiveProxied;
         raw.cfRecordId = synced.cfRecordId || undefined;
         raw.syncStatus = synced.syncStatus;
         raw.lastError = synced.error;
@@ -1310,19 +2382,32 @@ export const ServerStore = {
       `Retried ${target.fqdn} (${target.recordType}) -> ${synced.syncStatus}`
     );
 
-    return { ...target, syncStatus: synced.syncStatus, cfRecordId: synced.cfRecordId || undefined, lastError: synced.error };
+    return { ...target, proxied: effectiveProxied, syncStatus: synced.syncStatus, cfRecordId: synced.cfRecordId || undefined, lastError: synced.error };
   },
 
   async toggleGlobalDnsPause(env: CloudflareEnv, recordId: string, pause: boolean, operator: string): Promise<void> {
-    const { records } = await this.getGlobalDnsRecords(env);
+    const [{ records }, zones, domains] = await Promise.all([
+      this.getGlobalDnsRecords(env),
+      this.getZones(env),
+      this.getDomains(env),
+    ]);
     const target = records.find((r) => r.id === recordId);
     if (!target) throw new Error('未找到该 DNS 记录');
 
     if (pause) {
-      await revokeRecordFromEdge(env, target.cfZoneId, target.fqdn, {
-        type: target.recordType,
-        cfRecordId: target.cfRecordId,
-      });
+      const dom = domains.find((d) => d.id === target.domainId);
+      const matchedZone = resolveEffectiveApprovalPolicy(target.domainFullAddress, undefined, zones).matchedZone;
+      const providerCtx = await this.resolveZoneProviderContext(env, matchedZone, dom);
+      await revokeRecordViaProvider(
+        env,
+        providerCtx.zone,
+        target.fqdn,
+        {
+          type: target.recordType,
+          cfRecordId: target.cfRecordId,
+        },
+        providerCtx.credential
+      );
       if (env.DB) {
         await env.DB.prepare(
           "UPDATE domain_records SET is_active = 0, cf_record_id = NULL, sync_status = 'paused', updated_at = CURRENT_TIMESTAMP WHERE id = ?"
@@ -1713,15 +2798,18 @@ export const ServerStore = {
   // --- Users & Stats ---
   async getUsers(env: CloudflareEnv): Promise<User[]> {
     if (env.DB) {
-      const res = await env.DB.prepare('SELECT id, name, email, avatar, role, plan, username FROM users ORDER BY created_at DESC').all<any>();
+      const res = await env.DB.prepare(
+        'SELECT id, name, email, avatar, role, plan, username, last_active_at FROM users ORDER BY created_at DESC'
+      ).all<any>();
       return (res.results || []).map((r) => ({
         id: r.id,
         name: r.name || 'User',
         email: r.email || '',
         avatar: r.avatar || '',
         role: r.role === 'admin' ? 'admin' : 'user',
-        plan: r.plan === 'pro' ? 'pro' : 'free',
+        plan: (r.plan === 'pro' || r.plan === 'enterprise' ? r.plan : 'free') as UserPlan,
         username: r.username || undefined,
+        lastActiveAt: r.last_active_at || undefined,
       }));
     }
     return getMemoryStore().users;
@@ -1735,9 +2823,19 @@ export const ServerStore = {
       if (updates.plan) {
         await env.DB.prepare('UPDATE users SET plan = ? WHERE id = ?').bind(updates.plan, id).run();
       }
-      const row = await env.DB.prepare('SELECT id, name, email, avatar, role, plan FROM users WHERE id = ?').bind(id).first<any>();
+      const row = await env.DB.prepare('SELECT id, name, email, avatar, role, plan, username FROM users WHERE id = ?').bind(id).first<any>();
       await this.logAudit(env, 'Update User', operator, 'info', `Updated user ${id}: ${JSON.stringify(updates)}`);
-      return row ? { id: row.id, name: row.name, email: row.email, avatar: row.avatar, role: row.role, plan: row.plan } : null;
+      return row
+        ? {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            avatar: row.avatar,
+            role: row.role === 'admin' ? 'admin' : 'user',
+            plan: (row.plan === 'pro' || row.plan === 'enterprise' ? row.plan : 'free') as UserPlan,
+            username: row.username || undefined,
+          }
+        : null;
     }
 
     const mem = getMemoryStore();
@@ -2845,5 +3943,566 @@ export const ServerStore = {
       recentAudits: audits.slice(0, 30),
       dailySeries,
     };
+  },
+
+  // =========================================================================
+  // Layer 2-4 Content Safety Scans & Public Abuse Reports
+  // =========================================================================
+
+  async getDomainsForSafetyScan(
+    env: CloudflareEnv,
+    limit = 2
+  ): Promise<Array<{ domainId: string; domainName: string; registrationId?: string; lastCleanContentHash?: string }>> {
+    const safeLimit = Math.max(1, Math.min(2, Math.floor(limit || 2)));
+    if (env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          `SELECT d.id AS domain_id, d.full_address AS domain_name, r.id AS registration_id
+           FROM domains d
+           INNER JOIN registrations r ON (r.domain_id = d.id OR LOWER(r.domain_name) = LOWER(d.full_address))
+           WHERE r.status = 'active'
+           ORDER BY d.last_scanned_at ASC NULLS FIRST, r.registered_at ASC
+           LIMIT ?`
+        )
+          .bind(safeLimit)
+          .all<{ domain_id: string; domain_name: string; registration_id: string }>();
+
+        const rows = res.results || [];
+        const out: Array<{ domainId: string; domainName: string; registrationId?: string; lastCleanContentHash?: string }> = [];
+        for (const row of rows) {
+          const prev = await env.DB.prepare(
+            `SELECT content_hash, verdict FROM domain_safety_scans
+             WHERE domain_id = ? ORDER BY scanned_at DESC LIMIT 1`
+          )
+            .bind(row.domain_id)
+            .first<{ content_hash: string; verdict: string }>();
+          out.push({
+            domainId: row.domain_id,
+            domainName: row.domain_name,
+            registrationId: row.registration_id,
+            lastCleanContentHash: prev?.verdict === 'clean' && prev.content_hash ? prev.content_hash : undefined,
+          });
+        }
+        return out;
+      } catch (err) {
+        console.warn('D1 getDomainsForSafetyScan fallback:', err);
+        return [];
+      }
+    }
+
+    const mem = getMemoryStore();
+    const activeRegs = mem.registrations.filter((r) => r.status === 'active');
+    const candidates = activeRegs
+      .map((r) => {
+        const dom = mem.domains.find(
+          (d) => d.id === r.domainId || d.fullAddress.toLowerCase() === r.domainName.toLowerCase()
+        );
+        const domainId = dom?.id || r.domainId || '';
+        const scannedAt = mem.domainLastScannedAt[domainId] || '';
+        const prevScan = mem.safetyScans.find((s) => s.domainId === domainId);
+        return {
+          domainId,
+          domainName: r.domainName,
+          registrationId: r.id,
+          scannedAt,
+          lastCleanContentHash:
+            prevScan?.verdict === 'clean' && prevScan.contentHash ? prevScan.contentHash : undefined,
+        };
+      })
+      .filter((c) => Boolean(c.domainId))
+      .sort((a, b) => {
+        if (!a.scannedAt && !b.scannedAt) return 0;
+        if (!a.scannedAt) return -1;
+        if (!b.scannedAt) return 1;
+        return a.scannedAt.localeCompare(b.scannedAt);
+      })
+      .slice(0, safeLimit);
+
+    return candidates.map(({ scannedAt: _ts, ...rest }) => rest);
+  },
+
+  async recordSafetyScan(
+    env: CloudflareEnv,
+    input: {
+      domainId: string;
+      domainName: string;
+      registrationId?: string;
+      result: SafetyEvaluationResult;
+    },
+    operator = 'system:safety-scanner'
+  ): Promise<DomainSafetyScan> {
+    const id = `scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nowIso = new Date().toISOString();
+    const res = input.result;
+
+    const record: DomainSafetyScan = {
+      id,
+      domainId: input.domainId,
+      domainName: input.domainName.toLowerCase(),
+      registrationId: input.registrationId,
+      httpStatus: res.httpStatus,
+      finalUrl: res.finalUrl,
+      redirectHops: res.redirectHops,
+      contentHash: res.contentHash,
+      verdict: res.verdict,
+      category: res.category,
+      riskScore: res.riskScore,
+      signals: res.signals,
+      aiProvider: res.aiProvider,
+      evidence: res.evidence,
+      actionTaken: res.actionTaken,
+      scannedAt: nowIso,
+    };
+
+    if (env.DB) {
+      await env.DB.prepare(
+        `INSERT INTO domain_safety_scans (
+          id, domain_id, domain_name, registration_id, http_status, final_url, redirect_hops,
+          content_hash, verdict, category, risk_score, signals_json, ai_provider, evidence, action_taken, scanned_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          record.id,
+          record.domainId,
+          record.domainName,
+          record.registrationId || null,
+          record.httpStatus,
+          record.finalUrl,
+          record.redirectHops,
+          record.contentHash,
+          record.verdict,
+          record.category,
+          record.riskScore,
+          JSON.stringify(record.signals || []),
+          record.aiProvider,
+          record.evidence,
+          record.actionTaken,
+          record.scannedAt
+        )
+        .run();
+
+      await env.DB.prepare('UPDATE domains SET last_scanned_at = ? WHERE id = ?')
+        .bind(nowIso, record.domainId)
+        .run()
+        .catch(() => {});
+    } else {
+      const mem = getMemoryStore();
+      mem.safetyScans.unshift(record);
+      if (mem.safetyScans.length > 300) mem.safetyScans.length = 300;
+      mem.domainLastScannedAt[record.domainId] = nowIso;
+    }
+
+    if (record.actionTaken === 'auto_suspended' && record.registrationId) {
+      await this.mutateRegistration(
+        env,
+        record.registrationId,
+        'suspend',
+        operator,
+        `内容安全巡检高危自动挂起 (score=${record.riskScore}): ${record.evidence || record.category}`
+      );
+    } else if (record.verdict === 'malicious' || record.verdict === 'suspicious' || record.verdict === 'dangling') {
+      await this.logAudit(
+        env,
+        'Content Safety Flagged',
+        operator,
+        'warning',
+        `${record.domainName} verdict=${record.verdict} score=${record.riskScore} (${record.aiProvider})`
+      );
+    }
+
+    return record;
+  },
+
+  async getSafetyScans(env: CloudflareEnv, limit = 50): Promise<DomainSafetyScan[]> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit || 50)));
+    if (env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          'SELECT * FROM domain_safety_scans ORDER BY scanned_at DESC LIMIT ?'
+        )
+          .bind(safeLimit)
+          .all<any>();
+        return (res.results || []).map((r) => ({
+          id: r.id,
+          domainId: r.domain_id,
+          domainName: r.domain_name,
+          registrationId: r.registration_id || undefined,
+          httpStatus: Number(r.http_status || 0),
+          finalUrl: r.final_url || '',
+          redirectHops: Number(r.redirect_hops || 0),
+          contentHash: r.content_hash || '',
+          verdict: (r.verdict || 'clean') as SafetyVerdict,
+          category: r.category || 'legit',
+          riskScore: Number(r.risk_score || 0),
+          signals: (() => {
+            try {
+              const parsed = JSON.parse(r.signals_json || '[]');
+              return Array.isArray(parsed) ? parsed : [];
+            } catch {
+              return [];
+            }
+          })(),
+          aiProvider: r.ai_provider || 'heuristic',
+          evidence: r.evidence || '',
+          actionTaken: (r.action_taken || 'none') as SafetyActionTaken,
+          scannedAt: r.scanned_at,
+        }));
+      } catch {
+        return [];
+      }
+    }
+    return getMemoryStore().safetyScans.slice(0, safeLimit);
+  },
+
+  async whitelistSafetyScan(
+    env: CloudflareEnv,
+    scanId: string,
+    operator: string
+  ): Promise<DomainSafetyScan | null> {
+    const scans = await this.getSafetyScans(env, 200);
+    const target = scans.find((s) => s.id === scanId);
+    if (!target) return null;
+
+    target.actionTaken = 'whitelisted';
+    target.verdict = 'clean';
+
+    if (env.DB) {
+      await env.DB.prepare(
+        "UPDATE domain_safety_scans SET action_taken = 'whitelisted', verdict = 'clean' WHERE id = ?"
+      )
+        .bind(scanId)
+        .run();
+    } else {
+      const memTarget = getMemoryStore().safetyScans.find((s) => s.id === scanId);
+      if (memTarget) {
+        memTarget.actionTaken = 'whitelisted';
+        memTarget.verdict = 'clean';
+      }
+    }
+
+    await this.logAudit(
+      env,
+      'Safety Scan Whitelisted',
+      operator,
+      'info',
+      `Whitelisted ${target.domainName} (scan=${scanId})`
+    );
+    return target;
+  },
+
+  async submitAbuseReport(
+    env: CloudflareEnv,
+    input: {
+      domainName: string;
+      reasonCategory: AbuseReasonCategory;
+      evidenceUrl?: string;
+      description: string;
+      reporterEmail?: string;
+    }
+  ): Promise<AbuseReport> {
+    const cleanDomain = (input.domainName || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    if (!cleanDomain || !cleanDomain.includes('.')) {
+      throw new Error('请填写有效的被举报域名（例如 phishing.niux.com）。');
+    }
+    const allowedCategories: AbuseReasonCategory[] = [
+      'phishing',
+      'malware',
+      'gambling_adult',
+      'impersonation',
+      'other',
+    ];
+    if (!allowedCategories.includes(input.reasonCategory)) {
+      throw new Error('请选择有效的违规举报分类。');
+    }
+    const description = (input.description || '').trim().slice(0, 1500);
+    if (description.length < 5) {
+      throw new Error('请填写至少 5 个字的详细违规描述。');
+    }
+
+    const rawEvidence = (input.evidenceUrl || '').trim();
+    const evidenceUrl =
+      rawEvidence && ServerValidators.isSafeHttpUrl(rawEvidence) ? rawEvidence.slice(0, 500) : '';
+    const reporterEmail = (input.reporterEmail || '').trim().slice(0, 160);
+    const nowIso = new Date().toISOString();
+
+    const report: AbuseReport = {
+      id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      domainName: cleanDomain,
+      reasonCategory: input.reasonCategory,
+      evidenceUrl,
+      description,
+      reporterEmail,
+      status: 'open',
+      resolutionNote: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (env.DB) {
+      await env.DB.prepare(
+        `INSERT INTO abuse_reports (
+          id, domain_name, reason_category, evidence_url, description, reporter_email, status, resolution_note, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'open', '', ?, ?)`
+      )
+        .bind(
+          report.id,
+          report.domainName,
+          report.reasonCategory,
+          report.evidenceUrl || '',
+          report.description,
+          report.reporterEmail || '',
+          nowIso,
+          nowIso
+        )
+        .run();
+    } else {
+      const mem = getMemoryStore();
+      mem.abuseReports.unshift(report);
+      if (mem.abuseReports.length > 300) mem.abuseReports.length = 300;
+    }
+
+    await this.logAudit(
+      env,
+      'Submit Abuse Report',
+      reporterEmail || 'anonymous',
+      'warning',
+      `${report.domainName} [${report.reasonCategory}] (${report.id})`
+    );
+    return report;
+  },
+
+  async getAbuseReports(env: CloudflareEnv, limit = 50): Promise<AbuseReport[]> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit || 50)));
+    if (env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          'SELECT * FROM abuse_reports ORDER BY created_at DESC LIMIT ?'
+        )
+          .bind(safeLimit)
+          .all<any>();
+        return (res.results || []).map((r) => ({
+          id: r.id,
+          domainName: r.domain_name,
+          reasonCategory: r.reason_category as AbuseReasonCategory,
+          evidenceUrl: r.evidence_url || '',
+          description: r.description || '',
+          reporterEmail: r.reporter_email || '',
+          status: (r.status || 'open') as AbuseReportStatus,
+          resolutionNote: r.resolution_note || '',
+          createdAt: r.created_at,
+          updatedAt: r.updated_at || undefined,
+        }));
+      } catch {
+        return [];
+      }
+    }
+    return getMemoryStore().abuseReports.slice(0, safeLimit);
+  },
+
+  async resolveAbuseReport(
+    env: CloudflareEnv,
+    id: string,
+    status: AbuseReportStatus,
+    resolutionNote: string,
+    operator: string,
+    suspendDomain = false
+  ): Promise<AbuseReport | null> {
+    const reports = await this.getAbuseReports(env, 200);
+    const target = reports.find((r) => r.id === id);
+    if (!target) return null;
+
+    const cleanNote = (resolutionNote || '').trim().slice(0, 400);
+    const nowIso = new Date().toISOString();
+    const shouldSuspend = suspendDomain || status === 'resolved_suspended';
+    target.status = status;
+    target.resolutionNote = cleanNote;
+    target.updatedAt = nowIso;
+
+    if (env.DB) {
+      await env.DB.prepare(
+        'UPDATE abuse_reports SET status = ?, resolution_note = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(status, cleanNote, nowIso, id)
+        .run();
+    } else {
+      const memTarget = getMemoryStore().abuseReports.find((r) => r.id === id);
+      if (memTarget) {
+        memTarget.status = status;
+        memTarget.resolutionNote = cleanNote;
+        memTarget.updatedAt = nowIso;
+      }
+    }
+
+    if (shouldSuspend) {
+      const regs = await this.getRegistrations(env);
+      const matchingReg = regs.find(
+        (r) =>
+          r.domainName.toLowerCase() === target.domainName.toLowerCase() &&
+          r.status !== 'suspended'
+      );
+      if (matchingReg) {
+        await this.mutateRegistration(
+          env,
+          matchingReg.id,
+          'suspend',
+          operator,
+          cleanNote || `违规举报核实挂起 (${target.reasonCategory})`
+        );
+      }
+    }
+
+    await this.logAudit(
+      env,
+      'Resolve Abuse Report',
+      operator,
+      shouldSuspend ? 'warning' : 'info',
+      `Report ${id} (${target.domainName}) -> ${status}${shouldSuspend ? ' + suspended domain' : ''}`
+    );
+    return target;
+  },
+
+  // =========================================================================
+  // Developer Personal DNS API Keys (niux_dns_...)
+  // =========================================================================
+
+  async getUserApiKeys(env: CloudflareEnv, userId: string): Promise<UserApiKeyRecord[]> {
+    if (!userId) return [];
+    if (env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          `SELECT id, user_id, name, key_prefix, scopes_json, last_used_at, expires_at, revoked_at, created_at
+           FROM user_api_keys
+           WHERE user_id = ? AND revoked_at IS NULL
+           ORDER BY created_at DESC`
+        )
+          .bind(userId)
+          .all<any>();
+        return (res.results || []).map((r) => ({
+          id: r.id,
+          userId: r.user_id,
+          name: r.name,
+          keyPrefix: r.key_prefix,
+          scopes: (() => {
+            try {
+              const p = JSON.parse(r.scopes_json || '["dns:read","dns:write"]');
+              return Array.isArray(p) ? p.map(String) : ['dns:read', 'dns:write'];
+            } catch {
+              return ['dns:read', 'dns:write'];
+            }
+          })(),
+          lastUsedAt: r.last_used_at || null,
+          expiresAt: r.expires_at || null,
+          revokedAt: r.revoked_at || null,
+          createdAt: r.created_at,
+        }));
+      } catch {
+        return [];
+      }
+    }
+    return getMemoryStore()
+      .apiKeys.filter((k) => k.userId === userId && !k.revokedAt)
+      .map(({ keyHash: _hidden, ...pub }) => pub);
+  },
+
+  async createUserApiKey(
+    env: CloudflareEnv,
+    user: User,
+    name: string
+  ): Promise<{ record: UserApiKeyRecord; secret: string }> {
+    const cleanName = (name || '').trim().slice(0, 60);
+    if (!cleanName) {
+      throw new Error('请填写 API 密钥名称（例如：Home DDNS / Certbot ACME）。');
+    }
+
+    const existing = await this.getUserApiKeys(env, user.id);
+    if (existing.length >= 5) {
+      throw new Error('每位用户最多同时保留 5 个有效 API 密钥，请先吊销不再使用的旧密钥。');
+    }
+
+    const generated = await generateApiKey();
+    const id = `key_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nowIso = new Date().toISOString();
+    const scopes = ['dns:read', 'dns:write'];
+
+    const record: UserApiKeyRecord = {
+      id,
+      userId: user.id,
+      name: cleanName,
+      keyPrefix: generated.keyPrefix,
+      scopes,
+      lastUsedAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      createdAt: nowIso,
+    };
+
+    if (env.DB) {
+      await env.DB.prepare(
+        `INSERT INTO user_api_keys (id, user_id, name, key_prefix, key_hash, scopes_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(id, user.id, cleanName, generated.keyPrefix, generated.keyHash, JSON.stringify(scopes), nowIso)
+        .run();
+    } else {
+      getMemoryStore().apiKeys.unshift({ ...record, keyHash: generated.keyHash });
+    }
+
+    await this.logAudit(
+      env,
+      'Create User API Key',
+      user.email || user.id,
+      'info',
+      `Created API key "${cleanName}" (${generated.keyPrefix}...)`
+    );
+
+    return { record, secret: generated.rawKey };
+  },
+
+  async revokeUserApiKey(env: CloudflareEnv, userId: string, keyId: string): Promise<boolean> {
+    if (!userId || !keyId) return false;
+    const nowIso = new Date().toISOString();
+
+    if (env.DB) {
+      const res = await env.DB.prepare(
+        'UPDATE user_api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL'
+      )
+        .bind(nowIso, keyId, userId)
+        .run();
+      const changed = Number(res.meta?.changes || 0) > 0;
+      if (changed) {
+        await this.logAudit(env, 'Revoke User API Key', userId, 'warning', `Revoked API key ${keyId}`);
+      }
+      return changed;
+    }
+
+    const mem = getMemoryStore();
+    const target = mem.apiKeys.find((k) => k.id === keyId && k.userId === userId && !k.revokedAt);
+    if (!target) return false;
+    target.revokedAt = nowIso;
+    await this.logAudit(env, 'Revoke User API Key', userId, 'warning', `Revoked API key ${keyId}`);
+    return true;
+  },
+
+  async resolveApiKeyUser(
+    env: CloudflareEnv,
+    rawKey: string
+  ): Promise<{ user: User; keyRecord: UserApiKeyRecord } | null> {
+    if (env.DB) {
+      return resolveUserByApiKey(env, rawKey);
+    }
+    const cleanKey = (rawKey || '').trim();
+    if (!isValidApiKeyFormat(cleanKey)) return null;
+    const hash = await hashApiKey(cleanKey);
+    const mem = getMemoryStore();
+    const hit = mem.apiKeys.find((k) => k.keyHash === hash && !k.revokedAt);
+    if (!hit) return null;
+    if (hit.expiresAt && Number.isFinite(Date.parse(hit.expiresAt)) && Date.parse(hit.expiresAt) <= Date.now()) {
+      return null;
+    }
+    const user = mem.users.find((u) => u.id === hit.userId);
+    if (!user) return null;
+    hit.lastUsedAt = new Date().toISOString();
+    const { keyHash: _hidden, ...keyRecord } = hit;
+    return { user, keyRecord };
   },
 };

@@ -16,9 +16,51 @@ const user = Astro.locals.user;
 const isManual = check.approvalPolicy === 'manual' && user?.role !== 'admin';
 const price = check.domain?.salePrice ?? 0;
 const plan = config.plans[user?.plan || 'free'];
-const allowedTypes = user?.role === 'admin'
-  ? ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS']
+const matchedZone = zones
+  .filter((z) => {
+    const addr = check.fullAddress.toLowerCase();
+    const zAddr = z.fullAddress.toLowerCase();
+    return addr === zAddr || addr.endsWith(`.${zAddr}`);
+  })
+  .sort((a, b) => b.fullAddress.length - a.fullAddress.length)[0];
+const dnsProvider = check.domain?.dnsProvider || matchedZone?.dnsProvider || 'cloudflare';
+const isCloudflareProvider = dnsProvider === 'cloudflare';
+const providerDisplayName =
+  dnsProvider === 'dnspod' ? '腾讯云 DNSPod' : dnsProvider === 'alidns' ? '阿里云 AliDNS' : 'Cloudflare';
+
+const rawAllowedTypes = user?.role === 'admin'
+  ? (['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const)
   : plan.allowedRecordTypes;
+const allowedTypes = rawAllowedTypes.filter((rt) => isCloudflareProvider || rt !== 'REDIRECT');
+const hasAcmeSpecialOnly = Boolean(user?.role !== 'admin' && !allowedTypes.includes('TXT') && plan.allowAcmeTxt);
+
+const lifecycle = {
+  expiryMode: 'manual_renew' as const,
+  freeDefaultDays: 180,
+  paidDefaultDays: 365,
+  renewWindowDays: 30,
+  graceDays: 14,
+  ...(config.security.lifecycle || {}),
+};
+const isFreePlanFreeDomain = price === 0 && (user?.plan || 'free') === 'free';
+const lifecycleNotice =
+  price > 0
+    ? `付费域名默认有效期 ${lifecycle.paidDefaultDays} 天，永久保障不自动回收。`
+    : lifecycle.expiryMode === 'never_expire'
+    ? '当前免费域名适用「永不过期」策略，长期有效且不会自动暂停。'
+    : lifecycle.expiryMode === 'auto_active'
+    ? `初始有效期 ${isFreePlanFreeDomain ? lifecycle.freeDefaultDays : lifecycle.paidDefaultDays} 天；到期前 ${lifecycle.renewWindowDays} 天内登录控制台即自动免费续期（宽限期 ${lifecycle.graceDays} 天）。`
+    : `初始有效期 ${isFreePlanFreeDomain ? lifecycle.freeDefaultDays : lifecycle.paidDefaultDays} 天；到期前 ${lifecycle.renewWindowDays} 天内可在控制台一键免费续期（宽限期 ${lifecycle.graceDays} 天）。`;
+
+const defaultRecordType = allowedTypes[0] || 'CNAME';
+const defaultRecordValue =
+  defaultRecordType === 'REDIRECT'
+    ? 'https://github.com'
+    : defaultRecordType === 'A'
+    ? '76.76.21.21'
+    : defaultRecordType === 'AAAA'
+    ? '2606:4700:4700::1111'
+    : 'cname.vercel-dns.com';
 ---
 
 <BaseLayout
@@ -52,7 +94,7 @@ const allowedTypes = user?.role === 'admin'
           <p class="mt-1 text-xs text-text-muted">
             {isManual
               ? '该后缀已启用人工审核机制，提交后初始 DNS 将安全暂存为暂停快照，审核通过即自动生效。'
-              : '该后缀支持即时自动通过并自动同步至全球边缘 DNS。'}
+              : `该后缀支持即时自动通过并同步至全球边缘 DNS（服务商：${providerDisplayName}）。`}
           </p>
         </div>
         <div class="font-mono text-xl font-bold tabular-nums text-text-main">
@@ -90,6 +132,16 @@ const allowedTypes = user?.role === 'admin'
               提交申请后状态为「待审核 (pending_verification)」。管理员审核通过后将自动推送下方初始 DNS 记录，无需重复配置。
             </Alert>
           )}
+
+          <Alert variant="info" title="有效期与平台安全合规须知">
+            <ul class="list-disc pl-4 space-y-1">
+              <li>{lifecycleNotice}</li>
+              <li>严禁将域名用于钓鱼仿冒、木马恶意软件、欺诈、赌博或违法违规内容；系统会对指向目标执行安全巡检，违规域名将被立即暂停解析。</li>
+              {!isCloudflareProvider && (
+                <li>当前后缀由 {providerDisplayName} 托管解析，已隐藏边缘 302 跳转（REDIRECT）预设并适配标准 DNS 记录。</li>
+              )}
+            </ul>
+          </Alert>
 
           <!-- Step 1: Registrant Info -->
           <div class="space-y-3">
@@ -130,7 +182,7 @@ const allowedTypes = user?.role === 'admin'
                 <span>初始解析配置</span>
               </div>
               <span class="font-mono text-[11px] text-text-muted">
-                当前套餐允许：{allowedTypes.join(' / ')}
+                当前套餐允许：{allowedTypes.join(' / ')}{hasAcmeSpecialOnly ? '（另放行 _acme-challenge TXT）' : ''}
               </span>
             </div>
 
@@ -153,7 +205,7 @@ const allowedTypes = user?.role === 'admin'
                   id="reg-record-value"
                   name="initialRecordValue"
                   required
-                  value="https://github.com"
+                  value={defaultRecordValue}
                   placeholder="https://github.com/yourname 或 cname.vercel-dns.com"
                   class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm text-text-main focus:border-primary focus:outline-none"
                 />
@@ -183,7 +235,7 @@ const allowedTypes = user?.role === 'admin'
             <div class="flex items-center justify-between rounded-lg border border-border bg-background px-4 py-3 text-sm">
               <span class="text-text-muted">应付金额</span>
               <span class="font-mono font-bold tabular-nums text-text-main">
-                {price > 0 ? `$${price}.00 USD（模拟支付）` : '$0.00 USD（永久免费）'}
+                {price > 0 ? `$${price}.00 USD（模拟支付）` : '$0.00 USD（免费开通）'}
               </span>
             </div>
           </div>
@@ -226,7 +278,8 @@ const allowedTypes = user?.role === 'admin'
     if (t === 'REDIRECT') valInput.value = 'https://github.com';
     else if (t === 'CNAME') valInput.value = 'cname.vercel-dns.com';
     else if (t === 'A') valInput.value = '76.76.21.21';
-    else if (t === 'TXT') valInput.value = 'v=spf1 include:_spf.mx.cloudflare.net ~all';
+    else if (t === 'AAAA') valInput.value = '2606:4700:4700::1111';
+    else if (t === 'TXT') valInput.value = 'v=spf1 include:_spf.mx.example.com ~all';
     else if (t === 'MX') valInput.value = '10 mail.example.com';
     else valInput.value = 'ns1.example.com';
     guard?.sync();
