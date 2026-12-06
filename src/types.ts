@@ -28,9 +28,13 @@ export interface User {
   geoCredits?: number;
   geoPermanentCredits?: number;
   geoLastFreeClaim?: string;
+  lastActiveAt?: string;
 }
 
-export type RecordType = 'REDIRECT' | 'A' | 'CNAME' | 'MX' | 'TXT' | 'NS';
+export type RecordType = 'REDIRECT' | 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS';
+export type DnsProviderType = 'cloudflare' | 'dnspod' | 'alidns';
+export type DomainExpiryMode = 'manual_renew' | 'auto_active' | 'never_expire';
+export type DohPrecheckMode = 'family' | 'security' | 'off';
 
 export type ApprovalPolicy = 'inherit' | 'auto' | 'manual';
 export type GlobalApprovalMode = 'auto' | 'manual';
@@ -41,11 +45,29 @@ export interface CaptchaConfig {
   siteKey: string;
 }
 
+export interface DomainLifecycleConfig {
+  expiryMode: DomainExpiryMode;
+  freeDefaultDays: number;
+  paidDefaultDays: number;
+  renewWindowDays: number;
+  graceDays: number;
+}
+
+export interface ContentSafetyConfig {
+  dohPrecheckMode: DohPrecheckMode;
+  criticalRiskThreshold: number;
+  autoSuspendOnCritical: boolean;
+  aiDailyLimit: number;
+}
+
 export interface SecurityRiskConfig {
   registrationApprovalMode: GlobalApprovalMode;
   reservedPrefixes: string[];
   blockedTargets: string[];
   captcha: CaptchaConfig;
+  lifecycle?: DomainLifecycleConfig;
+  contentSafety?: ContentSafetyConfig;
+  globalApiDailyWriteBudget?: number;
 }
 
 export interface DomainConfig {
@@ -150,6 +172,9 @@ export interface DomainRegistrationData {
   suspendReason?: string;
   isPaid: boolean;
   paymentAmount: number;
+  renewalCount?: number;
+  lastRenewedAt?: string;
+  graceUntil?: string;
 }
 
 export interface DomainListing {
@@ -180,6 +205,7 @@ export interface DomainListing {
   // User limits are now in SystemConfig.plans
   registrationQuota?: number;
   cfZoneId?: string;
+  dnsProvider?: DnsProviderType;
   approvalPolicy?: ApprovalPolicy;
 
   // Metadata
@@ -293,6 +319,9 @@ export interface PlanRights {
   whoisHide?: boolean;
   ddosProtection?: boolean;
   customSubdirectories?: boolean;
+  apiEnabled?: boolean;
+  allowAcmeTxt?: boolean;
+  apiDailyWriteLimit?: number;
   price: number; // Legacy/USD baseline alias
   priceUsd?: number;
   priceCny?: number;
@@ -781,6 +810,65 @@ export interface BandFeedSelfCheckResult {
   warnings?: string[];
   error?: string;
   checkedAt: string;
+}
+
+export interface ZoneDnsCredentialPublic {
+  domainId: string;
+  provider: DnsProviderType;
+  upstreamZone: string;
+  hasCredential: boolean;
+  keyHint: string;
+  updatedAt?: string;
+}
+
+export type SafetyVerdict = 'clean' | 'suspicious' | 'malicious' | 'dangling' | 'unreachable';
+export type SafetyActionTaken = 'none' | 'flagged' | 'auto_suspended' | 'whitelisted';
+
+export interface DomainSafetyScan {
+  id: string;
+  domainId: string;
+  domainName: string;
+  registrationId?: string;
+  httpStatus: number;
+  finalUrl: string;
+  redirectHops: number;
+  contentHash: string;
+  verdict: SafetyVerdict;
+  category: string;
+  riskScore: number;
+  signals: string[];
+  aiProvider: string;
+  evidence: string;
+  actionTaken: SafetyActionTaken;
+  scannedAt: string;
+}
+
+export type AbuseReasonCategory = 'phishing' | 'malware' | 'gambling_adult' | 'impersonation' | 'other';
+export type AbuseReportStatus = 'open' | 'investigating' | 'resolved_suspended' | 'dismissed';
+
+export interface AbuseReport {
+  id: string;
+  domainName: string;
+  reasonCategory: AbuseReasonCategory;
+  evidenceUrl?: string;
+  description: string;
+  reporterEmail?: string;
+  status: AbuseReportStatus;
+  resolutionNote?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface UserApiKeyRecord {
+  id: string;
+  userId: string;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  lastUsedAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
 }
 
 export type ViewType = 'home' | 'marketplace' | 'user-dashboard' | 'admin-dashboard' | 'domain-settings' | 'domain-details' | 'domain-registration' | 'pricing' | 'community' | 'geo-studio';

@@ -36,6 +36,7 @@ interface CloudflareEnv {
   DB?: D1Database;
   REDIRECTS_KV?: KVNamespace;
   BAND_FEED?: Fetcher;
+  AI?: { run(model: string, inputs: Record<string, unknown>): Promise<any> };
   // Better Auth Server-Side Secrets & OAuth Providers (Configure in Cloudflare Pages Dashboard)
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
@@ -68,6 +69,7 @@ interface CloudflareEnv {
   PRIMARY_APP_HOSTS?: string;
   ALLOW_DEV_MOCK_AUTH?: string;
   SESSION_SECRET?: string;
+  CRON_SECRET?: string;
   SITE_URL?: string;
 }
 

@@ -157,6 +157,9 @@ export const DEFAULT_PLANS: { free: PlanRights; pro: PlanRights; enterprise: Pla
     whoisHide: false,
     ddosProtection: false,
     customSubdirectories: false,
+    apiEnabled: false,
+    allowAcmeTxt: true,
+    apiDailyWriteLimit: 30,
     price: 0,
     priceUsd: 0,
     priceCny: 0,
@@ -170,11 +173,14 @@ export const DEFAULT_PLANS: { free: PlanRights; pro: PlanRights; enterprise: Pla
   },
   pro: {
     maxDomainsPerUser: 20,
-    allowedRecordTypes: ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'],
+    allowedRecordTypes: ['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'],
     supportLevel: 'priority',
     whoisHide: true,
     ddosProtection: true,
     customSubdirectories: true,
+    apiEnabled: true,
+    allowAcmeTxt: true,
+    apiDailyWriteLimit: 300,
     price: 9,
     priceUsd: 9,
     priceCny: 39,
@@ -190,11 +196,14 @@ export const DEFAULT_PLANS: { free: PlanRights; pro: PlanRights; enterprise: Pla
   },
   enterprise: {
     maxDomainsPerUser: -1,
-    allowedRecordTypes: ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'],
+    allowedRecordTypes: ['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'],
     supportLevel: 'priority',
     whoisHide: true,
     ddosProtection: true,
     customSubdirectories: true,
+    apiEnabled: true,
+    allowAcmeTxt: true,
+    apiDailyWriteLimit: 2000,
     price: 39,
     priceUsd: 39,
     priceCny: 199,
@@ -222,6 +231,20 @@ export const DEFAULT_SECURITY_CONFIG: SecurityRiskConfig = {
     provider: 'turnstile',
     siteKey: '',
   },
+  lifecycle: {
+    expiryMode: 'manual_renew',
+    freeDefaultDays: 180,
+    paidDefaultDays: 365,
+    renewWindowDays: 30,
+    graceDays: 14,
+  },
+  contentSafety: {
+    dohPrecheckMode: 'family',
+    criticalRiskThreshold: 85,
+    autoSuspendOnCritical: false,
+    aiDailyLimit: 300,
+  },
+  globalApiDailyWriteBudget: 30000,
 };
 
 export const DEFAULT_CONFIG: SystemConfig = {
@@ -285,6 +308,7 @@ export const DEFAULT_ZONES: DomainListing[] = [
     allowRegistration: true,
     registrationQuota: 5000,
     cfZoneId: '',
+    dnsProvider: 'cloudflare',
     approvalPolicy: 'inherit',
   },
   {
@@ -308,6 +332,7 @@ export const DEFAULT_ZONES: DomainListing[] = [
     allowRegistration: true,
     registrationQuota: 2000,
     cfZoneId: '',
+    dnsProvider: 'cloudflare',
     approvalPolicy: 'auto',
   },
   {
@@ -331,6 +356,7 @@ export const DEFAULT_ZONES: DomainListing[] = [
     allowRegistration: true,
     registrationQuota: 500,
     cfZoneId: '',
+    dnsProvider: 'cloudflare',
     approvalPolicy: 'manual',
   },
 ];
@@ -838,22 +864,31 @@ export function mergeSystemConfig(incoming?: Partial<SystemConfig> | null): Syst
         : def.domainDetailsHighlights,
   });
 
+  const stripUndefined = <T extends Record<string, any>>(obj?: Partial<T>): Partial<T> => {
+    if (!obj || typeof obj !== 'object') return {};
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined) out[k] = v;
+    }
+    return out as Partial<T>;
+  };
+
   return {
     ...DEFAULT_CONFIG,
     ...incoming,
-    branding: { ...DEFAULT_CONFIG.branding, ...(incoming.branding || {}) },
+    branding: { ...DEFAULT_CONFIG.branding, ...stripUndefined(incoming.branding) },
     betterAuth: {
       ...DEFAULT_CONFIG.betterAuth,
-      ...(incoming.betterAuth || {}),
+      ...stripUndefined(incoming.betterAuth),
       adminEmails: Array.isArray(incoming.betterAuth?.adminEmails)
         ? incoming.betterAuth.adminEmails
         : [...DEFAULT_CONFIG.betterAuth.adminEmails],
     },
-    d1: { ...DEFAULT_CONFIG.d1, ...(incoming.d1 || {}) },
+    d1: { ...DEFAULT_CONFIG.d1, ...stripUndefined(incoming.d1) },
     plans: {
-      free: { ...DEFAULT_PLANS.free, ...(incoming.plans?.free || {}) },
-      pro: { ...DEFAULT_PLANS.pro, ...(incoming.plans?.pro || {}) },
-      enterprise: { ...DEFAULT_PLANS.enterprise, ...(incoming.plans?.enterprise || {}) },
+      free: { ...DEFAULT_PLANS.free, ...stripUndefined(incoming.plans?.free) },
+      pro: { ...DEFAULT_PLANS.pro, ...stripUndefined(incoming.plans?.pro) },
+      enterprise: { ...DEFAULT_PLANS.enterprise, ...stripUndefined(incoming.plans?.enterprise) },
     },
     security: {
       registrationApprovalMode:
@@ -866,8 +901,21 @@ export function mergeSystemConfig(incoming?: Partial<SystemConfig> | null): Syst
         : [...DEFAULT_SECURITY_CONFIG.blockedTargets],
       captcha: {
         ...DEFAULT_SECURITY_CONFIG.captcha,
-        ...(incoming.security?.captcha || {}),
+        ...stripUndefined(incoming.security?.captcha),
       },
+      lifecycle: {
+        ...DEFAULT_SECURITY_CONFIG.lifecycle!,
+        ...stripUndefined(incoming.security?.lifecycle),
+      },
+      contentSafety: {
+        ...DEFAULT_SECURITY_CONFIG.contentSafety!,
+        ...stripUndefined(incoming.security?.contentSafety),
+      },
+      globalApiDailyWriteBudget:
+        typeof incoming.security?.globalApiDailyWriteBudget === 'number' &&
+        Number.isFinite(incoming.security.globalApiDailyWriteBudget)
+          ? incoming.security.globalApiDailyWriteBudget
+          : DEFAULT_SECURITY_CONFIG.globalApiDailyWriteBudget,
     },
     content: {
       zh: mergeLocale(DEFAULT_SITE_CONTENT.zh, incoming.content?.zh),

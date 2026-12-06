@@ -21,12 +21,13 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT,
   avatar TEXT,
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
-  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro')),
+  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro', 'enterprise')),
   geo_plan TEXT NOT NULL DEFAULT 'free' CHECK (geo_plan IN ('free', 'pro', 'growth', 'flagship')),
   geo_credits INTEGER NOT NULL DEFAULT 30,
   geo_permanent_credits INTEGER NOT NULL DEFAULT 0,
   geo_last_free_claim TEXT DEFAULT '',
   wallet_address TEXT,
+  last_active_at DATETIME,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -56,10 +57,12 @@ CREATE TABLE IF NOT EXISTS domains (
   allow_registration INTEGER NOT NULL DEFAULT 0,
   registration_quota INTEGER NOT NULL DEFAULT 0,
   cf_zone_id TEXT,
+  dns_provider TEXT NOT NULL DEFAULT 'cloudflare',
   approval_policy TEXT NOT NULL DEFAULT 'inherit' CHECK (approval_policy IN ('inherit', 'auto', 'manual')),
   owner_id TEXT,
   registered_date TEXT,
   expiry_date TEXT,
+  last_scanned_at DATETIME,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -73,7 +76,7 @@ CREATE TABLE IF NOT EXISTS domain_records (
   id TEXT PRIMARY KEY,
   domain_id TEXT NOT NULL,
   host TEXT NOT NULL DEFAULT '@',
-  type TEXT NOT NULL CHECK (type IN ('REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS')),
+  type TEXT NOT NULL CHECK (type IN ('REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS')),
   value TEXT NOT NULL,
   ttl INTEGER NOT NULL DEFAULT 300,
   proxied INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +111,9 @@ CREATE TABLE IF NOT EXISTS registrations (
   suspend_reason TEXT,
   is_paid INTEGER NOT NULL DEFAULT 0,
   payment_amount REAL NOT NULL DEFAULT 0,
+  renewal_count INTEGER NOT NULL DEFAULT 0,
+  last_renewed_at DATETIME,
+  grace_until DATETIME,
   registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   expires_at DATETIME NOT NULL
 );
@@ -404,3 +410,84 @@ CREATE TABLE IF NOT EXISTS band_feed_deliveries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_band_feed_deliveries_url ON band_feed_deliveries(canonical_url);
+
+-- ============================================================================
+-- 18. Security Hardening (7-Day Revocation), Multi-DNS Credentials,
+--     Content Safety Scans, Abuse Reports & Developer DNS API
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS user_session_revocations (
+  sub TEXT PRIMARY KEY,
+  revoked_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_revocations_exp ON user_session_revocations(expires_at);
+
+CREATE TABLE IF NOT EXISTS zone_dns_credentials (
+  domain_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK (provider IN ('cloudflare', 'dnspod', 'alidns')),
+  upstream_zone TEXT NOT NULL DEFAULT '',
+  key_id_enc TEXT NOT NULL DEFAULT '',
+  secret_enc TEXT NOT NULL DEFAULT '',
+  key_hint TEXT NOT NULL DEFAULT '',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS domain_safety_scans (
+  id TEXT PRIMARY KEY,
+  domain_id TEXT NOT NULL,
+  domain_name TEXT NOT NULL,
+  registration_id TEXT,
+  http_status INTEGER NOT NULL DEFAULT 0,
+  final_url TEXT DEFAULT '',
+  redirect_hops INTEGER NOT NULL DEFAULT 0,
+  content_hash TEXT DEFAULT '',
+  verdict TEXT NOT NULL DEFAULT 'clean' CHECK (verdict IN ('clean', 'suspicious', 'malicious', 'dangling', 'unreachable')),
+  category TEXT NOT NULL DEFAULT 'legit',
+  risk_score INTEGER NOT NULL DEFAULT 0,
+  signals_json TEXT NOT NULL DEFAULT '[]',
+  ai_provider TEXT DEFAULT 'heuristic',
+  evidence TEXT DEFAULT '',
+  action_taken TEXT NOT NULL DEFAULT 'none' CHECK (action_taken IN ('none', 'flagged', 'auto_suspended', 'whitelisted')),
+  scanned_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_safety_scans_domain ON domain_safety_scans(domain_id, scanned_at DESC);
+CREATE INDEX IF NOT EXISTS idx_safety_scans_verdict ON domain_safety_scans(verdict, scanned_at DESC);
+
+CREATE TABLE IF NOT EXISTS abuse_reports (
+  id TEXT PRIMARY KEY,
+  domain_name TEXT NOT NULL,
+  reason_category TEXT NOT NULL CHECK (reason_category IN ('phishing', 'malware', 'gambling_adult', 'impersonation', 'other')),
+  evidence_url TEXT DEFAULT '',
+  description TEXT NOT NULL,
+  reporter_email TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'investigating', 'resolved_suspended', 'dismissed')),
+  resolution_note TEXT DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_abuse_reports_status ON abuse_reports(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_api_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL DEFAULT '["dns:read","dns:write"]',
+  last_used_at DATETIME,
+  expires_at DATETIME,
+  revoked_at DATETIME,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_api_keys_user ON user_api_keys(user_id);
+
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  hit_count INTEGER NOT NULL DEFAULT 1
+);

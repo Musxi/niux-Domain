@@ -6,8 +6,51 @@ import type { RecordType } from '../types';
  */
 
 const IPV4_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+const IPV6_GROUP_REGEX = /^[0-9a-fA-F]{1,4}$/;
 const HOSTNAME_REGEX = /^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9])$/;
 const SUBDOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function parseIPv6Hextets(raw: string): number[] | null {
+  const clean = raw.trim();
+  if (!clean || clean.includes('%') || clean.includes('[') || clean.includes(']') || /\s/.test(clean)) {
+    return null;
+  }
+
+  const doubleColonParts = clean.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSegment = (segment: string, allowIpv4Tail: boolean): number[] | null => {
+    if (!segment) return [];
+    if (segment.startsWith(':') || segment.endsWith(':')) return null;
+    const parts = segment.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (allowIpv4Tail && i === parts.length - 1 && part.includes('.')) {
+        if (!IPV4_REGEX.test(part)) return null;
+        const octets = part.split('.').map(Number);
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!IPV6_GROUP_REGEX.test(part)) return null;
+        out.push(parseInt(part, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSegment(doubleColonParts[0], true);
+    if (!groups || groups.length !== 8) return null;
+    return groups;
+  }
+
+  const left = parseSegment(doubleColonParts[0], false);
+  const right = parseSegment(doubleColonParts[1], true);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
 
 export const RESERVED_SUBDOMAINS = new Set([
   'www', 'api', 'admin', 'administrator', 'root', 'system', 'internal',
@@ -127,6 +170,42 @@ export const Validators = {
     return true;
   },
 
+  /**
+   * Public IPv6 validation (blocks ::, ::1, fe80::/10 link-local, fc00::/7 ULA, ff00::/8 multicast,
+   * fec0::/10 site-local, and IPv4-mapped/compatible private/loopback/link-local addresses).
+   */
+  isValidIPv6: (ip: string): boolean => {
+    const groups = parseIPv6Hextets(ip);
+    if (!groups) return false;
+    const [h0, h1, h2, h3, h4, h5, h6, h7] = groups;
+
+    // Unspecified (::) & Loopback (::1)
+    const prefix96Zero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0;
+    if (prefix96Zero) {
+      if (h6 === 0 && (h7 === 0 || h7 === 1)) return false;
+      // Deprecated IPv4-compatible ::/96
+      const embeddedIpv4 = `${h6 >> 8}.${h6 & 0xff}.${h7 >> 8}.${h7 & 0xff}`;
+      if (!Validators.isValidIP(embeddedIpv4)) return false;
+    }
+
+    // IPv4-mapped IPv6 (::ffff:0:0/96)
+    if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+      const mappedIpv4 = `${h6 >> 8}.${h6 & 0xff}.${h7 >> 8}.${h7 & 0xff}`;
+      if (!Validators.isValidIP(mappedIpv4)) return false;
+    }
+
+    // Link-local fe80::/10 & deprecated site-local fec0::/10
+    if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return false;
+
+    // Unique Local Address (ULA) fc00::/7
+    if ((h0 & 0xfe00) === 0xfc00) return false;
+
+    // Multicast ff00::/8
+    if ((h0 & 0xff00) === 0xff00) return false;
+
+    return true;
+  },
+
   isValidHostname: (hostname: string): boolean => {
     const clean = hostname.trim().replace(/\.$/, '');
     return clean.length > 0 && clean.length <= 253 && HOSTNAME_REGEX.test(clean) && clean.includes('.');
@@ -179,7 +258,41 @@ export const Validators = {
   },
 
   canProxyRecordType: (type: RecordType): boolean => {
-    return type === 'A' || type === 'CNAME';
+    return type === 'A' || type === 'AAAA' || type === 'CNAME';
+  },
+
+  validateDnsValue: (type: string, value: string): { valid: boolean; reason?: string } => {
+    const clean = (value || '').trim();
+    if (!clean) return { valid: false, reason: 'Record value is required.' };
+    switch (type) {
+      case 'REDIRECT':
+        return Validators.isSafeHttpUrl(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'Redirect URL must be a valid http:// or https:// address.' };
+      case 'A':
+        return Validators.isValidIP(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'A record must be a valid public IPv4 address (private/loopback IPs blocked).' };
+      case 'AAAA':
+        return Validators.isValidIPv6(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'AAAA record must be a valid public IPv6 address (loopback/ULA/link-local/private mapped IPs blocked).' };
+      case 'CNAME':
+      case 'NS':
+        return Validators.isValidHostname(clean)
+          ? { valid: true }
+          : { valid: false, reason: `${type} record must be a valid domain hostname.` };
+      case 'MX':
+        return Validators.isValidMX(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'MX record must be "<priority> <hostname>" or valid mail server hostname.' };
+      case 'TXT':
+        return Validators.isValidTXT(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'TXT record value must be 1–255 characters.' };
+      default:
+        return { valid: false, reason: 'Unsupported DNS record type.' };
+    }
   },
 
   isValidTXT: (text: string): boolean => {
