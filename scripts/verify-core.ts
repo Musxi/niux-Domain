@@ -23,6 +23,15 @@ import { formatLocalizedPrice, getLocaleCurrency, resolveLocalizedPrice } from '
 import { DEFAULT_GEO_CONFIG, GEO_TIER_ORDER, normalizeGeoTierId } from '../src/lib/geo/registry.ts';
 import { GUIDES_DATA } from '../src/lib/guides.ts';
 import { canUseDirectSameSiteAuth, toPublicBandAuthConfig } from '../src/lib/server/bandConfig.ts';
+import {
+  buildEdgeCacheKey,
+  EDGE_CACHE_FRESH_MS,
+  EDGE_CACHE_STALE_MS,
+  isEdgeCacheableRequest,
+  readEdgeCache,
+  writeEdgeCache,
+} from '../src/lib/server/edgeCache.ts';
+import { resetConfigMemo, ServerStore } from '../src/lib/server/store.ts';
 
 let passed = 0;
 const runTests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -469,6 +478,174 @@ test('Band Auth adaptive transport resolves direct same-site vs proxy fallback a
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_auth_states'));
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_logout_jtis'));
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS band_feed_deliveries'));
+});
+
+// 12. Anonymous HTML Edge Cache & ServerStore.getConfig 30s micro-cache
+test('Anonymous HTML edge cache eligibility, key normalization, SWR read/write & ServerStore.getConfig micro-cache', async () => {
+  const mkReq = (pathAndQuery: string, init: RequestInit = {}) => {
+    const fullUrl = `https://niux.com${pathAndQuery}`;
+    return {
+      req: new Request(fullUrl, init),
+      url: new URL(fullUrl),
+    };
+  };
+
+  // Eligible public GET routes
+  for (const p of ['/', '/en', '/marketplace/', '/en/pricing?tab=geo', '/community/post-1', '/guides/geo']) {
+    const { req, url } = mkReq(p, { headers: { Cookie: 'niux_theme=dark; lang=en' } });
+    assert.equal(isEdgeCacheableRequest(req, url), true, `Expected ${p} to be cacheable`);
+  }
+
+  // Ineligible cookies, headers, query params, methods, and private routes
+  const disallowedCases: Array<[string, RequestInit, string]> = [
+    ['/', { headers: { Cookie: 'niux_session=abc' } }, 'niux_session cookie'],
+    ['/', { headers: { Cookie: 'foo=1; better-auth.session_token=xyz' } }, 'better-auth.session_token cookie'],
+    ['/', { headers: { Cookie: '__Secure-better-auth.session_token=xyz' } }, '__Secure-better-auth cookie'],
+    ['/', { headers: { Authorization: 'Bearer token123' } }, 'Authorization header'],
+    ['/', { headers: { 'X-NIUX-Preview-Session': 'preview' } }, 'X-NIUX-Preview-Session header'],
+    ['/', { headers: { 'X-NIUX-Edge-Revalidate': '1' } }, 'X-NIUX-Edge-Revalidate header'],
+    ['/?_niux_s=1', {}, '_niux_s query param'],
+    ['/?oauth_query=1', {}, 'oauth_query param'],
+    ['/?error=access_denied', {}, 'error param'],
+    ['/', { method: 'POST' }, 'POST method'],
+    ['/admin', {}, '/admin route'],
+    ['/admin/users', {}, '/admin subroute'],
+    ['/dashboard', {}, '/dashboard route'],
+    ['/login', {}, '/login route'],
+    ['/en/login', {}, '/en/login route'],
+    ['/api/domains', {}, '/api/domains route'],
+  ];
+  for (const [p, init, label] of disallowedCases) {
+    const { req, url } = mkReq(p, init);
+    assert.equal(isEdgeCacheableRequest(req, url), false, `Expected ${label} not to be cacheable`);
+  }
+
+  // buildEdgeCacheKey strips tracking params and sorts remaining params
+  const messy = mkReq('/marketplace?z=1&utm_source=x&fbclid=fb1&a=2&gclid=g1&ref=twitter&m=3');
+  const normalizedKey = buildEdgeCacheKey(messy.req, messy.url);
+  assert.equal(normalizedKey.method, 'GET');
+  assert.equal(normalizedKey.url, 'https://niux.com/marketplace?a=2&m=3&z=1');
+
+  // readEdgeCache / writeEdgeCache HIT & STALE window with mock Cache API
+  const origCaches = (globalThis as any).caches;
+  const cacheMap = new Map<string, Response>();
+  (globalThis as any).caches = {
+    default: {
+      async match(req: Request) {
+        const hit = cacheMap.get(req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req: Request, res: Response) {
+        cacheMap.set(req.url, res.clone());
+      },
+    },
+  };
+
+  try {
+    const target = mkReq('/pricing?utm_campaign=launch&plan=pro');
+    const htmlRes = new Response('<html><body>ok</body></html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
+    const t0 = 1_700_000_000_000;
+    await writeEdgeCache(target.req, target.url, htmlRes, t0);
+    assert.equal(cacheMap.size, 1);
+
+    // Non-200 or Set-Cookie responses must not be cached
+    await writeEdgeCache(
+      target.req,
+      target.url,
+      new Response('<html>set</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html', 'Set-Cookie': 'a=1' },
+      }),
+      t0 + 1000
+    );
+    const storedBefore = cacheMap.get('https://niux.com/pricing?plan=pro');
+    assert.equal(storedBefore?.headers.get('x-niux-cached-at'), String(t0));
+
+    const hitResult = await readEdgeCache(target.req, target.url, t0 + EDGE_CACHE_FRESH_MS - 1);
+    assert.ok(hitResult);
+    assert.equal(hitResult.state, 'HIT');
+    assert.equal(hitResult.response.headers.get('x-niux-edge-cache'), 'HIT');
+    assert.equal(hitResult.response.headers.get('x-niux-cached-at'), null);
+
+    const staleResult = await readEdgeCache(target.req, target.url, t0 + EDGE_CACHE_FRESH_MS + 1);
+    assert.ok(staleResult);
+    assert.equal(staleResult.state, 'STALE');
+    assert.equal(staleResult.response.headers.get('x-niux-edge-cache'), 'STALE');
+
+    const expiredResult = await readEdgeCache(target.req, target.url, t0 + EDGE_CACHE_STALE_MS);
+    assert.equal(expiredResult, null);
+  } finally {
+    if (origCaches === undefined) {
+      delete (globalThis as any).caches;
+    } else {
+      (globalThis as any).caches = origCaches;
+    }
+  }
+
+  // ServerStore.getConfig 30s micro-cache & saveConfig invalidation
+  resetConfigMemo();
+  let prepareCount = 0;
+  let storedSiteName = 'NIUX Initial';
+  const mockDb = {
+    prepare(sql: string) {
+      prepareCount += 1;
+      return {
+        bind(...args: any[]) {
+          return {
+            async run() {
+              if (sql.includes('INSERT INTO system_settings')) {
+                const parsed = JSON.parse(String(args[0]));
+                storedSiteName = parsed.branding.siteName;
+              }
+              return { results: [], success: true, meta: {} };
+            },
+            async first() {
+              return null;
+            },
+            async all() {
+              return { results: [], success: true, meta: {} };
+            },
+          };
+        },
+        async first() {
+          if (sql.includes('SELECT value FROM system_settings')) {
+            return { value: JSON.stringify({ branding: { siteName: storedSiteName } }) };
+          }
+          return null;
+        },
+      };
+    },
+  };
+  const mockEnv = { DB: mockDb as any } as CloudflareEnv;
+
+  try {
+    const cfg1 = await ServerStore.getConfig(mockEnv);
+    assert.equal(cfg1.branding.siteName, 'NIUX Initial');
+    assert.equal(prepareCount, 1);
+
+    // Mutating caller's returned object must not pollute memoized config
+    cfg1.branding.siteName = 'Mutated Locally';
+
+    const cfg2 = await ServerStore.getConfig(mockEnv);
+    assert.equal(cfg2.branding.siteName, 'NIUX Initial');
+    assert.equal(prepareCount, 1, 'Second getConfig within 30s should hit micro-cache without D1 prepare');
+
+    await ServerStore.saveConfig(mockEnv, { branding: { siteName: 'NIUX Updated' } }, 'tester');
+    const preparesAfterSave = prepareCount;
+
+    const cfg3 = await ServerStore.getConfig(mockEnv);
+    assert.equal(cfg3.branding.siteName, 'NIUX Updated');
+    assert.equal(
+      prepareCount,
+      preparesAfterSave + 1,
+      'getConfig after saveConfig should invalidate micro-cache and re-query D1'
+    );
+  } finally {
+    resetConfigMemo();
+  }
 });
 
 console.log('Running core domain, schema & security verification suite...');

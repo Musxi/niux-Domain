@@ -128,6 +128,13 @@ function mapDomainRow(r: any): DomainListing {
   };
 }
 
+let configMemo: { value: SystemConfig; at: number } | null = null;
+const CONFIG_MEMO_TTL_MS = 30_000;
+
+export function resetConfigMemo(): void {
+  configMemo = null;
+}
+
 export const ServerStore = {
   // --- Audit ---
   async logAudit(
@@ -182,14 +189,19 @@ export const ServerStore = {
   // --- System Config ---
   async getConfig(env: CloudflareEnv): Promise<SystemConfig> {
     if (env.DB) {
+      const now = Date.now();
+      if (configMemo && now - configMemo.at < CONFIG_MEMO_TTL_MS) {
+        return structuredClone(configMemo.value);
+      }
       try {
         const row = await env.DB.prepare("SELECT value FROM system_settings WHERE key = 'config'").first<{
           value: string;
         }>();
-        if (row?.value) {
-          return mergeSystemConfig({ ...JSON.parse(row.value), dataProvider: 'd1' });
-        }
-        return mergeSystemConfig({ dataProvider: 'd1' });
+        const resolved = row?.value
+          ? mergeSystemConfig({ ...JSON.parse(row.value), dataProvider: 'd1' })
+          : mergeSystemConfig({ dataProvider: 'd1' });
+        configMemo = { value: structuredClone(resolved), at: now };
+        return resolved;
       } catch {
         return mergeSystemConfig({ dataProvider: 'd1' });
       }
@@ -211,6 +223,7 @@ export const ServerStore = {
     } else {
       getMemoryStore().config = merged;
     }
+    configMemo = null;
 
     await this.logAudit(env, 'Update System Config', operator, 'info', 'Updated CMS / Plans / Security configuration');
     return merged;

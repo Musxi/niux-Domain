@@ -9,6 +9,7 @@ import {
   resolveAuthenticatedUser,
   ServerValidators,
 } from './lib/server/security';
+import { isEdgeCacheableRequest, readEdgeCache, writeEdgeCache } from './lib/server/edgeCache';
 import { ServerStore } from './lib/server/store';
 
 function resolvePublicOrigin(request: Request, url: URL, env: CloudflareEnv): string {
@@ -166,6 +167,42 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
   }
 
+  const scheduleBgTask = (promise: Promise<unknown>) => {
+    if (locals.runtime?.ctx?.waitUntil) {
+      locals.runtime.ctx.waitUntil(promise);
+    } else {
+      void promise;
+    }
+  };
+
+  // 2b. Anonymous public HTML Edge Cache (HIT / STALE SWR)
+  const cacheable = isEdgeCacheableRequest(request, url);
+  if (cacheable) {
+    const cached = await readEdgeCache(request, url);
+    if (cached) {
+      if (cached.state === 'STALE') {
+        locals.user = null;
+        const bgRefresh = (async () => {
+          try {
+            const fresh = await next();
+            const freshContentType = fresh.headers.get('content-type') || '';
+            if (
+              fresh.status === 200 &&
+              freshContentType.includes('text/html') &&
+              !fresh.headers.has('set-cookie')
+            ) {
+              await writeEdgeCache(request, url, fresh.clone());
+            }
+          } catch {
+            // ignore background revalidation errors
+          }
+        })();
+        scheduleBgTask(bgRefresh);
+      }
+      return cached.response;
+    }
+  }
+
   // 3. Resolve authenticated user (Bearer OIDC or signed HttpOnly session cookie)
   locals.user = await resolveAuthenticatedUser(request, env);
 
@@ -208,8 +245,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
   const contentType = wrapped.headers.get('content-type') || '';
   if (contentType.includes('text/html')) {
-    wrapped.headers.set('Cache-Control', 'private, no-store, max-age=0');
-    wrapped.headers.set('Vary', 'Cookie, Origin');
     if (isPreviewAuthAllowed(env) && locals.user && url.searchParams.has('_niux_s')) {
       try {
         const cookie = await createSessionCookieHeader(locals.user, env, request);
@@ -217,6 +252,16 @@ export const onRequest = defineMiddleware(async (context, next) => {
       } catch {
         // ignore cookie header issues
       }
+    }
+    if (cacheable && !locals.user && !wrapped.headers.has('set-cookie') && wrapped.status === 200) {
+      wrapped.headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+      wrapped.headers.set('Vary', 'Cookie, Origin');
+      wrapped.headers.set('X-NIUX-Edge-Cache', 'MISS');
+      scheduleBgTask(writeEdgeCache(request, url, wrapped.clone()));
+    } else {
+      wrapped.headers.set('Cache-Control', 'private, no-store, max-age=0');
+      wrapped.headers.set('Vary', 'Cookie, Origin');
+      wrapped.headers.set('X-NIUX-Edge-Cache', 'BYPASS');
     }
   }
   wrapped.headers.set('X-Content-Type-Options', 'nosniff');

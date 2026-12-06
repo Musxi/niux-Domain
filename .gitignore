@@ -26,3 +26,7 @@ dist-ssr
 # Cloudflare local state (contains account id, never commit)
 .wrangler/
 .env
+.astro/content-assets.mjs
+.astro/content-modules.mjs
+.agents/
+

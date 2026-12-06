@@ -330,6 +330,9 @@ const capIconMap: Record<string, string> = {
                   src={item.imageUrl}
                   alt={item.title}
                   loading="lazy"
+                  decoding="async"
+                  width="800"
+                  height="500"
                   class="h-full w-full object-cover"
                 />
               ) : (
