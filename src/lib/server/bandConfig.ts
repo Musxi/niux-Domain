@@ -4,6 +4,8 @@ import type {
   BandAuthTransportMode,
   BandFeedPublicConfig,
 } from '../../types';
+import { decryptSecret, encryptSecret } from './crypto';
+import { isPreviewAuthAllowed, ServerValidators } from './security';
 
 export interface StoredBandAuthSettings {
   issuer: string;
@@ -79,12 +81,63 @@ export function maskSecret(secret: string): string {
   return `${s.slice(0, 4)}••••${s.slice(-4)}`;
 }
 
-export function normalizeOriginUrl(raw: string): string {
+function isBlockedIpv6Literal(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!host.includes(':')) return false;
+  if (host === '::' || host === '::1' || host === '0:0:0:0:0:0:0:0' || host === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+  const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped && !ServerValidators.isValidIP(mapped[1])) {
+    return true;
+  }
+  const firstHextet = host.split(':')[0] || '';
+  if (/^fe[89ab][0-9a-f]?$/i.test(firstHextet)) return true; // link-local fe80::/10
+  if (/^f[cd][0-9a-f]{2}$/i.test(firstHextet)) return true; // ULA fc00::/7
+  if (/^ff[0-9a-f]{2}$/i.test(firstHextet)) return true; // multicast ff00::/8
+  if (typeof (ServerValidators as any).isValidIPv6 === 'function') {
+    return !(ServerValidators as any).isValidIPv6(host);
+  }
+  return false;
+}
+
+function isSafeOriginHost(hostname: string, env?: CloudflareEnv): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+
+  const isLoopbackName = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (isLoopbackName) {
+    return Boolean(env && isPreviewAuthAllowed(env));
+  }
+
+  if (
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^(?:\d+|0x[0-9a-f]+)$/i.test(host)
+  ) {
+    return false;
+  }
+
+  if (host.includes(':')) {
+    return !isBlockedIpv6Literal(host);
+  }
+
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return ServerValidators.isValidIP(host);
+  }
+
+  return host.includes('.');
+}
+
+export function normalizeOriginUrl(raw: string, env?: CloudflareEnv): string {
   const clean = raw.trim().replace(/\/+$/, '');
   if (!clean) return '';
+  if (!ServerValidators.isSafeHttpUrl(clean)) return '';
   try {
     const u = new URL(clean);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (u.username || u.password) return '';
+    if (!isSafeOriginHost(u.hostname, env)) return '';
     return clean;
   } catch {
     return '';
@@ -120,16 +173,28 @@ function normalizeTransportMode(raw: unknown): BandAuthTransportMode {
   return 'auto';
 }
 
+async function safeDecryptStoredSecret(stored: string | undefined, env: CloudflareEnv): Promise<string> {
+  if (!stored) return '';
+  try {
+    return await decryptSecret(stored, env);
+  } catch (err) {
+    console.warn('Failed to decrypt stored secret:', err);
+    return '';
+  }
+}
+
 export async function getBandAuthSettings(
   env: CloudflareEnv,
   fallbackOrigin = 'https://niux.com'
 ): Promise<StoredBandAuthSettings> {
   const saved = await readSettingJson<StoredBandAuthSettings>(env, KEY_BAND_AUTH);
-  const issuer = normalizeOriginUrl(saved?.issuer || env.BAND_AUTH_ISSUER || '');
+  const issuer = normalizeOriginUrl(saved?.issuer || env.BAND_AUTH_ISSUER || '', env);
   const clientId = (saved?.clientId || env.BAND_AUTH_CLIENT_ID || '').trim();
-  const clientSecret = (saved?.clientSecret || env.BAND_AUTH_CLIENT_SECRET || '').trim();
+  const decryptedSavedSecret = await safeDecryptStoredSecret(saved?.clientSecret?.trim(), env);
+  const clientSecret = (decryptedSavedSecret || env.BAND_AUTH_CLIENT_SECRET || '').trim();
   const canonicalOrigin = normalizeOriginUrl(
-    saved?.canonicalOrigin || env.BAND_AUTH_CANONICAL_ORIGIN || env.SITE_URL || fallbackOrigin
+    saved?.canonicalOrigin || env.BAND_AUTH_CANONICAL_ORIGIN || env.SITE_URL || fallbackOrigin,
+    env
   );
   const adminSubs = (saved?.adminSubs ?? env.BAND_AUTH_ADMIN_SUBS ?? '').trim();
   const rawMode = saved?.loginMode || env.BAND_AUTH_LOGIN_MODE || 'headless';
@@ -152,25 +217,57 @@ export async function saveBandAuthSettings(
   patch: Partial<StoredBandAuthSettings>,
   fallbackOrigin = 'https://niux.com'
 ): Promise<StoredBandAuthSettings> {
+  const rawSaved = await readSettingJson<StoredBandAuthSettings>(env, KEY_BAND_AUTH);
   const current = await getBandAuthSettings(env, fallbackOrigin);
-  const next: StoredBandAuthSettings = {
-    issuer: patch.issuer !== undefined ? normalizeOriginUrl(patch.issuer) : current.issuer,
+
+  let nextIssuer = rawSaved?.issuer !== undefined ? normalizeOriginUrl(rawSaved.issuer, env) : current.issuer;
+  if (patch.issuer !== undefined) {
+    const trimmedIssuer = patch.issuer.trim();
+    if (trimmedIssuer === '') {
+      nextIssuer = '';
+    } else {
+      const normalized = normalizeOriginUrl(trimmedIssuer, env);
+      if (!normalized) {
+        throw new Error('Invalid or unsafe Band Auth Issuer URL (private/loopback addresses are blocked).');
+      }
+      nextIssuer = normalized;
+    }
+  }
+
+  let nextCanonicalOrigin =
+    rawSaved?.canonicalOrigin !== undefined
+      ? normalizeOriginUrl(rawSaved.canonicalOrigin, env)
+      : current.canonicalOrigin;
+  if (patch.canonicalOrigin !== undefined) {
+    const trimmedOrigin = patch.canonicalOrigin.trim();
+    if (trimmedOrigin === '') {
+      nextCanonicalOrigin = '';
+    } else {
+      const normalized = normalizeOriginUrl(trimmedOrigin, env);
+      if (!normalized) {
+        throw new Error('Invalid or unsafe Canonical Origin URL (private/loopback addresses are blocked).');
+      }
+      nextCanonicalOrigin = normalized;
+    }
+  }
+
+  const nextClientSecret =
+    patch.clientSecret !== undefined && patch.clientSecret.trim() !== ''
+      ? await encryptSecret(patch.clientSecret.trim(), env)
+      : (rawSaved?.clientSecret || '').trim();
+
+  const nextToStore: StoredBandAuthSettings = {
+    issuer: nextIssuer,
     clientId: patch.clientId !== undefined ? patch.clientId.trim() : current.clientId,
-    clientSecret:
-      patch.clientSecret !== undefined && patch.clientSecret.trim() !== ''
-        ? patch.clientSecret.trim()
-        : current.clientSecret,
-    canonicalOrigin:
-      patch.canonicalOrigin !== undefined
-        ? normalizeOriginUrl(patch.canonicalOrigin)
-        : current.canonicalOrigin,
+    clientSecret: nextClientSecret,
+    canonicalOrigin: nextCanonicalOrigin,
     adminSubs: patch.adminSubs !== undefined ? patch.adminSubs.trim() : current.adminSubs,
     loginMode: patch.loginMode === 'oidc' ? 'oidc' : patch.loginMode === 'headless' ? 'headless' : current.loginMode,
     transportMode:
       patch.transportMode !== undefined ? normalizeTransportMode(patch.transportMode) : current.transportMode,
   };
-  await writeSettingJson(env, KEY_BAND_AUTH, next);
-  return next;
+  await writeSettingJson(env, KEY_BAND_AUTH, nextToStore);
+  return getBandAuthSettings(env, fallbackOrigin);
 }
 
 export function toPublicBandAuthConfig(s: StoredBandAuthSettings): BandAuthPublicConfig {
@@ -207,10 +304,12 @@ export function toPublicBandAuthConfig(s: StoredBandAuthSettings): BandAuthPubli
 
 export async function getBandFeedSettings(env: CloudflareEnv): Promise<StoredBandFeedSettings> {
   const saved = await readSettingJson<StoredBandFeedSettings>(env, KEY_BAND_FEED);
-  const baseUrl = normalizeOriginUrl(saved?.baseUrl || env.BAND_FEED_BASE_URL || 'https://feed.api.band');
+  const baseUrl = normalizeOriginUrl(saved?.baseUrl || env.BAND_FEED_BASE_URL || 'https://feed.api.band', env);
   const siteId = (saved?.siteId || env.BAND_FEED_SITE_ID || 'niux.com').trim();
-  const token = (saved?.token || env.BAND_FEED_TOKEN || '').trim();
-  const webhookSecret = (saved?.webhookSecret || env.BAND_FEED_WEBHOOK_SECRET || '').trim();
+  const decryptedToken = await safeDecryptStoredSecret(saved?.token?.trim(), env);
+  const decryptedWebhook = await safeDecryptStoredSecret(saved?.webhookSecret?.trim(), env);
+  const token = (decryptedToken || env.BAND_FEED_TOKEN || '').trim();
+  const webhookSecret = (decryptedWebhook || env.BAND_FEED_WEBHOOK_SECRET || '').trim();
   const aiEnabled = typeof saved?.aiEnabled === 'boolean' ? saved.aiEnabled : true;
 
   return {
@@ -226,19 +325,41 @@ export async function saveBandFeedSettings(
   env: CloudflareEnv,
   patch: Partial<StoredBandFeedSettings>
 ): Promise<StoredBandFeedSettings> {
+  const rawSaved = await readSettingJson<StoredBandFeedSettings>(env, KEY_BAND_FEED);
   const current = await getBandFeedSettings(env);
-  const next: StoredBandFeedSettings = {
-    baseUrl: patch.baseUrl !== undefined ? normalizeOriginUrl(patch.baseUrl) : current.baseUrl,
+
+  let nextBaseUrl = rawSaved?.baseUrl !== undefined ? normalizeOriginUrl(rawSaved.baseUrl, env) : current.baseUrl;
+  if (patch.baseUrl !== undefined) {
+    const trimmedBaseUrl = patch.baseUrl.trim();
+    if (trimmedBaseUrl === '') {
+      nextBaseUrl = '';
+    } else {
+      const normalized = normalizeOriginUrl(trimmedBaseUrl, env);
+      if (!normalized) {
+        throw new Error('Invalid or unsafe Band Feed Base URL (private/loopback addresses are blocked).');
+      }
+      nextBaseUrl = normalized;
+    }
+  }
+
+  const nextToken =
+    patch.token !== undefined && patch.token.trim() !== ''
+      ? await encryptSecret(patch.token.trim(), env)
+      : (rawSaved?.token || '').trim();
+  const nextWebhookSecret =
+    patch.webhookSecret !== undefined && patch.webhookSecret.trim() !== ''
+      ? await encryptSecret(patch.webhookSecret.trim(), env)
+      : (rawSaved?.webhookSecret || '').trim();
+
+  const nextToStore: StoredBandFeedSettings = {
+    baseUrl: nextBaseUrl,
     siteId: patch.siteId !== undefined ? patch.siteId.trim() : current.siteId,
-    token: patch.token !== undefined && patch.token.trim() !== '' ? patch.token.trim() : current.token,
-    webhookSecret:
-      patch.webhookSecret !== undefined && patch.webhookSecret.trim() !== ''
-        ? patch.webhookSecret.trim()
-        : current.webhookSecret,
+    token: nextToken,
+    webhookSecret: nextWebhookSecret,
     aiEnabled: typeof patch.aiEnabled === 'boolean' ? patch.aiEnabled : current.aiEnabled,
   };
-  await writeSettingJson(env, KEY_BAND_FEED, next);
-  return next;
+  await writeSettingJson(env, KEY_BAND_FEED, nextToStore);
+  return getBandFeedSettings(env);
 }
 
 export function toPublicBandFeedConfig(

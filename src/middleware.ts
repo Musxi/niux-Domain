@@ -9,8 +9,43 @@ import {
   resolveAuthenticatedUser,
   ServerValidators,
 } from './lib/server/security';
-import { isEdgeCacheableRequest, readEdgeCache, writeEdgeCache } from './lib/server/edgeCache';
+import {
+  buildEdgeCacheKey,
+  isEdgeCacheableRequest,
+  readEdgeCache,
+  releaseRevalidationLock,
+  tryAcquireRevalidationLock,
+  writeEdgeCache,
+} from './lib/server/edgeCache';
 import { ServerStore } from './lib/server/store';
+
+const LAST_ACTIVE_DEDUPE_MS = 24 * 60 * 60 * 1000;
+const MAX_LAST_ACTIVE_CACHE_SIZE = 2000;
+const lastActiveRecordedAt = new Map<string, number>();
+
+function shouldTouchLastActive(userId: string, nowMs = Date.now()): boolean {
+  const prev = lastActiveRecordedAt.get(userId);
+  if (prev && nowMs - prev < LAST_ACTIVE_DEDUPE_MS) {
+    return false;
+  }
+  if (!lastActiveRecordedAt.has(userId) && lastActiveRecordedAt.size >= MAX_LAST_ACTIVE_CACHE_SIZE) {
+    const oldest = lastActiveRecordedAt.keys().next().value;
+    if (oldest !== undefined) lastActiveRecordedAt.delete(oldest);
+  }
+  lastActiveRecordedAt.set(userId, nowMs);
+  return true;
+}
+
+async function touchUserLastActive(env: CloudflareEnv, userId: string): Promise<void> {
+  if (!env.DB || !userId) return;
+  try {
+    await env.DB.prepare('UPDATE users SET last_active_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .bind(userId)
+      .run();
+  } catch {
+    // Gracefully ignore when last_active_at column is not yet migrated or mock DB is used
+  }
+}
 
 function resolvePublicOrigin(request: Request, url: URL, env: CloudflareEnv): string {
   if (env.SITE_URL?.trim()) {
@@ -176,35 +211,53 @@ export const onRequest = defineMiddleware(async (context, next) => {
   };
 
   // 2b. Anonymous public HTML Edge Cache (HIT / STALE SWR)
-  const cacheable = isEdgeCacheableRequest(request, url);
+  const isV1ApiRoute = url.pathname.startsWith('/api/v1/');
+  const cacheable = !isV1ApiRoute && isEdgeCacheableRequest(request, url);
   if (cacheable) {
     const cached = await readEdgeCache(request, url);
     if (cached) {
       if (cached.state === 'STALE') {
         locals.user = null;
-        const bgRefresh = (async () => {
-          try {
-            const fresh = await next();
-            const freshContentType = fresh.headers.get('content-type') || '';
-            if (
-              fresh.status === 200 &&
-              freshContentType.includes('text/html') &&
-              !fresh.headers.has('set-cookie')
-            ) {
-              await writeEdgeCache(request, url, fresh.clone());
+        const lockKey = buildEdgeCacheKey(request, url).url;
+        if (tryAcquireRevalidationLock(lockKey)) {
+          const bgRefresh = (async () => {
+            try {
+              const fresh = await next();
+              const freshContentType = fresh.headers.get('content-type') || '';
+              if (
+                fresh.status === 200 &&
+                freshContentType.includes('text/html') &&
+                !fresh.headers.has('set-cookie')
+              ) {
+                await writeEdgeCache(request, url, fresh.clone());
+              }
+            } catch {
+              // ignore background revalidation errors
+            } finally {
+              releaseRevalidationLock(lockKey);
             }
-          } catch {
-            // ignore background revalidation errors
-          }
-        })();
-        scheduleBgTask(bgRefresh);
+          })();
+          scheduleBgTask(bgRefresh);
+        }
       }
       return cached.response;
     }
   }
 
   // 3. Resolve authenticated user (Bearer OIDC or signed HttpOnly session cookie)
-  locals.user = await resolveAuthenticatedUser(request, env);
+  locals.user = isV1ApiRoute ? null : await resolveAuthenticatedUser(request, env);
+
+  // 3a. Non-blocking 24h-deduped user last_active_at tracking for auto_active domain lifecycle
+  if (
+    locals.user?.id &&
+    env.DB &&
+    !isV1ApiRoute &&
+    !url.pathname.startsWith('/_astro/') &&
+    !url.pathname.startsWith('/images/') &&
+    shouldTouchLastActive(locals.user.id)
+  ) {
+    scheduleBgTask(touchUserLastActive(env, locals.user.id));
+  }
 
   // 3b. Centralized Admin SSR route guard (prevents unauthorized admin sub-pages from querying D1)
   if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
@@ -244,7 +297,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
     wrapped.headers.set('Vary', 'Origin');
   }
   const contentType = wrapped.headers.get('content-type') || '';
-  if (contentType.includes('text/html')) {
+  if (isV1ApiRoute) {
+    if (!wrapped.headers.has('Cache-Control')) {
+      wrapped.headers.set('Cache-Control', 'no-store');
+    }
+  } else if (contentType.includes('text/html')) {
     if (isPreviewAuthAllowed(env) && locals.user && url.searchParams.has('_niux_s')) {
       try {
         const cookie = await createSessionCookieHeader(locals.user, env, request);

@@ -136,14 +136,20 @@ const { bandAuth, bandFeed } = Astro.props;
       </div>
 
       <div class="space-y-1.5 md:col-span-2">
-        <label for="ba-admin-subs" class="block text-xs font-medium text-text-main">
-          管理员 Sub 白名单（逗号分隔，当前 {bandAuth.adminSubsCount} 项）
-        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label for="ba-admin-subs" class="block text-xs font-medium text-text-main">
+            管理员 Sub 白名单（逗号分隔，当前 <span id="ba-admin-subs-count">{bandAuth.adminSubsCount}</span> 项）
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-text-muted cursor-pointer select-none">
+            <input id="ba-clear-admin-subs" type="checkbox" class="rounded border-border" />
+            <span>保存时清空现有白名单</span>
+          </label>
+        </div>
         <input
           id="ba-admin-subs"
           type="text"
           value=""
-          placeholder="sub_xxx,sub_yyy（留空保持当前，输入新值覆盖）"
+          placeholder="sub_xxx,sub_yyy（留空保持当前，输入新值覆盖，或勾选右侧「保存时清空」）"
           class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
         />
       </div>
@@ -342,6 +348,15 @@ const { bandAuth, bandFeed } = Astro.props;
   const checkAuthBtn = document.getElementById('band-auth-check-btn') as HTMLButtonElement | null;
   const authOut = document.getElementById('band-auth-check-output');
   const transportBadge = document.getElementById('band-auth-transport-badge');
+  const adminSubsInput = document.getElementById('ba-admin-subs') as HTMLInputElement | null;
+  const clearAdminSubsCheckbox = document.getElementById('ba-clear-admin-subs') as HTMLInputElement | null;
+  const adminSubsCountEl = document.getElementById('ba-admin-subs-count');
+
+  adminSubsInput?.addEventListener('input', () => {
+    if (adminSubsInput.value.trim() && clearAdminSubsCheckbox) {
+      clearAdminSubsCheckbox.checked = false;
+    }
+  });
 
   saveAuthBtn?.addEventListener('click', async () => {
     hideInlineAlert('band-auth-alert');
@@ -357,18 +372,34 @@ const { bandAuth, bandFeed } = Astro.props;
       };
       const secret = (document.getElementById('ba-client-secret') as HTMLInputElement).value.trim();
       if (secret) payload.clientSecret = secret;
-      const adminSubs = (document.getElementById('ba-admin-subs') as HTMLInputElement).value.trim();
-      if (adminSubs) payload.adminSubs = adminSubs;
+      const adminSubs = (adminSubsInput?.value || '').trim();
+      if (adminSubs) {
+        payload.adminSubs = adminSubs;
+      } else if (clearAdminSubsCheckbox?.checked) {
+        payload.adminSubs = '';
+      }
 
-      const resp = await apiFetch<{ bandAuth?: { effectiveTransport?: string } }>('/api/admin/band-integrations', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const resp = await apiFetch<{ bandAuth?: { effectiveTransport?: string; adminSubsCount?: number } }>(
+        '/api/admin/band-integrations',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
       if (transportBadge && resp?.bandAuth?.effectiveTransport) {
         transportBadge.textContent =
           resp.bandAuth.effectiveTransport === 'direct'
             ? '当前生效：同根域直连'
             : '当前生效：同域反代 (/api/auth/band)';
+      }
+      if (adminSubsCountEl && typeof resp?.bandAuth?.adminSubsCount === 'number') {
+        adminSubsCountEl.textContent = String(resp.bandAuth.adminSubsCount);
+      }
+      if (adminSubsInput && (adminSubs || clearAdminSubsCheckbox?.checked)) {
+        adminSubsInput.value = '';
+      }
+      if (clearAdminSubsCheckbox) {
+        clearAdminSubsCheckbox.checked = false;
       }
       showToast('Band Auth 配置已保存', 'success');
     } catch (err: any) {

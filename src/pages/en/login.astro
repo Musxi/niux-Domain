@@ -15,8 +15,16 @@ const redirectParam = url.searchParams.get('redirect') || '/dashboard';
 const redirectTo = redirectParam.startsWith('/') && !redirectParam.startsWith('//') ? redirectParam : '/dashboard';
 const initialError = url.searchParams.get('error') || '';
 
+Astro.cookies.set('niux_auth_lang', 'en', {
+  path: '/',
+  maxAge: 600,
+  sameSite: 'lax',
+});
+
 if (bandAuth.configured && !Astro.locals.user && !oauthQuery && !initialError && url.searchParams.get('local') !== '1') {
-  return Astro.redirect(`/api/auth/oidc/login?redirect=${encodeURIComponent(redirectTo)}`, 302);
+  const res = Astro.redirect(`/api/auth/oidc/login?redirect=${encodeURIComponent(redirectTo)}`, 302);
+  res.headers.append('Set-Cookie', 'niux_auth_lang=en; Path=/; Max-Age=600; SameSite=Lax');
+  return res;
 }
 ---
 

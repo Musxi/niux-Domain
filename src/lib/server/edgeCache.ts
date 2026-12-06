@@ -32,7 +32,34 @@ const ALLOWED_PATH_PREFIXES = [
   '/en/suffix',
   '/domain',
   '/en/domain',
+  '/report',
+  '/en/report',
 ];
+
+const MAX_IN_FLIGHT_REVALIDATIONS = 500;
+const REVALIDATION_LOCK_TTL_MS = 30_000;
+const inFlightRevalidations = new Map<string, number>();
+
+export function tryAcquireRevalidationLock(cacheKeyUrl: string, nowMs = Date.now()): boolean {
+  for (const [key, acquiredAt] of inFlightRevalidations) {
+    if (nowMs - acquiredAt >= REVALIDATION_LOCK_TTL_MS) {
+      inFlightRevalidations.delete(key);
+    }
+  }
+  if (inFlightRevalidations.has(cacheKeyUrl)) {
+    return false;
+  }
+  if (inFlightRevalidations.size >= MAX_IN_FLIGHT_REVALIDATIONS) {
+    const oldest = inFlightRevalidations.keys().next().value;
+    if (oldest !== undefined) inFlightRevalidations.delete(oldest);
+  }
+  inFlightRevalidations.set(cacheKeyUrl, nowMs);
+  return true;
+}
+
+export function releaseRevalidationLock(cacheKeyUrl: string): void {
+  inFlightRevalidations.delete(cacheKeyUrl);
+}
 
 const TRACKING_QUERY_PARAMS = new Set(['fbclid', 'gclid', 'msclkid', 'ref']);
 const SENSITIVE_COOKIE_NAME_RE = /session|auth|token/i;

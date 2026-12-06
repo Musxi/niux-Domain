@@ -1,6 +1,7 @@
 import { Validators as BaseValidators } from '../../utils/validators';
 import type { Role, SystemConfig, User, UserPlan } from '../../types';
 import { resolveBetterAuthUser } from './auth';
+import { isBandUserSessionRevoked } from './bandAuth';
 
 const SESSION_COOKIE_NAME = 'niux_session';
 
@@ -24,10 +25,7 @@ function getSessionSecret(env: CloudflareEnv): string {
 }
 
 export function isPreviewAuthAllowed(env: CloudflareEnv): boolean {
-  if (env.ALLOW_DEV_MOCK_AUTH === 'true') return true;
-  if (env.ALLOW_DEV_MOCK_AUTH === 'false' && Boolean(env.DB)) return false;
-  // When running in local/sandbox preview without remote Cloudflare D1 bound
-  return !env.DB;
+  return env?.ALLOW_DEV_MOCK_AUTH === 'true';
 }
 
 export const ServerValidators = {
@@ -44,6 +42,10 @@ export const ServerValidators = {
         return BaseValidators.isValidIP(clean)
           ? { valid: true }
           : { valid: false, reason: 'A record must be a valid public IPv4 address (private/loopback IPs blocked).' };
+      case 'AAAA':
+        return typeof (BaseValidators as any).isValidIPv6 === 'function' && (BaseValidators as any).isValidIPv6(clean)
+          ? { valid: true }
+          : { valid: false, reason: 'AAAA record must be a valid public IPv6 address (private/loopback/link-local IPs blocked).' };
       case 'CNAME':
       case 'NS':
         return BaseValidators.isValidHostname(clean)
@@ -261,16 +263,17 @@ export async function createSignedSessionToken(
   env: CloudflareEnv,
   ttlSeconds = 60 * 60 * 24 * 7
 ): Promise<string> {
-  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const encoded = toBase64Url(JSON.stringify({ user, exp }));
+  const iat = Math.floor(Date.now() / 1000);
+  const exp = iat + ttlSeconds;
+  const encoded = toBase64Url(JSON.stringify({ user, iat, exp }));
   const sig = await hmacSign(encoded, getSessionSecret(env));
   return `${encoded}.${sig}`;
 }
 
-export async function verifySignedSessionToken(
+async function verifySignedSessionTokenWithClaims(
   rawToken: string | undefined | null,
   env: CloudflareEnv
-): Promise<User | null> {
+): Promise<{ user: User; iat?: number; exp: number } | null> {
   if (!rawToken || !rawToken.includes('.')) return null;
   const [encoded, sig] = rawToken.split('.');
   if (!encoded || !sig) return null;
@@ -278,14 +281,26 @@ export async function verifySignedSessionToken(
   try {
     const valid = await hmacVerify(encoded, sig, getSessionSecret(env));
     if (!valid) return null;
-    const parsed = JSON.parse(fromBase64Url(encoded)) as { user?: User; exp?: number };
+    const parsed = JSON.parse(fromBase64Url(encoded)) as { user?: User; iat?: number; exp?: number };
     if (!parsed?.user?.id || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
-    return parsed.user;
+    return {
+      user: parsed.user,
+      iat: typeof parsed.iat === 'number' ? parsed.iat : undefined,
+      exp: parsed.exp,
+    };
   } catch {
     return null;
   }
+}
+
+export async function verifySignedSessionToken(
+  rawToken: string | undefined | null,
+  env: CloudflareEnv
+): Promise<User | null> {
+  const verified = await verifySignedSessionTokenWithClaims(rawToken, env);
+  return verified ? verified.user : null;
 }
 
 export async function createSessionCookieHeader(
@@ -331,6 +346,19 @@ function parseCookieMap(cookieHeader: string | null): Record<string, string> {
   return map;
 }
 
+async function resolveAndCheckSignedSession(
+  rawToken: string | undefined | null,
+  env: CloudflareEnv
+): Promise<User | null> {
+  const verified = await verifySignedSessionTokenWithClaims(rawToken, env);
+  if (!verified) return null;
+  if (verified.user.id.startsWith('band_')) {
+    const revoked = await isBandUserSessionRevoked(env, verified.user.id, verified.iat);
+    if (revoked) return null;
+  }
+  return verified.user;
+}
+
 export async function resolveAuthenticatedUser(request: Request, env: CloudflareEnv): Promise<User | null> {
   // 0. Check preview-only signed token via dedicated header OR query param (immune to proxy header stripping & iframe cookie blocking)
   if (isPreviewAuthAllowed(env)) {
@@ -339,9 +367,7 @@ export async function resolveAuthenticatedUser(request: Request, env: Cloudflare
       const raw = previewHeader.startsWith('niux_sess_')
         ? previewHeader.slice('niux_sess_'.length)
         : previewHeader;
-      const verified = await verifySignedSessionToken(raw, env);
-      if (verified) return verified;
-      return null;
+      return resolveAndCheckSignedSession(raw, env);
     }
 
     try {
@@ -350,9 +376,7 @@ export async function resolveAuthenticatedUser(request: Request, env: Cloudflare
         const raw = previewQuery.startsWith('niux_sess_')
           ? previewQuery.slice('niux_sess_'.length)
           : previewQuery;
-        const verified = await verifySignedSessionToken(raw, env);
-        if (verified) return verified;
-        return null;
+        return resolveAndCheckSignedSession(raw, env);
       }
     } catch {
       // ignore invalid URL
@@ -365,9 +389,7 @@ export async function resolveAuthenticatedUser(request: Request, env: Cloudflare
     const token = authHeader.slice(7).trim();
     if (token) {
       if (isPreviewAuthAllowed(env) && token.startsWith('niux_sess_')) {
-        const verified = await verifySignedSessionToken(token.slice('niux_sess_'.length), env);
-        if (verified) return verified;
-        return null;
+        return resolveAndCheckSignedSession(token.slice('niux_sess_'.length), env);
       }
 
       if (isPreviewAuthAllowed(env) && token.startsWith('mock_token_dev_')) {
@@ -389,7 +411,7 @@ export async function resolveAuthenticatedUser(request: Request, env: Cloudflare
 
   // 3. Check signed HttpOnly NIUX session cookie (local/preview & bridged sessions)
   const cookies = parseCookieMap(request.headers.get('Cookie'));
-  return verifySignedSessionToken(cookies[SESSION_COOKIE_NAME], env);
+  return resolveAndCheckSignedSession(cookies[SESSION_COOKIE_NAME], env);
 }
 
 export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
@@ -457,7 +479,7 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
   }
 
   if (raw.plans && typeof raw.plans === 'object') {
-    const allowedRecTypes = ['REDIRECT', 'A', 'CNAME', 'MX', 'TXT', 'NS'];
+    const allowedRecTypes = ['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'];
     const sanitizePlan = (
       p: any,
       fallbackUsd: number,
@@ -475,7 +497,7 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
         Number.isFinite(Number(p?.priceCny)) && Number(p.priceCny) >= 0
           ? Number(p.priceCny)
           : fallbackCny;
-      return {
+      const plan: Record<string, any> = {
         maxDomainsPerUser: Number.isInteger(Number(p?.maxDomainsPerUser)) ? Number(p.maxDomainsPerUser) : 1,
         allowedRecordTypes: Array.isArray(p?.allowedRecordTypes)
           ? p.allowedRecordTypes.filter((t: string) => allowedRecTypes.includes(t))
@@ -490,19 +512,36 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
         currency: typeof p?.currency === 'string' && p.currency.trim() ? p.currency.trim().slice(0, 8) : 'USD',
         billingPeriodZh: typeof p?.billingPeriodZh === 'string' ? p.billingPeriodZh.slice(0, 24) : fallbackPeriodZh,
         billingPeriodEn: typeof p?.billingPeriodEn === 'string' ? p.billingPeriodEn.slice(0, 24) : fallbackPeriodEn,
-        displayNameZh: typeof p?.displayNameZh === 'string' ? p.displayNameZh.slice(0, 40) : undefined,
-        displayNameEn: typeof p?.displayNameEn === 'string' ? p.displayNameEn.slice(0, 40) : undefined,
-        descriptionZh: typeof p?.descriptionZh === 'string' ? p.descriptionZh.slice(0, 140) : undefined,
-        descriptionEn: typeof p?.descriptionEn === 'string' ? p.descriptionEn.slice(0, 140) : undefined,
-        badgeZh: typeof p?.badgeZh === 'string' ? p.badgeZh.slice(0, 24) : undefined,
-        badgeEn: typeof p?.badgeEn === 'string' ? p.badgeEn.slice(0, 24) : undefined,
       };
+      if (typeof p?.displayNameZh === 'string') plan.displayNameZh = p.displayNameZh.slice(0, 40);
+      if (typeof p?.displayNameEn === 'string') plan.displayNameEn = p.displayNameEn.slice(0, 40);
+      if (typeof p?.descriptionZh === 'string') plan.descriptionZh = p.descriptionZh.slice(0, 140);
+      if (typeof p?.descriptionEn === 'string') plan.descriptionEn = p.descriptionEn.slice(0, 140);
+      if (typeof p?.badgeZh === 'string') plan.badgeZh = p.badgeZh.slice(0, 24);
+      if (typeof p?.badgeEn === 'string') plan.badgeEn = p.badgeEn.slice(0, 24);
+      if (p?.apiEnabled !== undefined) plan.apiEnabled = Boolean(p.apiEnabled);
+      if (p?.allowAcmeTxt !== undefined) plan.allowAcmeTxt = Boolean(p.allowAcmeTxt);
+      if (p?.apiDailyWriteLimit !== undefined) {
+        const limitNum = Number(p.apiDailyWriteLimit);
+        if (Number.isFinite(limitNum)) {
+          plan.apiDailyWriteLimit = Math.max(0, Math.min(100000, Math.round(limitNum)));
+        }
+      }
+      return plan;
     };
-    sanitized.plans = {
-      free: sanitizePlan(raw.plans.free, 0, 0, '/ 永久免费', '/ forever'),
-      pro: sanitizePlan(raw.plans.pro, 9, 39, '/ 月', '/ month'),
-      enterprise: sanitizePlan(raw.plans.enterprise, 39, 199, '/ 月', '/ month'),
-    };
+    const plansObj: Record<string, any> = {};
+    if (raw.plans.free && typeof raw.plans.free === 'object') {
+      plansObj.free = sanitizePlan(raw.plans.free, 0, 0, '/ 永久免费', '/ forever');
+    }
+    if (raw.plans.pro && typeof raw.plans.pro === 'object') {
+      plansObj.pro = sanitizePlan(raw.plans.pro, 9, 39, '/ 月', '/ month');
+    }
+    if (raw.plans.enterprise && typeof raw.plans.enterprise === 'object') {
+      plansObj.enterprise = sanitizePlan(raw.plans.enterprise, 39, 199, '/ 月', '/ month');
+    }
+    if (Object.keys(plansObj).length > 0) {
+      sanitized.plans = plansObj;
+    }
   }
 
   if (raw.content && typeof raw.content === 'object') {
@@ -592,6 +631,10 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
   }
 
   if (raw.security && typeof raw.security === 'object') {
+    const clampInt = (v: unknown, min: number, max: number, fallback: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+    };
     const sanitizeList = (arr: any, maxItems: number, maxLen: number) =>
       Array.isArray(arr)
         ? Array.from(
@@ -604,7 +647,7 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
           ).slice(0, maxItems)
         : [];
 
-    sanitized.security = {
+    const sec: Record<string, any> = {
       registrationApprovalMode: raw.security.registrationApprovalMode === 'manual' ? 'manual' : 'auto',
       reservedPrefixes: sanitizeList(raw.security.reservedPrefixes, 300, 63).filter((label) =>
         /^[a-z0-9-]+$/.test(label)
@@ -620,6 +663,37 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
             : '',
       },
     };
+
+    if (raw.security.lifecycle && typeof raw.security.lifecycle === 'object') {
+      const lc = raw.security.lifecycle;
+      const expiryMode =
+        lc.expiryMode === 'auto_active' || lc.expiryMode === 'never_expire' ? lc.expiryMode : 'manual_renew';
+      sec.lifecycle = {
+        expiryMode,
+        freeDefaultDays: clampInt(lc.freeDefaultDays, 1, 3650, 180),
+        paidDefaultDays: clampInt(lc.paidDefaultDays, 1, 3650, 365),
+        renewWindowDays: clampInt(lc.renewWindowDays, 1, 365, 30),
+        graceDays: clampInt(lc.graceDays, 0, 365, 14),
+      };
+    }
+
+    if (raw.security.contentSafety && typeof raw.security.contentSafety === 'object') {
+      const cs = raw.security.contentSafety;
+      const dohPrecheckMode =
+        cs.dohPrecheckMode === 'security' || cs.dohPrecheckMode === 'off' ? cs.dohPrecheckMode : 'family';
+      sec.contentSafety = {
+        dohPrecheckMode,
+        criticalRiskThreshold: clampInt(cs.criticalRiskThreshold, 50, 100, 85),
+        autoSuspendOnCritical: Boolean(cs.autoSuspendOnCritical),
+        aiDailyLimit: clampInt(cs.aiDailyLimit, 0, 10000, 300),
+      };
+    }
+
+    if (raw.security.globalApiDailyWriteBudget !== undefined) {
+      sec.globalApiDailyWriteBudget = clampInt(raw.security.globalApiDailyWriteBudget, 100, 90000, 30000);
+    }
+
+    sanitized.security = sec;
   }
 
   if (raw.geoConfig && typeof raw.geoConfig === 'object') {

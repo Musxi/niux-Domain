@@ -40,11 +40,30 @@ const discoveryCache = new Map<string, { doc: OidcDiscoveryDoc; fetchedAt: numbe
 const jwksCache = new Map<string, JwksCacheEntry>();
 const memoryOidcStates = new Map<string, StoredOidcState>();
 const memoryLogoutJtis = new Map<string, number>();
+const memorySessionRevocations = new Map<string, { revokedAt: number; expiresAt: number }>();
+const revokedSubCache = new Map<string, { revokedAt: number | null; cachedAt: number }>();
 
 const DISCOVERY_TTL_MS = 5 * 60 * 1000;
 const JWKS_TTL_MS = 5 * 60 * 1000;
 const JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const OIDC_STATE_TTL_MS = 10 * 60 * 1000;
+const SESSION_REVOCATION_TTL_SEC = 7 * 24 * 3600;
+const REVOKED_SUB_CACHE_TTL_MS = 30 * 1000;
+const MAX_MEMORY_MAP_SIZE = 1000;
+
+function setMapBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize = MAX_MEMORY_MAP_SIZE): void {
+  if (!map.has(key) && map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function pruneExpiredMap<K, V>(map: Map<K, V>, isExpired: (v: V) => boolean): void {
+  for (const [k, v] of map) {
+    if (isExpired(v)) map.delete(k);
+  }
+}
 
 function toBase64UrlBytes(bytes: Uint8Array): string {
   let binary = '';
@@ -209,7 +228,9 @@ export async function verifyOidcJwt(
 }
 
 export async function saveOidcState(env: CloudflareEnv, record: StoredOidcState): Promise<void> {
-  memoryOidcStates.set(record.state, record);
+  const now = Date.now();
+  pruneExpiredMap(memoryOidcStates, (v) => v.expiresAt <= now);
+  setMapBounded(memoryOidcStates, record.state, record, MAX_MEMORY_MAP_SIZE);
   if (env.DB) {
     try {
       await env.DB.prepare(
@@ -218,6 +239,7 @@ export async function saveOidcState(env: CloudflareEnv, record: StoredOidcState)
       )
         .bind(record.state, record.nonce, record.codeVerifier, record.redirectTo, record.expiresAt)
         .run();
+      await env.DB.prepare('DELETE FROM oidc_auth_states WHERE expires_at <= ?').bind(now).run();
     } catch {
       // Memory fallback already saved
     }
@@ -540,7 +562,13 @@ export async function verifyAndRecordLogoutToken(
   const jti = String(payload.jti || '').trim();
   if (!sub || !jti) throw new Error('Missing sub or jti in logout_token');
 
+  const nowMs = Date.now();
+  const jtiExpiresAt = nowMs + 5 * 60 * 1000;
+  const revExpiresAt = nowSec + SESSION_REVOCATION_TTL_SEC;
+  const revokedAt = nowSec;
+
   // Replay guard (5 min)
+  let jtiRecordedInDb = false;
   if (env.DB) {
     try {
       const existing = await env.DB.prepare('SELECT jti FROM oidc_logout_jtis WHERE jti = ?')
@@ -548,23 +576,116 @@ export async function verifyAndRecordLogoutToken(
         .first<{ jti: string }>();
       if (existing) throw new Error('Replayed logout_token jti');
       await env.DB.prepare('INSERT INTO oidc_logout_jtis (jti, sub, expires_at) VALUES (?, ?, ?)')
-        .bind(jti, sub, Date.now() + 5 * 60 * 1000)
+        .bind(jti, sub, jtiExpiresAt)
         .run();
+      await env.DB.prepare('DELETE FROM oidc_logout_jtis WHERE expires_at <= ?').bind(nowMs).run();
+      jtiRecordedInDb = true;
     } catch (err: any) {
       if (String(err?.message || '').includes('Replayed')) throw err;
     }
-  } else {
+  }
+  if (!jtiRecordedInDb) {
+    pruneExpiredMap(memoryLogoutJtis, (exp) => exp <= nowMs);
     const prevExp = memoryLogoutJtis.get(jti);
-    if (prevExp && prevExp > Date.now()) {
+    if (prevExp && prevExp > nowMs) {
       throw new Error('Replayed logout_token jti');
     }
-    memoryLogoutJtis.set(jti, Date.now() + 5 * 60 * 1000);
+    setMapBounded(memoryLogoutJtis, jti, jtiExpiresAt, MAX_MEMORY_MAP_SIZE);
   }
+
+  // Persist 7-day user session revocation (matches niux_session 7-day TTL)
+  let revocationPersistedInDb = false;
+  if (env.DB) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO user_session_revocations (sub, revoked_at, expires_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(sub) DO UPDATE SET
+           revoked_at = excluded.revoked_at,
+           expires_at = excluded.expires_at`
+      )
+        .bind(sub, revokedAt, revExpiresAt)
+        .run();
+      await env.DB.prepare('DELETE FROM user_session_revocations WHERE expires_at <= ?')
+        .bind(nowSec)
+        .run();
+      revocationPersistedInDb = true;
+    } catch {
+      // Fallback to memory revocation store when D1 table is unavailable
+    }
+  }
+  if (!revocationPersistedInDb) {
+    pruneExpiredMap(memorySessionRevocations, (v) => v.expiresAt <= nowSec);
+    setMapBounded(
+      memorySessionRevocations,
+      sub,
+      { revokedAt, expiresAt: revExpiresAt },
+      MAX_MEMORY_MAP_SIZE
+    );
+  }
+
+  // Update in-process 30s cache immediately
+  setMapBounded(revokedSubCache, sub, { revokedAt, cachedAt: nowMs }, MAX_MEMORY_MAP_SIZE);
 
   return {
     sub,
     sid: typeof payload.sid === 'string' ? payload.sid : undefined,
   };
+}
+
+export async function isBandUserSessionRevoked(
+  env: CloudflareEnv,
+  userId: string,
+  tokenIat?: number
+): Promise<boolean> {
+  if (!userId) return false;
+  const cleanSub = userId.startsWith('band_') ? userId.slice('band_'.length) : userId;
+  if (!cleanSub) return false;
+
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+
+  const cached = revokedSubCache.get(cleanSub);
+  if (cached && nowMs - cached.cachedAt < REVOKED_SUB_CACHE_TTL_MS) {
+    if (cached.revokedAt === null) return false;
+    return !tokenIat || tokenIat <= cached.revokedAt;
+  }
+
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare(
+        'SELECT revoked_at, expires_at FROM user_session_revocations WHERE sub = ?'
+      )
+        .bind(cleanSub)
+        .first<{ revoked_at: number; expires_at: number }>();
+
+      if (row && Number(row.expires_at) > nowSec) {
+        const revokedAt = Number(row.revoked_at);
+        setMapBounded(revokedSubCache, cleanSub, { revokedAt, cachedAt: nowMs }, MAX_MEMORY_MAP_SIZE);
+        return !tokenIat || tokenIat <= revokedAt;
+      }
+
+      setMapBounded(revokedSubCache, cleanSub, { revokedAt: null, cachedAt: nowMs }, MAX_MEMORY_MAP_SIZE);
+      return false;
+    } catch {
+      // Fallback to memory revocation store below
+    }
+  }
+
+  pruneExpiredMap(memorySessionRevocations, (v) => v.expiresAt <= nowSec);
+  const mem = memorySessionRevocations.get(cleanSub);
+  if (mem && mem.expiresAt > nowSec) {
+    setMapBounded(
+      revokedSubCache,
+      cleanSub,
+      { revokedAt: mem.revokedAt, cachedAt: nowMs },
+      MAX_MEMORY_MAP_SIZE
+    );
+    return !tokenIat || tokenIat <= mem.revokedAt;
+  }
+
+  setMapBounded(revokedSubCache, cleanSub, { revokedAt: null, cachedAt: nowMs }, MAX_MEMORY_MAP_SIZE);
+  return false;
 }
 
 export async function runBandAuthSelfCheck(

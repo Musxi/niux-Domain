@@ -1,4 +1,5 @@
-import { ServerValidators } from './security';
+import { Validators } from '../../utils/validators';
+import { isPreviewAuthAllowed, ServerValidators } from './security';
 
 export interface EdgeSyncResult {
   syncStatus: 'synced' | 'pending' | 'failed';
@@ -26,6 +27,9 @@ export async function verifyCaptchaToken(
     provider === 'hcaptcha' ? env.HCAPTCHA_SECRET_KEY?.trim() : env.TURNSTILE_SECRET_KEY?.trim();
 
   if (!secret) {
+    if (!isPreviewAuthAllowed(env)) {
+      return { valid: false, error: 'Captcha secret key is not configured on server.' };
+    }
     return { valid: true };
   }
 
@@ -69,9 +73,11 @@ export async function syncRecordToEdge(
     proxied: boolean;
     priority?: number | null;
     cfRecordId?: string | null;
-  }
+  },
+  overrideToken?: string
 ): Promise<EdgeSyncResult> {
   const targetZoneId = cfZoneId?.trim() || env.CF_ZONE_ID?.trim();
+  const apiToken = overrideToken?.trim() || env.CF_API_TOKEN?.trim();
   const cleanValue = record.value.trim();
 
   if (record.type === 'REDIRECT') {
@@ -104,7 +110,16 @@ export async function syncRecordToEdge(
     return { syncStatus: 'synced', cfRecordId: null, syncNote: 'edge_preview_synced' };
   }
 
-  if (!env.CF_API_TOKEN || !targetZoneId) {
+  if (record.type === 'AAAA' && !Validators.isValidIPv6(cleanValue)) {
+    return {
+      syncStatus: 'failed',
+      cfRecordId: record.cfRecordId || null,
+      syncNote: 'invalid_ipv6',
+      error: 'AAAA record must be a valid public IPv6 address.',
+    };
+  }
+
+  if (!apiToken || !targetZoneId) {
     // In local preview without CF credentials, simulate clean synced state when no D1 is bound;
     // in production D1 without credentials, mark pending with clear note.
     if (!env.DB) {
@@ -114,7 +129,7 @@ export async function syncRecordToEdge(
       syncStatus: 'pending',
       cfRecordId: record.cfRecordId || null,
       syncNote: 'cf_credentials_missing',
-      error: !env.CF_API_TOKEN
+      error: !apiToken
         ? 'CF_API_TOKEN is not configured in server secrets'
         : 'Cloudflare Zone ID is not configured for this suffix',
     };
@@ -123,7 +138,7 @@ export async function syncRecordToEdge(
   try {
     const baseUrl = `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(targetZoneId)}/dns_records`;
     const headers = {
-      Authorization: `Bearer ${env.CF_API_TOKEN}`,
+      Authorization: `Bearer ${apiToken}`,
       'Content-Type': 'application/json',
     };
 
@@ -145,7 +160,7 @@ export async function syncRecordToEdge(
       content,
       ttl: record.proxied ? 1 : record.ttl || 300,
     };
-    if (ServerValidators.canProxyRecordType(record.type as any)) {
+    if (Validators.canProxyRecordType(record.type as any) || ServerValidators.canProxyRecordType(record.type as any)) {
       payload.proxied = record.proxied;
     }
     if (record.type === 'MX' && priority !== undefined) {
@@ -188,9 +203,11 @@ export async function revokeRecordFromEdge(
   env: CloudflareEnv,
   cfZoneId: string | undefined,
   fqdn: string,
-  record: { type: string; cfRecordId?: string | null }
+  record: { type: string; cfRecordId?: string | null },
+  overrideToken?: string
 ): Promise<{ ok: boolean; error?: string }> {
   const targetZoneId = cfZoneId?.trim() || env.CF_ZONE_ID?.trim();
+  const apiToken = overrideToken?.trim() || env.CF_API_TOKEN?.trim();
 
   if (record.type === 'REDIRECT') {
     if (env.REDIRECTS_KV) {
@@ -203,13 +220,13 @@ export async function revokeRecordFromEdge(
     return { ok: true };
   }
 
-  if (record.cfRecordId && env.CF_API_TOKEN && targetZoneId) {
+  if (record.cfRecordId && apiToken && targetZoneId) {
     try {
       const res = await fetch(
         `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(targetZoneId)}/dns_records/${encodeURIComponent(record.cfRecordId)}`,
         {
           method: 'DELETE',
-          headers: { Authorization: `Bearer ${env.CF_API_TOKEN}` },
+          headers: { Authorization: `Bearer ${apiToken}` },
         }
       );
       if (!res.ok && res.status !== 404) {
@@ -226,10 +243,12 @@ export async function revokeRecordFromEdge(
 
 export async function testCloudflareZone(
   env: CloudflareEnv,
-  zoneId?: string
+  zoneId?: string,
+  overrideToken?: string
 ): Promise<{ ok: boolean; zoneName?: string; status?: string; error?: string }> {
   const targetZoneId = zoneId?.trim() || env.CF_ZONE_ID?.trim();
-  if (!env.CF_API_TOKEN) {
+  const apiToken = overrideToken?.trim() || env.CF_API_TOKEN?.trim();
+  if (!apiToken) {
     if (!env.DB && targetZoneId) {
       return {
         ok: true,
@@ -246,7 +265,7 @@ export async function testCloudflareZone(
   try {
     const res = await fetch(
       `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(targetZoneId)}`,
-      { headers: { Authorization: `Bearer ${env.CF_API_TOKEN}` } }
+      { headers: { Authorization: `Bearer ${apiToken}` } }
     );
     const data: any = await res.json().catch(() => ({}));
     if (res.ok && data?.success && data?.result) {
