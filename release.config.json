@@ -1,0 +1,8 @@
+{
+  "versionFile": "src/version.ts",
+  "bumpScript": "scripts/bump-version.mjs",
+  "changelogPath": "CHANGELOG.md",
+  "verify": ["node scripts/bump-version.mjs --check", "npm run lint", "npm run test"],
+  "afterVerify": [],
+  "mirrors": ["xiaomi"]
+}

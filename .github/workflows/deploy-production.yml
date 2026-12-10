@@ -1,0 +1,102 @@
+name: Deploy Production (Cloudflare Pages)
+
+# 只有推 v* Tag 才部署生产。推 main 只跑 ci.yml。
+# 前置条件（一次性）：在 Cloudflare 后台关闭该 Pages 项目的"自动部署生产分支"，
+# 否则推 main 仍会被 Cloudflare 自己的 Git 集成自动部署。
+# 必需：secrets.CLOUDFLARE_API_TOKEN（需 Pages 编辑权限）、secrets.CLOUDFLARE_ACCOUNT_ID、
+#       vars.CLOUDFLARE_PAGES_PROJECT（Pages 项目名）、secrets.NIUX_SITE_URL（部署后核对版本，可选）
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: niux-deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Verify & deploy to Cloudflare Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Verify tag matches src/version.ts
+        if: github.ref_type == 'tag'
+        run: |
+          expected="$(node -e 'const fs=require("node:fs");const m=/export const GIT_TAG = "([^"]+)";/.exec(fs.readFileSync("src/version.ts","utf8"));process.stdout.write(m?m[1]:"")')"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} 与 src/version.ts 的 GIT_TAG (${expected}) 不一致。"
+            exit 1
+          fi
+          echo "Tag ${GITHUB_REF_NAME} 与 src/version.ts 一致。"
+
+      - name: Verify deployment prerequisites
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::缺少 secrets.CLOUDFLARE_API_TOKEN 或 secrets.CLOUDFLARE_ACCOUNT_ID。"
+            exit 1
+          fi
+          if [ -z "${PAGES_PROJECT_NAME:-}" ]; then
+            echo "::error::缺少 GitHub Actions 变量 CLOUDFLARE_PAGES_PROJECT（Cloudflare Pages 项目名）。"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Version consistency
+        run: node scripts/bump-version.mjs --check
+
+      - name: Lint and typecheck
+        run: npm run lint
+
+      - name: Tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      - name: Deploy to Cloudflare Pages
+        # --branch main 必须是生产分支：Tag 推送时 checkout 处于游离状态，不显式指定会被当成预览分支。
+        run: npx wrangler pages deploy dist --project-name "$PAGES_PROJECT_NAME" --branch main
+
+      - name: Verify production version
+        if: github.ref_type == 'tag'
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+        run: |
+          if [ -z "${NIUX_SITE_URL:-}" ]; then
+            echo "::warning::secrets.NIUX_SITE_URL 未设置，跳过部署后版本核对。"
+            exit 0
+          fi
+          expected="$(node -e 'const fs=require("node:fs");const m=/export const DISPLAY_VERSION = "([^"]+)";/.exec(fs.readFileSync("src/version.ts","utf8"));process.stdout.write(m?m[1]:"")')"
+          base="${NIUX_SITE_URL%/}"
+          for attempt in 1 2 3 4 5; do
+            version="$(curl -sS --max-time 15 "${base}/api/health" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).version??""))}catch{process.stdout.write("")}})')"
+            if [ "$version" = "$expected" ]; then
+              echo "线上 /api/health 版本 ${version} 与 Tag 一致。"
+              exit 0
+            fi
+            echo "第 ${attempt} 次核对：线上 ${version:-<无响应>}，期望 ${expected}"
+            sleep 6
+          done
+          echo "::error::线上 /api/health 版本与 Tag 不一致（期望 ${expected}）。"
+          exit 1
