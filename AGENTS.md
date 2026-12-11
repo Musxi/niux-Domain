@@ -9,7 +9,7 @@
 - **真实 API 路由都在 `src/pages/api/**`（由 Astro 输出的 `dist/_worker.js` 提供）。仓库根的 `functions/` 是残留目录**（只有一个引用了不存在模块的 `functions/api/system/bootstrap.ts`），不要往里加代码。
 
 ## 开工与收工（跨设备、跨应用共享的工作记录）
-工作记录和待办不在本仓库，在与本仓库并排的 `../workstodo/`（仅存在于路由器，由用户的机器克隆）：
+工作记录和待办不在本仓库，在与本仓库并排的 `../workstodo/`（Gitee 私库 `musxi/workstodo`，各设备一份克隆）：
 1. **开工**：读 `../workstodo/AGENTS.md`，然后按其中的开工协议执行并读 `../workstodo/projects/niux.com/TODO.md` 与最近两天的 `worklog`。
 2. **收工**：用 `../workstodo/scripts/log.sh niux.com <你的应用名> --done ... --verified ... --todo ... --next ...` 追加一条记录，更新 `TODO.md`，再执行 `../workstodo/scripts/sync.sh`。
 3. 如果读不到 `../workstodo/`（没克隆或当前工具只能访问本目录），在回复里说明，不要编造待办。
