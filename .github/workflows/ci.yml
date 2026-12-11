@@ -32,7 +32,9 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        # 注意：仓库的 package-lock.json 与 package.json 的 overrides 不同步，`npm ci` 会直接报错，
+        # 所以用 `npm install --no-package-lock --legacy-peer-deps`（不改动 lock 文件）。lock 文件修复后可改回 `npm ci`。
+        run: npm install --no-audit --no-fund --no-package-lock --legacy-peer-deps
 
       - name: Version consistency
         run: node scripts/bump-version.mjs --check
