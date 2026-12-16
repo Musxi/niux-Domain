@@ -1,0 +1,87 @@
+---
+/**
+ * V16 开源头条页：topic/来源筛选 + 标题打开详情抽屉。
+ * 头条数据来自 ossStore（D1 feed inbox 优先、种子降级），不在客户端写死。
+ * 壳层由 TerminalLayout 提供；交互由 terminalShell.ts 的新闻筛选/抽屉逻辑处理。
+ */
+import type { OssHomeData } from '../../lib/server/ossStore';
+import { serializeTerminalClientData } from '../../lib/terminalClientData';
+
+interface Props {
+  data: OssHomeData;
+  lang?: 'zh' | 'en';
+}
+const { data, lang = 'zh' } = Astro.props;
+const isEn = lang === 'en';
+const { news, snapshotDate } = data;
+
+const clientData = serializeTerminalClientData(data, lang);
+
+const topics = [
+  { key: 'all', label: isEn ? 'Latest' : '最新' },
+  { key: 'pick', label: isEn ? 'Picks' : '精选' },
+  { key: 'updates', label: isEn ? 'Project updates' : '项目更新' },
+  { key: 'ai', label: 'AI' },
+  { key: 'community', label: isEn ? 'Ecosystem' : '开源生态' },
+];
+const sources = Array.from(new Set(news.map((n) => n.source)));
+const validTopics = topics.map((t) => t.key);
+const topicParam = Astro.url.searchParams.get('topic') || '';
+const initialTopic = validTopics.includes(topicParam) ? topicParam : 'all';
+const sourceParam = Astro.url.searchParams.get('source') || '';
+const initialSource = sources.includes(sourceParam) ? sourceParam : '';
+const matchesTopic = (n: (typeof news)[number], topic: string): boolean =>
+  topic === 'all' ? true : topic === 'pick' ? Boolean(n.editorial || n.topic === 'ai' || n.topic === 'feature') : n.topic === topic;
+const scopedNews = initialSource ? news.filter((n) => n.source === initialSource) : news;
+const topicCounts = Object.fromEntries(topics.map((t) => [t.key, scopedNews.filter((n) => matchesTopic(n, t.key)).length]));
+const initialFiltered = scopedNews.filter((n) => matchesTopic(n, initialTopic));
+const initialVisible = Math.min(5, initialFiltered.length);
+const initialHasMore = initialFiltered.length > 5;
+const initialSummary = initialFiltered.length
+  ? (isEn
+      ? `Showing ${initialVisible} of ${initialFiltered.length} in this filter${initialSource ? ` · source: ${initialSource}` : ''}`
+      : `当前筛选共 ${initialFiltered.length} 条，已显示 ${initialVisible} 条${initialSource ? ` · 来源：${initialSource}` : ''}`)
+  : (isEn ? `No items in this filter · ${news.length} total` : `当前筛选暂无头条 · 全部 ${news.length} 条`);
+---
+
+<div class="nx-news-page newsPage" data-nx-news-page data-nx-lang={lang}>
+  <header class="pageHead">
+    <div>
+      <p class="eyebrow">{isEn ? 'Editor-curated · Sources cited · NiuX view' : '编辑筛选 · 来源可查 · NiuX 观点'}</p>
+      <h1>{isEn ? 'Open Source News' : '开源头条'}</h1>
+      <p>{isEn ? 'Follow open-source projects worth self-hosting, release changes, maintenance signals and our assessment.' : '关注值得自己部署的开源项目，记录版本变化、维护动态，并补上我们的判断。'}</p>
+    </div>
+    <time datetime={snapshotDate}>{snapshotDate}</time>
+  </header>
+
+  <section class="desk feedDesk" aria-label={isEn ? 'Open source news list' : '开源头条列表'}>
+    <div class="tabs line">
+      <div id="topics" role="group" aria-label={isEn ? 'News topics' : '头条分类'}>
+        {topics.map((t) => (
+          <button type="button" data-nx-topic={t.key} aria-pressed={t.key === initialTopic ? 'true' : 'false'}>{t.label}<span class="topicCount">{topicCounts[t.key]}</span></button>
+        ))}
+      </div>
+      <label class="sorter">
+        <svg aria-hidden="true"><use href="#nx-filter"></use></svg>
+        <span id="sourceLabel">{initialSource || (isEn ? 'All sources' : '全部来源')}</span>
+        <svg class="chev" aria-hidden="true"><use href="#nx-down"></use></svg>
+        <select id="sources" aria-label={isEn ? 'Filter by source' : '按来源筛选'}>
+          <option value="">{isEn ? 'All sources' : '全部来源'}</option>
+          {sources.map((s) => <option value={s} selected={s === initialSource}>{s}</option>)}
+        </select>
+      </label>
+    </div>
+    <p id="feedSummary" class="feedSummary">{initialSummary}</p>
+    <div id="dispatches" aria-live="polite"></div>
+    <button type="button" class="expand" id="expand" aria-expanded="false" hidden={!initialHasMore}>{isEn
+        ? `Load ${initialFiltered.length - initialVisible} more ↓`
+        : `加载更多（还剩 ${initialFiltered.length - initialVisible} 条）↓`}</button>
+  </section>
+
+  <section class="newsNote">
+    <h2>{isEn ? 'How to read this feed' : '怎么读开源头条'}</h2>
+    <p>{isEn ? 'We do not score projects by activity or rate deployment difficulty subjectively. Verifiable facts list their sources; items not yet tested say so. Open a title to read the summary, NiuX view and related project.' : '我们不按活跃度给项目打分，也不做部署难度或资源需求的主观评级。能核对的信息写出来源，暂未实测的会明确说明。点标题打开侧栏，阅读摘要、NiuX 观点与关联项目。'}</p>
+  </section>
+</div>
+
+<script type="application/json" id="nx-home-data" set:html={clientData} />

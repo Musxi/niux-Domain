@@ -1,0 +1,43 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const [config, zones] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getZones(Astro.locals.env),
+]);
+const nameParam = (Astro.url.searchParams.get('name') || '').trim().toLowerCase();
+if (nameParam) {
+  const fqdn = nameParam.includes('.') ? nameParam : `${nameParam}.niux.com`;
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(fqdn)) {
+    return Astro.redirect(`/register/${encodeURIComponent(fqdn)}`, 302);
+  }
+}
+const suffixes = zones.map((z) => `.${z.fullAddress.replace(/^\./, '')}`);
+---
+
+<BaseLayout
+  title="申请开发者域名"
+  description="查询并申请 NiuX 开发者域名，验证网站管理权并通过审核后启用公开跳转。"
+  lang="zh"
+  config={config}
+  zones={zones}
+  user={Astro.locals.user}
+>
+  <section class="mx-auto max-w-2xl px-4 py-12 sm:px-6 lg:px-8 space-y-6">
+    <header class="space-y-3">
+      <p class="text-xs font-mono uppercase tracking-widest text-primary">开发者域名</p>
+      <h1 class="text-3xl font-bold text-text-main">给已上线的项目一个易记地址</h1>
+      <p class="text-sm text-text-muted leading-relaxed">查询名称不预留，未验证不跳转。提交申请前需要验证 NiuX 账号与网站管理权，审核通过后启用公开跳转。</p>
+    </header>
+    <form id="lookup" class="lookupForm" novalidate>
+      <input aria-label="域名前缀" id="prefix" placeholder="studio" maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <select id="suffix" aria-label="选择域名后缀">
+        {(suffixes.length ? suffixes : ['.niux.com', '.dev.niux.com', '.vip.niux.com']).map((s) => <option value={s}>{s}</option>)}
+      </select>
+      <button type="submit">查域名</button>
+    </form>
+    <p class="nx-formError" data-lookup-error hidden></p>
+    <p class="text-xs text-text-muted">已有域名？前往 <a class="text-primary" href="/dashboard/domains">控制台 · 我的域名与 DNS</a>。</p>
+  </section>
+</BaseLayout>

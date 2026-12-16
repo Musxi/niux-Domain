@@ -1,0 +1,66 @@
+---
+import { getBandAuthSettings, toPublicBandAuthConfig } from '../../lib/server/bandConfig';
+import { buildSdkInitialSession, sanitizeReturnTo } from '../../lib/server/authBff';
+import { readSessionCookieClaims } from '../../lib/server/security';
+import { resolveHostThemeCssVariables, type BrandingThemeInput } from '../../lib/theme-spec';
+
+interface Props {
+  lang?: 'zh' | 'en';
+  branding?: BrandingThemeInput | null;
+}
+
+const lang = Astro.props.lang || ((Astro.url.pathname === '/en' || Astro.url.pathname.startsWith('/en/')) ? 'en' : 'zh');
+const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+const url = new URL(Astro.request.url);
+const user = Astro.locals.user;
+const settings = await getBandAuthSettings(Astro.locals.env, Astro.locals.origin);
+const bandAuth = toPublicBandAuthConfig(settings);
+const themeVars = resolveHostThemeCssVariables((Astro.props.branding as BrandingThemeInput | null | undefined) ?? null, true);
+const appearanceVariables: Record<string, string> = {
+  primaryColor: themeVars['--primary'],
+  primaryForeground: themeVars['--primary-foreground'],
+  borderRadius: themeVars['--radius'],
+  background: themeVars['--background'],
+  foreground: themeVars['--foreground'],
+  borderColor: themeVars['--border'],
+  mutedColor: themeVars['--muted-foreground'],
+  surface: themeVars['--card'],
+};
+const appearance = { variables: appearanceVariables };
+
+const returnUrl = new URL(url.toString());
+for (const key of ['login', 'auth_error', 'ba_popup']) {
+  returnUrl.searchParams.delete(key);
+}
+const returnTo = sanitizeReturnTo(`${returnUrl.pathname}${returnUrl.search}`, '/');
+const isPopupCallback = url.searchParams.get('ba_popup') === '1';
+const loginRequested = url.searchParams.get('login') === '1';
+const hasAuthError = url.searchParams.has('auth_error');
+const autoOpen = loginRequested && bandAuth.configured && !user && !isPopupCallback && !hasAuthError;
+
+let initialSession = null;
+if (user) {
+  const claims = await readSessionCookieClaims(Astro.request, Astro.locals.env);
+  initialSession = buildSdkInitialSession(user, claims);
+}
+
+const pageData = {
+  configured: bandAuth.configured,
+  authBaseUrl: bandAuth.configured ? bandAuth.apiBaseUrl : '',
+  clientId: bandAuth.clientId || '',
+  bffBasePath: '/api/auth',
+  locale,
+  returnTo,
+  autoOpen,
+  initialSession,
+  appearance,
+};
+const serialized = JSON.stringify(pageData).replace(/</g, '\\u003c');
+---
+
+<div id="niux-auth-root" data-niux-auth-root></div>
+<script is:inline type="application/json" id="niux-auth-page-data" set:html={serialized} />
+<script>
+  import { installBandAuthModal } from '../../scripts/bandAuthModal';
+  installBandAuthModal();
+</script>

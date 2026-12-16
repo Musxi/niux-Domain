@@ -64,6 +64,50 @@ export function releaseRevalidationLock(cacheKeyUrl: string): void {
 const TRACKING_QUERY_PARAMS = new Set(['fbclid', 'gclid', 'msclkid', 'ref']);
 const SENSITIVE_COOKIE_NAME_RE = /session|auth|token/i;
 
+function parseAcceptQValue(params: string[]): number {
+  for (const rawParam of params) {
+    const eqIndex = rawParam.indexOf('=');
+    if (eqIndex < 0) continue;
+    const key = rawParam.slice(0, eqIndex).trim().toLowerCase();
+    if (key !== 'q') continue;
+    const rawVal = rawParam.slice(eqIndex + 1).trim();
+    if (!rawVal) return 0;
+    const num = Number(rawVal);
+    if (!Number.isFinite(num) || num < 0 || num > 1) return 0;
+    return num;
+  }
+  return 1;
+}
+
+// Returns true strictly when the client explicitly declares `text/markdown`
+// in the `Accept` header with a positive quality weight >= `text/html`.
+// Wildcards like `*/*` or `text/*` never match.
+export function prefersMarkdownAccept(request: Request): boolean {
+  const accept = request.headers.get('accept');
+  if (!accept) return false;
+
+  let markdownQ = -1;
+  let htmlQ = -1;
+
+  for (const rawEntry of accept.split(',')) {
+    const trimmed = rawEntry.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split(';');
+    const mediaType = (parts[0] || '').trim().toLowerCase();
+    if (mediaType !== 'text/markdown' && mediaType !== 'text/html') continue;
+    const q = parseAcceptQValue(parts.slice(1));
+    if (mediaType === 'text/markdown') {
+      markdownQ = Math.max(markdownQ, q);
+    } else {
+      htmlQ = Math.max(htmlQ, q);
+    }
+  }
+
+  if (markdownQ <= 0) return false;
+  if (htmlQ < 0) return true;
+  return markdownQ >= htmlQ;
+}
+
 function normalizePathname(pathname: string): string {
   if (!pathname || pathname === '/') return '/';
   return pathname.replace(/\/+$/, '') || '/';
@@ -107,6 +151,7 @@ function hasSensitiveCookie(cookieHeader: string | null): boolean {
 
 export function isEdgeCacheableRequest(request: Request, url: URL): boolean {
   if (request.method !== 'GET') return false;
+  if (prefersMarkdownAccept(request)) return false;
   if (!isPublicCacheablePath(url.pathname)) return false;
 
   if (
@@ -183,7 +228,8 @@ export async function readEdgeCache(
   } catch {
     return null;
   }
-  if (!matched) return null;
+  // Older entries may include a hosted schema that has since changed or been disabled.
+  if (!matched || matched.headers.has('x-niux-edge-asset')) return null;
 
   const cachedAtRaw = matched.headers.get('x-niux-cached-at');
   if (!cachedAtRaw) return null;
@@ -198,7 +244,7 @@ export async function readEdgeCache(
   const headers = new Headers(matched.headers);
   headers.delete('x-niux-cached-at');
   headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
-  headers.set('Vary', 'Cookie, Origin');
+  headers.set('Vary', 'Cookie, Origin, Accept');
   headers.set('X-NIUX-Edge-Cache', state);
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -222,7 +268,7 @@ export async function writeEdgeCache(
   if (response.status !== 200) return;
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('text/html')) return;
-  if (response.headers.has('set-cookie')) return;
+  if (response.headers.has('set-cookie') || response.headers.has('x-niux-edge-asset')) return;
 
   const cache = getDefaultEdgeCache();
   if (!cache) return;
@@ -231,7 +277,7 @@ export async function writeEdgeCache(
   headers.delete('set-cookie');
   headers.set('Cache-Control', 'public, max-age=600');
   headers.set('X-NIUX-Cached-At', String(nowMs));
-  headers.set('Vary', 'Origin');
+  headers.set('Vary', 'Cookie, Origin, Accept');
 
   const toStore = new Response(response.body, {
     status: response.status,

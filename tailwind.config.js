@@ -13,7 +13,7 @@ export default {
     'from-purple-500', 'to-purple-700',
     'from-gray-500', 'to-gray-700'
   ],
-  darkMode: ['class', '[data-theme="dark"]'],
+  darkMode: ['class', ':is([data-theme="dark"], [data-theme="terminal"])'],
   theme: {
     extend: {
       fontFamily: {
@@ -29,8 +29,24 @@ export default {
         warning: 'rgb(var(--color-warning) / <alpha-value>)',
         error: 'rgb(var(--color-error) / <alpha-value>)',
         info: 'rgb(var(--color-info) / <alpha-value>)',
+        ring: 'rgb(var(--color-ring) / <alpha-value>)',
+        'primary-foreground': 'var(--primary-foreground)',
         'text-main': 'rgb(var(--color-text-main) / <alpha-value>)',
         'text-muted': 'rgb(var(--color-text-muted) / <alpha-value>)',
+      },
+      borderRadius: {
+        sm: 'var(--radius-sm, 0.25rem)',
+        DEFAULT: 'var(--radius-md, 0.375rem)',
+        md: 'var(--radius-md, 0.375rem)',
+        lg: 'var(--radius-lg, 0.5rem)',
+        xl: 'var(--radius-lg, 0.75rem)',
+        '2xl': 'var(--radius-lg, 1rem)',
+      },
+      boxShadow: {
+        sm: 'var(--band-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.06))',
+        DEFAULT: 'var(--band-shadow-sm, 0 1px 3px rgba(15, 23, 42, 0.08))',
+        md: 'var(--band-shadow-md, 0 12px 32px rgba(15, 23, 42, 0.14))',
+        lg: 'var(--band-shadow-md, 0 24px 64px rgba(15, 23, 42, 0.18))',
       },
       animation: {
         'fade-in': 'fadeIn 0.5s ease-in-out',

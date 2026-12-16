@@ -3,10 +3,11 @@ import { validateAndNormalizeTargetUrl } from '../../../lib/geo/engine';
 import { assertCsrf, errorJson, json, readJsonBody, requireAuth } from '../../../lib/server/http';
 import { ServerStore } from '../../../lib/server/store';
 import { buildUnifiedGeoProjects } from './overview';
+import type { DomainListing } from '../../../types';
 
-async function loadUserUnifiedProjects(env: CloudflareEnv, userId: string) {
+async function loadUserUnifiedProjects(env: CloudflareEnv, userId: string, existingDomains?: DomainListing[]) {
   const [domains, externalProjects, audits, hostedAssets] = await Promise.all([
-    ServerStore.getDomains(env),
+    existingDomains ?? ServerStore.getDomains(env, { ownerId: userId }),
     ServerStore.getGeoProjects(env, userId),
     ServerStore.getGeoAudits(env, { ownerId: userId, limit: 80 }),
     ServerStore.getHostedGeoAssets(env, userId),
@@ -49,12 +50,12 @@ export const POST: APIRoute = async (ctx) => {
   }
 
   const env = ctx.locals.env;
-  const allDomains = await ServerStore.getDomains(env);
+  const allDomains = await ServerStore.getDomains(env, { ownerId: user.id });
   const isOwnedInternal = allDomains.some(
     (d) => d.ownerId === user.id && !d.allowRegistration && d.fullAddress.toLowerCase() === validated.hostname
   );
   if (isOwnedInternal) {
-    const { projects } = await loadUserUnifiedProjects(env, user.id);
+    const { projects } = await loadUserUnifiedProjects(env, user.id, allDomains);
     return json({
       ok: true,
       alreadyInternal: true,
@@ -78,7 +79,7 @@ export const POST: APIRoute = async (ctx) => {
     `${project.domain}${project.label ? ` (${project.label})` : ''}`
   );
 
-  const { projects } = await loadUserUnifiedProjects(env, user.id);
+  const { projects } = await loadUserUnifiedProjects(env, user.id, allDomains);
   return json({ ok: true, project, domain: project.domain, projects });
 };
 
@@ -96,7 +97,7 @@ export const DELETE: APIRoute = async (ctx) => {
   }
 
   const env = ctx.locals.env;
-  const allDomains = await ServerStore.getDomains(env);
+  const allDomains = await ServerStore.getDomains(env, { ownerId: user.id });
   const isOwnedInternal = allDomains.some(
     (d) => d.ownerId === user.id && !d.allowRegistration && d.fullAddress.toLowerCase() === target
   );
@@ -113,6 +114,6 @@ export const DELETE: APIRoute = async (ctx) => {
     target
   );
 
-  const { projects } = await loadUserUnifiedProjects(env, user.id);
+  const { projects } = await loadUserUnifiedProjects(env, user.id, allDomains);
   return json({ ok: true, projects });
 };

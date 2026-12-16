@@ -81,7 +81,7 @@ const isExpiringSoon = (iso: string) => {
       <span class="font-medium text-text-main">已选择 <strong id="reg-bulk-count" class="font-mono tabular-nums">0</strong> 条记录</span>
       <div class="flex items-center gap-2">
         <button type="button" data-bulk-action="approve" class="rounded bg-success px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量通过并同步</button>
-        <button type="button" data-bulk-action="renew" title={`按当前配置顺延 ${paidDefaultDays} 天`} class="rounded bg-primary px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量续期</button>
+        <button type="button" data-bulk-action="renew" title={`按当前配置顺延 ${paidDefaultDays} 天`} class="rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground whitespace-nowrap">批量续期</button>
         <button type="button" data-bulk-action="suspend" class="rounded bg-error px-3 py-1.5 font-semibold text-white whitespace-nowrap">批量挂起停用</button>
       </div>
     </div>
@@ -199,7 +199,7 @@ const isExpiringSoon = (iso: string) => {
                           data-reg-act="renew"
                           data-reg-id={r.id}
                           title={`按当前配置顺延 ${paidDefaultDays} 天并恢复解析`}
-                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap"
                         >
                           续期恢复
                         </button>
@@ -209,7 +209,7 @@ const isExpiringSoon = (iso: string) => {
                           type="button"
                           data-reg-act="reactivate"
                           data-reg-id={r.id}
-                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                          class="rounded bg-primary/15 px-2 py-1 font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap"
                         >
                           解封并恢复解析
                         </button>

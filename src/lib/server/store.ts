@@ -15,6 +15,10 @@ import type {
   DomainSafetyScan,
   GeoActionKey,
   GeoAuditSnapshot,
+  GeoCitationCheckRecord,
+  GeoCitationCompetitorItem,
+  GeoCitationPromptType,
+  GeoCitationUrlItem,
   GeoCreditLedgerEntry,
   GeoHostedAsset,
   GeoProject,
@@ -58,6 +62,8 @@ import {
   splitDomainWithSuffix,
 } from '../defaults';
 import { normalizeGeoTierId, resolveEffectiveGeoTier } from '../geo/registry';
+import { commitGeoBalance, type ClaimSnapshot } from './geoBalance';
+import { commitGeoPublish, readPublishReceipt, readPublishTarget, type PublishInput } from './geoPublish';
 import { resolveLocalizedPrice } from '../i18n';
 import { generateApiKey, hashApiKey, isValidApiKeyFormat, resolveUserByApiKey } from './apiKeys';
 import { decryptSecret, encryptSecret } from './crypto';
@@ -104,6 +110,7 @@ interface MemoryStoreState {
   users: User[];
   auditLogs: AuditLogEntry[];
   geoAudits: GeoAuditSnapshot[];
+  geoCitationChecks: GeoCitationCheckRecord[];
   geoHostedAssets: GeoHostedAsset[];
   geoProjects: GeoProject[];
   geoPushLogs: GeoPushLog[];
@@ -131,6 +138,7 @@ function getMemoryStore(): MemoryStoreState {
       users: structuredClone(SEED_USERS),
       auditLogs: structuredClone(SEED_AUDIT_LOGS),
       geoAudits: structuredClone(SEED_GEO_AUDITS),
+      geoCitationChecks: [],
       geoHostedAssets: structuredClone(SEED_GEO_HOSTED_ASSETS),
       geoProjects: [],
       geoPushLogs: structuredClone(SEED_GEO_PUSH_LOGS),
@@ -146,6 +154,7 @@ function getMemoryStore(): MemoryStoreState {
     if (!Array.isArray(g.__NIUX_ASTRO_STORE__.safetyScans)) g.__NIUX_ASTRO_STORE__.safetyScans = [];
     if (!Array.isArray(g.__NIUX_ASTRO_STORE__.abuseReports)) g.__NIUX_ASTRO_STORE__.abuseReports = [];
     if (!Array.isArray(g.__NIUX_ASTRO_STORE__.apiKeys)) g.__NIUX_ASTRO_STORE__.apiKeys = [];
+    if (!Array.isArray(g.__NIUX_ASTRO_STORE__.geoCitationChecks)) g.__NIUX_ASTRO_STORE__.geoCitationChecks = [];
     if (!g.__NIUX_ASTRO_STORE__.domainLastScannedAt) g.__NIUX_ASTRO_STORE__.domainLastScannedAt = {};
   }
   return g.__NIUX_ASTRO_STORE__;
@@ -217,6 +226,80 @@ function extractTargetForDoh(recordType: RecordType, value: string): string | nu
 function isAcmeChallengeTxt(host: string, recordType: RecordType): boolean {
   const cleanHost = (host || '@').trim().toLowerCase();
   return recordType === 'TXT' && (cleanHost === '_acme-challenge' || cleanHost.startsWith('_acme-challenge.'));
+}
+
+function deactivateHostedAssetStatement(db: D1Database, domain: string) {
+  return db.prepare(
+    'UPDATE geo_hosted_assets SET is_active = 0, updated_at = ? WHERE domain = ? AND is_active != 0'
+  ).bind(new Date().toISOString(), domain.trim().toLowerCase());
+}
+
+export class GeoHostingLimitError extends Error {
+  readonly code = 'TIER_LIMIT_REACHED';
+
+  constructor() {
+    // The publish handler forwards the message when refunding a failed save.
+    super('TIER_LIMIT_REACHED: 托管名额已满，请刷新后重试。');
+  }
+}
+
+// The API checks permanent-point eligibility before charging edgePublish.
+// The charge can consume those last points; enforce the unlocked cap here.
+function hostingSlotCap(limit: number): number {
+  return limit === 0 ? 1 : limit;
+}
+
+function geoBucket(monthly: number, permanent: number): GeoCreditLedgerEntry['bucket'] {
+  return permanent ? (monthly ? 'mixed' : 'permanent') : 'monthly';
+}
+
+async function commitGeoCredits(
+  db: D1Database,
+  entry: Pick<GeoCreditLedgerEntry, 'userId' | 'action' | 'domain' | 'detail'>,
+  monthlyDelta: number,
+  permanentDelta: number,
+  expected?: { monthly: number; permanent: number }
+) {
+  const id = `geo_led_${crypto.randomUUID()}`;
+  const delta = monthlyDelta + permanentDelta;
+  const bucket = geoBucket(monthlyDelta, permanentDelta);
+  const createdAt = new Date().toISOString();
+  // Test the spend CAS inside the transaction. A stale attempt inserts nothing,
+  // so it cannot move the balance or leave a ledger entry behind.
+  const insert = db.prepare(
+    `INSERT INTO geo_credit_ledger (id, user_id, action, delta, balance_after, bucket, domain, detail, created_at)
+     SELECT ?, id, ?, ?, MAX(0, geo_credits) + MAX(0, geo_permanent_credits) + ?, ?, ?, ?, ?
+     FROM users WHERE id = ?${expected ? ' AND geo_credits = ? AND geo_permanent_credits = ?' : ''}`
+  ).bind(id, entry.action, delta, delta, bucket, entry.domain || '', entry.detail, createdAt, entry.userId,
+    ...(expected ? [expected.monthly, expected.permanent] : []));
+  const results = await db.batch<{ geo_credits: number; geo_permanent_credits: number }>([
+    insert,
+    db.prepare(
+      `UPDATE users SET geo_credits = MAX(0, geo_credits) + ?,
+         geo_permanent_credits = MAX(0, geo_permanent_credits) + ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND changes() = 1
+       RETURNING geo_credits, geo_permanent_credits`
+    ).bind(monthlyDelta, permanentDelta, entry.userId),
+    // SQLite can skip a write without an error (RAISE(IGNORE)). In that case
+    // remove this batch's provisional entry before D1 commits.
+    db.prepare('DELETE FROM geo_credit_ledger WHERE id = ? AND changes() = 0').bind(id),
+  ]);
+  const [ledger, balance, cleanup] = results;
+  if (results.length !== 3 || !ledger?.success || !balance?.success || !cleanup?.success) {
+    throw new Error('D1 GEO credit transaction failed');
+  }
+  if (expected && ledger.meta.changes === 0 && balance.meta.changes === 0 && cleanup.meta.changes === 0) {
+    return null;
+  }
+  const row = balance.results[0];
+  if (ledger.meta.changes !== 1 || balance.meta.changes !== 1 || cleanup.meta.changes !== 0 ||
+      !row || !Number.isFinite(row.geo_credits) || !Number.isFinite(row.geo_permanent_credits)) {
+    throw new Error('D1 GEO balance and ledger writes were not confirmed');
+  }
+  const ledgerEntry: GeoCreditLedgerEntry = {
+    ...entry, id, delta, bucket, createdAt, balanceAfter: row.geo_credits + row.geo_permanent_credits,
+  };
+  return { ledgerEntry, geoCredits: row.geo_credits, geoPermanentCredits: row.geo_permanent_credits };
 }
 
 let configMemo: { value: SystemConfig; at: number } | null = null;
@@ -861,7 +944,11 @@ export const ServerStore = {
   ): Promise<DomainListing[]> {
     let list: DomainListing[] = [];
     if (env.DB) {
-      const res = await env.DB.prepare('SELECT * FROM domains ORDER BY created_at DESC').all<any>();
+      const res = opts?.ownerId
+        ? await env.DB.prepare('SELECT * FROM domains WHERE owner_id = ? ORDER BY created_at DESC')
+            .bind(opts.ownerId)
+            .all<any>()
+        : await env.DB.prepare('SELECT * FROM domains ORDER BY created_at DESC').all<any>();
       list = (res.results || []).map(mapDomainRow);
     } else {
       list = getMemoryStore().domains;
@@ -1689,6 +1776,7 @@ export const ServerStore = {
       } else if (dom) {
         dom.dnsStatus = 'pending';
       }
+      await this.deactivateHostedGeoAsset(env, reg.domainName);
       await this.logAudit(
         env,
         action === 'reject' ? 'Reject Registration' : 'Suspend Domain',
@@ -1870,6 +1958,15 @@ export const ServerStore = {
     released: number;
   }> {
     const batchLimit = Math.max(1, Math.min(10, Math.floor(limit || 10)));
+    const nowMs = Date.now();
+    if (env.DB) {
+      const rateLimitCutoffSec = Math.floor(nowMs / 1000) - 2 * 86400;
+      await env.DB.prepare('DELETE FROM api_rate_limits WHERE window_start < ?')
+        .bind(rateLimitCutoffSec)
+        .run()
+        .catch(() => {});
+    }
+
     const config = await this.getConfig(env);
     const lc = config.security.lifecycle || DEFAULT_SECURITY_CONFIG.lifecycle!;
 
@@ -1891,7 +1988,6 @@ export const ServerStore = {
       this.getUsers(env),
     ]);
 
-    const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const graceDays = Math.max(0, lc.graceDays ?? 14);
     const activeWindowMs = Math.max(1, lc.renewWindowDays ?? 30) * 86_400_000;
@@ -2020,6 +2116,7 @@ export const ServerStore = {
         } else if (dom) {
           dom.dnsStatus = 'pending';
         }
+        await this.deactivateHostedGeoAsset(env, reg.domainName);
 
         await this.logAudit(
           env,
@@ -2084,14 +2181,21 @@ export const ServerStore = {
     }
 
     if (env.DB) {
+      const db = env.DB;
+      const statements = [deactivateHostedAssetStatement(db, reg.domainName)];
       if (domainId) {
-        await env.DB.prepare('DELETE FROM domain_records WHERE domain_id = ?').bind(domainId).run();
-        await env.DB.prepare("UPDATE domains SET status = 'available', owner_id = NULL WHERE id = ?")
-          .bind(domainId)
-          .run();
+        statements.push(
+          db.prepare('DELETE FROM domain_records WHERE domain_id = ?').bind(domainId),
+          db.prepare("UPDATE domains SET status = 'available', owner_id = NULL WHERE id = ?").bind(domainId)
+        );
       }
-      await env.DB.prepare('DELETE FROM registrations WHERE id = ?').bind(id).run();
+      statements.push(db.prepare('DELETE FROM registrations WHERE id = ?').bind(id));
+      const results = await db.batch(statements);
+      if (results.length !== statements.length || statements.some((_, i) => !results[i]?.success)) {
+        throw new Error('D1 domain release failed');
+      }
     } else {
+      await this.deactivateHostedGeoAsset(env, reg.domainName);
       const mem = getMemoryStore();
       mem.records = mem.records.filter((r) => r.domainId !== domainId);
       mem.registrations = mem.registrations.filter((r) => r.id !== id);
@@ -2100,7 +2204,6 @@ export const ServerStore = {
         dom.ownerId = undefined;
       }
     }
-
     await this.logAudit(
       env,
       'Force Release Domain',
@@ -3107,12 +3210,34 @@ export const ServerStore = {
     return existing;
   },
 
+  async _countHostedGeoAssets(env: CloudflareEnv, userId: string): Promise<number> {
+    if (env.DB) {
+      const row = await env.DB.prepare('SELECT COUNT(*) AS total FROM geo_hosted_assets WHERE owner_id = ? AND is_active = 1')
+        .bind(userId).first<{ total: number }>();
+      return Number(row?.total ?? 0);
+    }
+    return (await this.getHostedGeoAssets(env, userId)).filter((h) => h.isActive).length;
+  },
+
   async getUserGeoWallet(env: CloudflareEnv, user: User): Promise<UserGeoWallet> {
-    const [cfg, u, hosted] = await Promise.all([
+    const [cfg, u, hostedDomainsCount] = await Promise.all([
       this.getConfig(env),
       this._ensureGeoUserRecord(env, user),
-      this.getHostedGeoAssets(env, user.id),
+      this._countHostedGeoAssets(env, user.id),
     ]);
+    return this._buildGeoWallet(cfg, u, hostedDomainsCount);
+  },
+
+  async _geoReceiptWallet(env: CloudflareEnv, cfg: SystemConfig, committed: User): Promise<UserGeoWallet> {
+    // Never reread the balance after commit: it may already include a later spend.
+    const count = await this._countHostedGeoAssets(env, committed.id).catch((error) => {
+      console.warn('GEO receipt hosted asset count unavailable:', error);
+      return 0;
+    });
+    return this._buildGeoWallet(cfg, committed, count);
+  },
+
+  _buildGeoWallet(cfg: SystemConfig, u: User, hostedDomainsCount: number): UserGeoWallet {
     const tier = resolveEffectiveGeoTier(u);
     const tierCfg = cfg.geoConfig.tiers[tier] || cfg.geoConfig.tiers.free;
     const monthlyPoints = Math.max(0, Number(u.geoCredits ?? 0));
@@ -3132,7 +3257,7 @@ export const ServerStore = {
       canClaimFreeThisMonth,
       freeMonthlyGrant: cfg.geoConfig.freeMonthlyGrant,
       freeBalanceCap: cfg.geoConfig.freeBalanceCap,
-      hostedDomainsCount: hosted.filter((h) => h.isActive).length,
+      hostedDomainsCount,
       maxHostedDomains: tierCfg.maxHostedDomains,
     };
   },
@@ -3209,15 +3334,85 @@ export const ServerStore = {
     domain: string,
     detail: string
   ): Promise<
-    | { ok: true; cost: number; wallet: UserGeoWallet; ledgerEntry: GeoCreditLedgerEntry }
+    | {
+        ok: true;
+        cost: number;
+        deductedMonthly: number;
+        deductedPermanent: number;
+        wallet: UserGeoWallet;
+        ledgerEntry: GeoCreditLedgerEntry;
+      }
     | { ok: false; error: string; required: number; available: number }
   > {
     const cfg = await this.getConfig(env);
-    const cost = Math.max(0, Number(cfg.geoConfig.actionCosts[actionKey] ?? 0));
+    const cost = Math.max(0, Math.floor(Number(cfg.geoConfig.actionCosts[actionKey] ?? 0)));
     const u = await this._ensureGeoUserRecord(env, user);
     const monthly = Math.max(0, Number(u.geoCredits ?? 0));
     const permanent = Math.max(0, Number(u.geoPermanentCredits ?? 0));
     const total = monthly + permanent;
+
+    const entry = { userId: u.id, action: actionKey, domain, detail };
+
+    if (env.DB) {
+      // CAS optimistic locking update guarantees exact bucket split without concurrent bucket inversion
+      const MAX_CAS_RETRIES = 5;
+      let curRawMonthly = Number(u.geoCredits ?? 0);
+      let curRawPermanent = Number(u.geoPermanentCredits ?? 0);
+      for (let attempt = 0; attempt <= MAX_CAS_RETRIES; attempt += 1) {
+        if (attempt > 0) {
+          const freshRow = await env.DB.prepare(
+            'SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?'
+          )
+            .bind(u.id)
+            .first<any>();
+          if (!freshRow) {
+            return {
+              ok: false,
+              error: `积分不足：本次操作需消耗 ${cost} 积分，当前可用 0 积分。可免费领取月度积分或购入永久加油包。`,
+              required: cost,
+              available: 0,
+            };
+          }
+          curRawMonthly = Number(freshRow.geo_credits ?? 0);
+          curRawPermanent = Number(freshRow.geo_permanent_credits ?? 0);
+        }
+
+        const curMonthly = Math.max(0, curRawMonthly);
+        const curPermanent = Math.max(0, curRawPermanent);
+        const curTotal = curMonthly + curPermanent;
+
+        if (curTotal < cost) {
+          return {
+            ok: false,
+            error: `积分不足：本次操作需消耗 ${cost} 积分，当前可用 ${curTotal} 积分。可免费领取月度积分或购入永久加油包。`,
+            required: cost,
+            available: curTotal,
+          };
+        }
+
+        const deductedMonthly = Math.min(curMonthly, cost);
+        const deductedPermanent = cost - deductedMonthly;
+        const committed = await commitGeoCredits(env.DB, entry, -deductedMonthly, -deductedPermanent, {
+          monthly: curRawMonthly, permanent: curRawPermanent,
+        });
+        if (!committed) continue;
+        const wallet = await this._geoReceiptWallet(env, cfg, { ...u, ...committed });
+        return { ok: true, cost, deductedMonthly, deductedPermanent, wallet, ledgerEntry: committed.ledgerEntry };
+      }
+      const latest = await this._ensureGeoUserRecord(env, user);
+      const latestAvailable =
+        Math.max(0, Number(latest.geoCredits ?? 0)) +
+        Math.max(0, Number(latest.geoPermanentCredits ?? 0));
+      return {
+        ok: false,
+        error:
+          latestAvailable < cost
+            ? `积分不足：本次操作需消耗 ${cost} 积分，当前可用 ${latestAvailable} 积分。可免费领取月度积分或购入永久加油包。`
+            : '积分扣减并发冲突，请稍后重试。',
+        required: cost,
+        available: latestAvailable,
+      };
+    }
 
     if (total < cost) {
       return {
@@ -3227,44 +3422,88 @@ export const ServerStore = {
         available: total,
       };
     }
-
-    // Deduct monthly/free bucket first, then permanent pack credits
-    let newMonthly = monthly;
-    let newPermanent = permanent;
-    let bucket: 'monthly' | 'permanent' | 'mixed' = 'monthly';
-    if (monthly >= cost) {
-      newMonthly = monthly - cost;
-      bucket = 'monthly';
-    } else {
-      const remainder = cost - monthly;
-      newMonthly = 0;
-      newPermanent = permanent - remainder;
-      bucket = monthly > 0 ? 'mixed' : 'permanent';
-    }
-
-    if (env.DB) {
-      await env.DB.prepare(
-        'UPDATE users SET geo_credits = ?, geo_permanent_credits = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-      )
-        .bind(newMonthly, newPermanent, u.id)
-        .run();
-    } else {
-      u.geoCredits = newMonthly;
-      u.geoPermanentCredits = newPermanent;
-    }
-
-    const balanceAfter = newMonthly + newPermanent;
+    const deductedMonthly = Math.min(monthly, cost);
+    const deductedPermanent = cost - deductedMonthly;
+    u.geoCredits = monthly - deductedMonthly;
+    u.geoPermanentCredits = permanent - deductedPermanent;
     const ledgerEntry = await this._appendGeoLedger(env, {
-      userId: u.id,
-      action: actionKey,
-      delta: -cost,
-      balanceAfter,
-      bucket,
-      domain,
-      detail,
+      ...entry,
+      delta: cost ? -cost : 0,
+      balanceAfter: total - cost,
+      bucket: geoBucket(deductedMonthly, deductedPermanent),
     });
-    const wallet = await this.getUserGeoWallet(env, user);
-    return { ok: true, cost, wallet, ledgerEntry };
+    const wallet = await this._geoReceiptWallet(env, cfg, u);
+    return { ok: true, cost, deductedMonthly, deductedPermanent, wallet, ledgerEntry };
+  },
+
+  async refundGeoCredits(
+    env: CloudflareEnv,
+    user: User,
+    params: {
+      deductedMonthly: number;
+      deductedPermanent: number;
+      domain?: string;
+      detail: string;
+      action?: GeoCreditLedgerEntry['action'];
+    }
+  ): Promise<{
+    ok: true;
+    refundedMonthly: number;
+    refundedPermanent: number;
+    totalRefunded: number;
+    wallet: UserGeoWallet;
+    ledgerEntry: GeoCreditLedgerEntry | null;
+  }> {
+    const refundedMonthly = Math.max(0, Math.floor(Number(params.deductedMonthly) || 0));
+    const refundedPermanent = Math.max(0, Math.floor(Number(params.deductedPermanent) || 0));
+    const totalRefunded = refundedMonthly + refundedPermanent;
+
+    if (totalRefunded <= 0) {
+      const wallet = await this.getUserGeoWallet(env, user);
+      return {
+        ok: true,
+        refundedMonthly: 0,
+        refundedPermanent: 0,
+        totalRefunded: 0,
+        wallet,
+        ledgerEntry: null,
+      };
+    }
+
+    const cfg = await this.getConfig(env);
+    const u = await this._ensureGeoUserRecord(env, user);
+    const entry = {
+      userId: u.id,
+      action: params.action || 'credit_refund' as const,
+      domain: params.domain || '',
+      detail: params.detail,
+    };
+    let ledgerEntry: GeoCreditLedgerEntry;
+    let wallet: UserGeoWallet;
+    if (env.DB) {
+      const committed = await commitGeoCredits(env.DB, entry, refundedMonthly, refundedPermanent);
+      if (!committed) throw new Error('D1 GEO refund was not confirmed');
+      ledgerEntry = committed.ledgerEntry;
+      wallet = await this._geoReceiptWallet(env, cfg, { ...u, ...committed });
+    } else {
+      u.geoCredits = Math.max(0, Number(u.geoCredits ?? 0)) + refundedMonthly;
+      u.geoPermanentCredits = Math.max(0, Number(u.geoPermanentCredits ?? 0)) + refundedPermanent;
+      ledgerEntry = await this._appendGeoLedger(env, {
+        ...entry,
+        delta: totalRefunded,
+        balanceAfter: u.geoCredits + u.geoPermanentCredits,
+        bucket: geoBucket(refundedMonthly, refundedPermanent),
+      });
+      wallet = await this._geoReceiptWallet(env, cfg, u);
+    }
+    return {
+      ok: true,
+      refundedMonthly,
+      refundedPermanent,
+      totalRefunded,
+      wallet,
+      ledgerEntry,
+    };
   },
 
   async claimFreeMonthlyGeoCredits(
@@ -3277,39 +3516,50 @@ export const ServerStore = {
     const cfg = await this.getConfig(env);
     const u = await this._ensureGeoUserRecord(env, user);
     const currentMonth = new Date().toISOString().slice(0, 7);
-    if ((u.geoLastFreeClaim || '') === currentMonth) {
-      return { ok: false, error: `本月（${currentMonth}）免费积分已领取，下月 1 日将自动刷新。` };
-    }
-    const monthly = Math.max(0, Number(u.geoCredits ?? 0));
     const cap = cfg.geoConfig.freeBalanceCap;
-    if (monthly >= cap) {
-      return { ok: false, error: `当前免费/周期积分已达上限 ${cap}，消耗后再领取可避免浪费。` };
-    }
-    const granted = Math.min(cfg.geoConfig.freeMonthlyGrant, cap - monthly);
-    const newMonthly = monthly + granted;
-    const permanent = Math.max(0, Number(u.geoPermanentCredits ?? 0));
+    const grantAmount = Math.max(0, cfg.geoConfig.freeMonthlyGrant);
+    if (!grantAmount) return { ok: false, error: '本月暂无可领取的免费积分。' };
+    const alreadyClaimed = `本月（${currentMonth}）免费积分已领取，下月 1 日将自动刷新。`;
+    const capReached = `当前免费/周期积分已达上限 ${cap}，消耗后再领取可避免浪费。`;
+    const detail = (points: number) => `领取 ${currentMonth} 免费 GEO/SEO 月度积分 +${points}`;
 
     if (env.DB) {
-      await env.DB.prepare(
-        'UPDATE users SET geo_credits = ?, geo_last_free_claim = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-      )
-        .bind(newMonthly, currentMonth, u.id)
-        .run();
-    } else {
-      u.geoCredits = newMonthly;
-      u.geoLastFreeClaim = currentMonth;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const current = await env.DB.prepare(
+          'SELECT geo_credits, geo_permanent_credits, geo_last_free_claim FROM users WHERE id = ?'
+        ).bind(u.id).first<ClaimSnapshot>();
+        if (!current) throw new Error('GEO wallet row disappeared during monthly claim');
+        if ((current.geo_last_free_claim ?? '') >= currentMonth) return { ok: false, error: alreadyClaimed };
+        const granted = Math.min(grantAmount, cap - Math.max(0, current.geo_credits));
+        if (granted <= 0) return { ok: false, error: capReached };
+        const committed = await commitGeoBalance(env.DB, {
+          action: 'free_monthly_claim', userId: u.id, month: currentMonth, expected: current,
+          delta: granted, detail: detail(granted),
+        });
+        if (!committed) continue;
+        const wallet = await this._geoReceiptWallet(env, cfg, committed.user);
+        return { ok: true, granted, wallet, ledgerEntry: committed.ledgerEntry };
+      }
+      throw new Error('Monthly GEO claim conflicted with concurrent wallet updates');
     }
 
+    if ((u.geoLastFreeClaim ?? '') >= currentMonth) return { ok: false, error: alreadyClaimed };
+    const monthly = Math.max(0, u.geoCredits ?? 0);
+    const granted = Math.min(grantAmount, cap - monthly);
+    if (granted <= 0) return { ok: false, error: capReached };
+    u.geoCredits = monthly + granted;
+    u.geoLastFreeClaim = currentMonth;
+    const receipt = { ...u };
     const ledgerEntry = await this._appendGeoLedger(env, {
       userId: u.id,
       action: 'free_monthly_claim',
       delta: granted,
-      balanceAfter: newMonthly + permanent,
+      balanceAfter: u.geoCredits + Math.max(0, u.geoPermanentCredits ?? 0),
       bucket: 'monthly',
       domain: '',
-      detail: `领取 ${currentMonth} 免费 GEO/SEO 月度积分 +${granted}`,
+      detail: detail(granted),
     });
-    const wallet = await this.getUserGeoWallet(env, user);
+    const wallet = await this._geoReceiptWallet(env, cfg, receipt);
     return { ok: true, granted, wallet, ledgerEntry };
   },
 
@@ -3319,31 +3569,28 @@ export const ServerStore = {
     rawTierId: string,
     lang: Language = 'zh'
   ): Promise<{ wallet: UserGeoWallet; ledgerEntry: GeoCreditLedgerEntry; order: DomainOrder }> {
+    if (!['free', 'pro', 'enterprise', 'growth', 'flagship'].includes(rawTierId.trim().toLowerCase())) {
+      throw new Error('无效的会员订阅方案');
+    }
     const tierId = normalizeGeoTierId(rawTierId);
     const cfg = await this.getConfig(env);
     const tierCfg = cfg.geoConfig.tiers[tierId];
     if (!tierCfg) throw new Error('无效的会员订阅方案');
 
     const u = await this._ensureGeoUserRecord(env, user);
-    const grant = Math.max(0, tierCfg.monthlyPointsGrant);
-    const newMonthly = Math.max(Number(u.geoCredits ?? 0), 0) + grant;
-    const permanent = Math.max(0, Number(u.geoPermanentCredits ?? 0));
-    const localized = resolveLocalizedPrice(tierCfg, lang);
-
-    if (env.DB) {
-      await env.DB.prepare(
-        'UPDATE users SET geo_plan = ?, plan = ?, geo_credits = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-      )
-        .bind(tierId, tierId, newMonthly, u.id)
-        .run();
-    } else {
-      u.geoTier = tierId;
-      u.plan = tierId;
-      u.geoCredits = newMonthly;
+    const currentGeoTier = resolveEffectiveGeoTier(u);
+    const currentPlan = normalizeGeoTierId(u.plan);
+    if (tierId === currentGeoTier) {
+      throw new Error(tierId === 'free'
+        ? '当前已是免费基础版，无需重复切换；月度免费积分请通过「领取免费积分」获取。'
+        : '当前已处于该订阅档位，无需重复切换。');
     }
 
+    // Switching to 'free' must NEVER grant points (free points only come from monthly atomic claim)
+    const grant = tierId === 'free' ? 0 : Math.max(0, Math.floor(Number(tierCfg.monthlyPointsGrant) || 0));
+    const localized = resolveLocalizedPrice(tierCfg, lang);
     const order: DomainOrder = {
-      id: `ord_geo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `ord_geo_${crypto.randomUUID()}`,
       domainName: `Membership · ${lang === 'zh' ? tierCfg.nameZh : tierCfg.nameEn}`,
       buyerId: u.id,
       buyerName: u.name,
@@ -3355,27 +3602,32 @@ export const ServerStore = {
       status: 'paid',
       createdAt: new Date().toISOString(),
     };
+    const detail = grant > 0
+      ? `开通/切换「${tierCfg.nameZh}」，同步生效域名配额并发放月度积分 +${grant}（${localized.formatted}/月）`
+      : `切换至「${tierCfg.nameZh}」，同步生效域名配额（不额外发放积分）`;
+    let receipt: User;
+    let ledgerEntry: GeoCreditLedgerEntry;
     if (env.DB) {
-      await env.DB.prepare(
-        'INSERT INTO domain_orders (id, domain_name, buyer_id, buyer_name, buyer_email, amount, currency, payment_method, order_type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-        .bind(order.id, order.domainName, order.buyerId, order.buyerName, order.buyerEmail, order.amount, order.currency, order.paymentMethod, order.orderType, order.status)
-        .run();
+      const committed = await commitGeoBalance(env.DB, {
+        action: 'tier_upgrade', userId: u.id, order, delta: grant, detail,
+        tier: tierId, fromTier: currentGeoTier, fromPlan: currentPlan,
+      });
+      if (!committed) throw new Error('订阅档位已变更，请刷新后确认。');
+      receipt = committed.user;
+      ledgerEntry = committed.ledgerEntry;
     } else {
+      u.geoTier = tierId;
+      u.plan = tierId;
+      u.geoCredits = Math.max(0, u.geoCredits ?? 0) + grant;
+      receipt = { ...u };
       getMemoryStore().orders.unshift(order);
+      ledgerEntry = await this._appendGeoLedger(env, {
+        userId: u.id, action: 'tier_upgrade', delta: grant, bucket: 'monthly', domain: '', detail,
+        balanceAfter: u.geoCredits + Math.max(0, u.geoPermanentCredits ?? 0),
+      });
     }
-
-    const ledgerEntry = await this._appendGeoLedger(env, {
-      userId: u.id,
-      action: 'tier_upgrade',
-      delta: grant,
-      balanceAfter: newMonthly + permanent,
-      bucket: 'monthly',
-      domain: '',
-      detail: `开通/切换「${tierCfg.nameZh}」，同步生效域名配额并发放月度积分 +${grant}（${localized.formatted}/月）`,
-    });
     await this.logAudit(env, 'Membership Tier Upgrade', u.email || u.id, 'success', `Switched to ${tierId} (+${grant} pts, ${localized.formatted} ${localized.currency})`);
-    const wallet = await this.getUserGeoWallet(env, { ...user, plan: tierId, geoTier: tierId });
+    const wallet = await this._geoReceiptWallet(env, cfg, receipt);
     return { wallet, ledgerEntry, order };
   },
 
@@ -3390,23 +3642,13 @@ export const ServerStore = {
     if (!pack) throw new Error('无效的积分加油包');
 
     const u = await this._ensureGeoUserRecord(env, user);
-    const monthly = Math.max(0, Number(u.geoCredits ?? 0));
-    const newPermanent = Math.max(0, Number(u.geoPermanentCredits ?? 0)) + pack.points;
+    const points = Math.max(0, Math.floor(Number(pack.points) || 0));
+    if (!points) throw new Error('积分加油包积分数量无效。');
     const localized = resolveLocalizedPrice(pack, lang);
 
-    if (env.DB) {
-      await env.DB.prepare(
-        'UPDATE users SET geo_permanent_credits = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-      )
-        .bind(newPermanent, u.id)
-        .run();
-    } else {
-      u.geoPermanentCredits = newPermanent;
-    }
-
     const order: DomainOrder = {
-      id: `ord_pack_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      domainName: `GEO Credits · ${lang === 'zh' ? pack.nameZh : pack.nameEn} (${pack.points} pts)`,
+      id: `ord_pack_${crypto.randomUUID()}`,
+      domainName: `GEO Credits · ${lang === 'zh' ? pack.nameZh : pack.nameEn} (${points} pts)`,
       buyerId: u.id,
       buyerName: u.name,
       buyerEmail: u.email,
@@ -3417,56 +3659,55 @@ export const ServerStore = {
       status: 'paid',
       createdAt: new Date().toISOString(),
     };
+    const detail = `购入「${pack.nameZh}」+${points} 永久积分（${localized.formatted} ${localized.currency}）`;
+    let receipt: User;
+    let ledgerEntry: GeoCreditLedgerEntry;
     if (env.DB) {
-      await env.DB.prepare(
-        'INSERT INTO domain_orders (id, domain_name, buyer_id, buyer_name, buyer_email, amount, currency, payment_method, order_type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      )
-        .bind(order.id, order.domainName, order.buyerId, order.buyerName, order.buyerEmail, order.amount, order.currency, order.paymentMethod, order.orderType, order.status)
-        .run();
+      const committed = await commitGeoBalance(env.DB, {
+        action: 'pack_purchase', userId: u.id, delta: points, order, detail,
+      });
+      if (!committed) throw new Error('积分包订单未写入，请核对账户状态。');
+      receipt = committed.user;
+      ledgerEntry = committed.ledgerEntry;
     } else {
+      u.geoPermanentCredits = Math.max(0, u.geoPermanentCredits ?? 0) + points;
+      receipt = { ...u };
       getMemoryStore().orders.unshift(order);
+      ledgerEntry = await this._appendGeoLedger(env, {
+        userId: u.id, action: 'pack_purchase', delta: points, bucket: 'permanent', domain: '', detail,
+        balanceAfter: Math.max(0, u.geoCredits ?? 0) + u.geoPermanentCredits,
+      });
     }
-
-    const ledgerEntry = await this._appendGeoLedger(env, {
-      userId: u.id,
-      action: 'pack_purchase',
-      delta: pack.points,
-      balanceAfter: monthly + newPermanent,
-      bucket: 'permanent',
-      domain: '',
-      detail: `购入「${pack.nameZh}」+${pack.points} 永久积分（${localized.formatted} ${localized.currency}）`,
-    });
-    await this.logAudit(env, 'GEO Credit Pack Purchase', u.email || u.id, 'success', `${pack.id}: +${pack.points} permanent pts (${localized.formatted} ${localized.currency})`);
-    const wallet = await this.getUserGeoWallet(env, user);
+    await this.logAudit(env, 'GEO Credit Pack Purchase', u.email || u.id, 'success', `${pack.id}: +${points} permanent pts (${localized.formatted} ${localized.currency})`);
+    const wallet = await this._geoReceiptWallet(env, cfg, receipt);
     return { wallet, ledgerEntry, order };
   },
 
   async saveGeoAudit(env: CloudflareEnv, snapshot: GeoAuditSnapshot): Promise<GeoAuditSnapshot> {
     if (env.DB) {
-      try {
-        await env.DB.prepare(
-          'INSERT INTO geo_audits (id, owner_id, domain, target_url, is_owned_niux, mode, overall_score, geo_score, seo_score, grade, payload_json, credits_spent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      const result = await env.DB.prepare(
+        'INSERT INTO geo_audits (id, owner_id, domain, target_url, is_owned_niux, mode, overall_score, geo_score, seo_score, grade, payload_json, credits_spent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+        .bind(
+          snapshot.id,
+          snapshot.ownerId,
+          snapshot.domain,
+          snapshot.targetUrl,
+          snapshot.isOwnedNiuxDomain ? 1 : 0,
+          snapshot.mode,
+          snapshot.overallScore,
+          snapshot.geoScore,
+          snapshot.seoScore,
+          snapshot.grade,
+          JSON.stringify(snapshot),
+          snapshot.creditsSpent,
+          snapshot.createdAt
         )
-          .bind(
-            snapshot.id,
-            snapshot.ownerId,
-            snapshot.domain,
-            snapshot.targetUrl,
-            snapshot.isOwnedNiuxDomain ? 1 : 0,
-            snapshot.mode,
-            snapshot.overallScore,
-            snapshot.geoScore,
-            snapshot.seoScore,
-            snapshot.grade,
-            JSON.stringify(snapshot),
-            snapshot.creditsSpent,
-            snapshot.createdAt
-          )
-          .run();
-        return snapshot;
-      } catch (e) {
-        console.warn('D1 saveGeoAudit warning:', e);
+        .run();
+      if (!result.success || result.meta?.changes !== 1) {
+        throw new Error('D1 GEO audit write was not confirmed');
       }
+      return snapshot;
     }
     const mem = getMemoryStore();
     mem.geoAudits.unshift(snapshot);
@@ -3476,7 +3717,14 @@ export const ServerStore = {
 
   async getGeoAudits(
     env: CloudflareEnv,
-    filters?: { ownerId?: string; domain?: string; limit?: number }
+    filters?: {
+      ownerId?: string;
+      domain?: string;
+      mode?: GeoAuditSnapshot['mode'];
+      createdAfter?: string;
+      strict?: boolean;
+      limit?: number;
+    }
   ): Promise<GeoAuditSnapshot[]> {
     const limit = filters?.limit || 60;
     if (env.DB) {
@@ -3491,6 +3739,14 @@ export const ServerStore = {
         if (filters?.domain) {
           clauses.push('domain = ?');
           binds.push(filters.domain.toLowerCase());
+        }
+        if (filters?.mode) {
+          clauses.push('mode = ?');
+          binds.push(filters.mode);
+        }
+        if (filters?.createdAfter) {
+          clauses.push('created_at >= ?');
+          binds.push(filters.createdAfter);
         }
         if (clauses.length > 0) sql += ` WHERE ${clauses.join(' AND ')}`;
         sql += ' ORDER BY created_at DESC LIMIT ?';
@@ -3507,6 +3763,7 @@ export const ServerStore = {
           })
           .filter((x): x is GeoAuditSnapshot => Boolean(x));
       } catch {
+        if (filters?.strict) throw new Error('GEO audit history unavailable');
         return [];
       }
     }
@@ -3517,7 +3774,245 @@ export const ServerStore = {
       const target = filters.domain.toLowerCase();
       list = list.filter((a) => a.domain.toLowerCase() === target);
     }
+    if (filters?.mode) list = list.filter((a) => a.mode === filters.mode);
+    if (filters?.createdAfter) list = list.filter((a) => a.createdAt >= filters.createdAfter!);
     return list.slice(0, limit);
+  },
+
+  async saveGeoCitationCheck(
+    env: CloudflareEnv,
+    record: GeoCitationCheckRecord
+  ): Promise<GeoCitationCheckRecord> {
+    const [saved] = await this.saveGeoCitationChecks(env, [record]);
+    return saved;
+  },
+
+  async saveGeoCitationChecks(
+    env: CloudflareEnv,
+    records: GeoCitationCheckRecord[]
+  ): Promise<GeoCitationCheckRecord[]> {
+    if (!records.length || records.length > 3) throw new Error('Expected 1–3 visibility results');
+    const rows = records.map((record): GeoCitationCheckRecord => ({
+      ...record,
+      id: record.id || `geo_cit_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      domain: (record.domain || '').trim().toLowerCase(),
+      brandName: (record.brandName || '').trim(),
+      queryText: (record.queryText || '').trim(),
+      promptType: record.promptType === 'branded_control' ? 'branded_control' : 'neutral_category',
+      modelUsed: (record.modelUsed || '').trim(),
+      mentioned: Boolean(record.mentioned),
+      mentionRank:
+        typeof record.mentionRank === 'number' && Number.isFinite(record.mentionRank)
+          ? Math.max(1, Math.floor(record.mentionRank))
+          : null,
+      domainCited: Boolean(record.domainCited),
+      citedUrls: Array.isArray(record.citedUrls) ? record.citedUrls : [],
+      competitorDomains: Array.isArray(record.competitorDomains) ? record.competitorDomains : [],
+      answerExcerpt: String(record.answerExcerpt || ''),
+      creditsSpent: Math.max(0, Math.floor(Number(record.creditsSpent) || 0)),
+      latencyMs: Math.max(0, Math.floor(Number(record.latencyMs) || 0)),
+      createdAt: record.createdAt || new Date().toISOString(),
+    }));
+
+    if (env.DB) {
+      // One insert per run: no partial history if any of the up to three rows fails.
+      const values = rows.map((normalized) => [
+        normalized.id,
+        normalized.ownerId,
+        normalized.domain,
+        normalized.brandName,
+        normalized.queryText,
+        normalized.promptType,
+        normalized.modelUsed,
+        normalized.mentioned ? 1 : 0,
+        normalized.mentionRank,
+        normalized.domainCited ? 1 : 0,
+        JSON.stringify(normalized.citedUrls),
+        JSON.stringify(normalized.competitorDomains),
+        normalized.answerExcerpt,
+        normalized.creditsSpent,
+        normalized.latencyMs,
+        normalized.createdAt
+      ]);
+      const placeholders = values.map(row => `(${row.map(() => '?').join(',')})`).join(',');
+      const result = await env.DB.prepare(
+        `INSERT INTO geo_citation_checks (
+          id, owner_id, domain, brand_name, query_text, prompt_type, model_used,
+          mentioned, mention_rank, domain_cited, cited_urls_json, competitor_domains_json,
+          answer_excerpt, credits_spent, latency_ms, created_at
+        ) VALUES ${placeholders}`
+      ).bind(...values.flat()).run();
+      if (!result.success) throw new Error('GEO citation history write failed');
+    } else {
+      const mem = getMemoryStore();
+      mem.geoCitationChecks.unshift(...rows);
+      if (mem.geoCitationChecks.length > 300) mem.geoCitationChecks.length = 300;
+    }
+    return rows;
+  },
+
+  async getGeoCitationChecks(
+    env: CloudflareEnv,
+    filters?: {
+      ownerId?: string;
+      domain?: string;
+      promptType?: GeoCitationPromptType;
+      createdAfter?: string;
+      strict?: boolean;
+      limit?: number;
+    }
+  ): Promise<GeoCitationCheckRecord[]> {
+    const limit = Math.min(Math.max(1, Math.floor(Number(filters?.limit) || 30)), 200);
+    if (env.DB) {
+      try {
+        let sql = `SELECT
+          id, owner_id, domain, brand_name, query_text, prompt_type, model_used,
+          mentioned, mention_rank, domain_cited, cited_urls_json, competitor_domains_json,
+          answer_excerpt, credits_spent, latency_ms, created_at
+          FROM geo_citation_checks`;
+        const clauses: string[] = [];
+        const binds: unknown[] = [];
+        if (filters?.ownerId) {
+          clauses.push('owner_id = ?');
+          binds.push(filters.ownerId);
+        }
+        if (filters?.domain) {
+          clauses.push('domain = ?');
+          binds.push(filters.domain.trim().toLowerCase());
+        }
+        if (filters?.promptType) {
+          clauses.push('prompt_type = ?');
+          binds.push(filters.promptType);
+        }
+        if (filters?.createdAfter) {
+          clauses.push('created_at >= ?');
+          binds.push(filters.createdAfter);
+        }
+        if (clauses.length > 0) sql += ` WHERE ${clauses.join(' AND ')}`;
+        sql += ' ORDER BY created_at DESC LIMIT ?';
+        binds.push(limit);
+
+        const res = await env.DB.prepare(sql).bind(...binds).all<any>();
+        return (res.results || []).map((r) => {
+          let citedUrls: GeoCitationUrlItem[] = [];
+          try {
+            const parsed = JSON.parse(r.cited_urls_json || '[]');
+            if (Array.isArray(parsed)) citedUrls = parsed;
+          } catch {
+            citedUrls = [];
+          }
+          let competitorDomains: GeoCitationCompetitorItem[] = [];
+          try {
+            const parsed = JSON.parse(r.competitor_domains_json || '[]');
+            if (Array.isArray(parsed)) competitorDomains = parsed;
+          } catch {
+            competitorDomains = [];
+          }
+          const promptType: GeoCitationPromptType =
+            r.prompt_type === 'branded_control' ? 'branded_control' : 'neutral_category';
+          return {
+            id: String(r.id),
+            ownerId: String(r.owner_id),
+            domain: String(r.domain || ''),
+            brandName: String(r.brand_name || ''),
+            queryText: String(r.query_text || ''),
+            promptType,
+            modelUsed: String(r.model_used || ''),
+            mentioned: Boolean(r.mentioned),
+            mentionRank:
+              r.mention_rank === null || r.mention_rank === undefined
+                ? null
+                : Number.isFinite(Number(r.mention_rank))
+                  ? Number(r.mention_rank)
+                  : null,
+            domainCited: Boolean(r.domain_cited),
+            citedUrls,
+            competitorDomains,
+            answerExcerpt: String(r.answer_excerpt || ''),
+            creditsSpent: Number(r.credits_spent ?? 0),
+            latencyMs: Number(r.latency_ms ?? 0),
+            createdAt: String(r.created_at || ''),
+          };
+        });
+      } catch (e) {
+        if (filters?.strict) throw new Error('GEO citation history unavailable');
+        console.warn('D1 getGeoCitationChecks warning (table may not be migrated yet):', e);
+        return [];
+      }
+    }
+
+    let list = getMemoryStore().geoCitationChecks;
+    if (filters?.ownerId) list = list.filter((c) => c.ownerId === filters.ownerId);
+    if (filters?.domain) {
+      const target = filters.domain.trim().toLowerCase();
+      list = list.filter((c) => c.domain.toLowerCase() === target);
+    }
+    if (filters?.promptType) list = list.filter((c) => c.promptType === filters.promptType);
+    if (filters?.createdAfter) list = list.filter((c) => c.createdAt >= filters.createdAfter!);
+    return list.slice(0, limit);
+  },
+
+  async getPublishTarget(env: CloudflareEnv, domain: string, ownerId: string) {
+    if (env.DB) return readPublishTarget(env.DB, domain, ownerId);
+    return this._memoryPublishTarget(domain, ownerId);
+  },
+
+  _memoryPublishTarget(domain: string, ownerId: string) {
+    const mem = getMemoryStore();
+    const owned = mem.domains.find(d => d.fullAddress === domain && d.status === 'sold' &&
+      d.ownerId === ownerId && !d.allowRegistration && (!d.expiryDate || d.expiryDate >= new Date().toISOString().slice(0, 10)));
+    if (!owned) return null;
+    const reg = mem.registrations.find(r => r.domainName === domain && (!r.domainId || r.domainId === owned.id) &&
+      r.ownerId === ownerId && r.status === 'active' && Date.parse(r.expiresAt) > Date.now());
+    return reg ? { description: owned.description, registrationId: reg.id } : null;
+  },
+
+  async getPublishReceipt(env: CloudflareEnv, operation: PublishInput['operation']) {
+    if (env.DB) return readPublishReceipt(env.DB, operation);
+    const mem = getMemoryStore();
+    const entry = mem.geoCreditLedger.find(e => e.id === operation.id);
+    if (!entry) return null;
+    const current = mem.geoHostedAssets.find(a => a.domain === entry.domain && a.ownerId === entry.userId);
+    return { ...entry, matches: Number(mem.auditLogs.some(a => a.id === `${operation.auditId}:${current?.version}`)) };
+  },
+
+  async publishGeoAsset(env: CloudflareEnv, input: PublishInput) {
+    const { config, user, domain, operation, previous, registrationId } = input;
+    if (env.DB) {
+      const result = await commitGeoPublish(env.DB, input);
+      if (!result) return null;
+      return { asset: result.asset, ledgerEntry: result.ledgerEntry,
+        wallet: this._buildGeoWallet(config, result.user, result.count) };
+    }
+    // Preview has no DB. Keep validation and mutations synchronous so concurrent
+    // requests cannot interleave between the balance and hosting updates.
+    const mem = getMemoryStore();
+    const owner = mem.users.find(u => u.id === user.id);
+    const old = mem.geoHostedAssets.find(a => a.domain === domain);
+    if (!owner || this._memoryPublishTarget(domain, user.id)?.registrationId !== registrationId ||
+        old?.id !== previous?.id || old?.version !== previous?.version || old?.isActive !== previous?.isActive ||
+        mem.geoCreditLedger.some(e => e.id === operation.id)) return null;
+    const count = mem.geoHostedAssets.filter(a => a.ownerId === user.id && a.isActive).length;
+    const wallet = this._buildGeoWallet(config, owner, count);
+    const limit = wallet.maxHostedDomains === 0 && wallet.permanentPoints > 0 ? 1 : wallet.maxHostedDomains;
+    const needsSlot = !old?.isActive || old.ownerId !== user.id;
+    const cost = config.geoConfig.actionCosts.edgePublish;
+    if (wallet.totalPoints < cost || (needsSlot && limit !== -1 && count >= limit)) return null;
+    const now = new Date().toISOString();
+    const asset: GeoHostedAsset = { ...input.asset, id: old?.id ?? `geo_asset_${crypto.randomUUID()}`,
+      version: (old?.version ?? 0) + 1, publishedAt: old?.publishedAt ?? now, updatedAt: now };
+    const monthly = Math.min(wallet.monthlyPoints, cost);
+    const ledgerEntry: GeoCreditLedgerEntry = { id: operation.id, userId: user.id, action: 'edgePublish',
+      delta: -cost, balanceAfter: wallet.totalPoints - cost, bucket: geoBucket(monthly, cost - monthly),
+      domain, detail: `发布站内边缘托管资产 (${domain})`, createdAt: now };
+    owner.geoCredits = wallet.monthlyPoints - monthly;
+    owner.geoPermanentCredits = wallet.permanentPoints - (cost - monthly);
+    if (old) mem.geoHostedAssets[mem.geoHostedAssets.indexOf(old)] = asset;
+    else mem.geoHostedAssets.unshift(asset);
+    mem.geoCreditLedger.unshift(ledgerEntry);
+    mem.auditLogs.unshift({ id: `${operation.auditId}:${asset.version}`, timestamp: now, action: 'GEO Edge Publish',
+      operator: user.email || user.id, status: 'success', details: `Published hosted GEO assets v${asset.version} for ${domain}` });
+    return { asset, ledgerEntry, wallet: this._buildGeoWallet(config, owner, count + Number(needsSlot)) };
   },
 
   async saveHostedGeoAsset(
@@ -3525,61 +4020,96 @@ export const ServerStore = {
     input: Omit<GeoHostedAsset, 'id' | 'version' | 'publishedAt' | 'updatedAt'>
   ): Promise<GeoHostedAsset> {
     const domain = input.domain.trim().toLowerCase();
-    const existing = await this.getHostedGeoAssetByDomain(env, domain);
     const now = new Date().toISOString();
     const asset: GeoHostedAsset = {
       ...input,
-      id: existing?.id || `geo_asset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `geo_asset_${crypto.randomUUID()}`,
       domain,
-      version: (existing?.version || 0) + 1,
-      publishedAt: existing?.publishedAt || now,
+      version: 1,
+      publishedAt: now,
       updatedAt: now,
     };
 
     if (env.DB) {
-      try {
-        await env.DB.prepare(
-          `INSERT INTO geo_hosted_assets (id, domain, owner_id, llms_txt, llms_full_txt, robots_txt, schema_json_ld, sitemap_xml, indexnow_key, crawler_policy_json, is_active, version, published_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(domain) DO UPDATE SET
-             owner_id = excluded.owner_id,
-             llms_txt = excluded.llms_txt,
-             llms_full_txt = excluded.llms_full_txt,
-             robots_txt = excluded.robots_txt,
-             schema_json_ld = excluded.schema_json_ld,
-             sitemap_xml = excluded.sitemap_xml,
-             indexnow_key = excluded.indexnow_key,
-             crawler_policy_json = excluded.crawler_policy_json,
-             is_active = excluded.is_active,
-             version = excluded.version,
-             updated_at = excluded.updated_at`
+      const { tiers } = (await this.getConfig(env)).geoConfig;
+      // The quota predicate and the UPSERT share one SQLite write statement.
+      // Only an active row belonging to this owner can reuse an existing slot.
+      const result = await env.DB.prepare(
+        `INSERT INTO geo_hosted_assets (id, domain, owner_id, llms_txt, llms_full_txt, robots_txt, schema_json_ld, sitemap_xml, indexnow_key, crawler_policy_json, is_active, version, published_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE ? = 0 OR EXISTS (
+           SELECT 1 FROM geo_hosted_assets WHERE domain = ? AND owner_id = ? AND is_active = 1
+         ) OR EXISTS (
+           SELECT 1 FROM (
+             SELECT id, CASE
+               WHEN geo_plan IN ('enterprise', 'flagship') THEN ?
+               WHEN geo_plan IN ('pro', 'growth') THEN ?
+               ELSE ?
+             END AS cap FROM users WHERE id = ?
+           ) AS owner
+           WHERE cap = -1 OR (
+             SELECT COUNT(*) FROM geo_hosted_assets WHERE owner_id = owner.id AND is_active = 1
+           ) < cap
+         )
+         ON CONFLICT(domain) DO UPDATE SET
+           owner_id = excluded.owner_id,
+           llms_txt = excluded.llms_txt,
+           llms_full_txt = excluded.llms_full_txt,
+           robots_txt = excluded.robots_txt,
+           schema_json_ld = excluded.schema_json_ld,
+           sitemap_xml = excluded.sitemap_xml,
+           indexnow_key = excluded.indexnow_key,
+           crawler_policy_json = excluded.crawler_policy_json,
+           is_active = excluded.is_active,
+           version = geo_hosted_assets.version + 1,
+           updated_at = excluded.updated_at
+         RETURNING id, version, published_at`
+      )
+        .bind(
+          asset.id,
+          asset.domain,
+          asset.ownerId,
+          asset.llmsTxt,
+          asset.llmsFullTxt,
+          asset.robotsTxt,
+          asset.schemaJsonLd,
+          asset.sitemapXml,
+          asset.indexNowKey,
+          JSON.stringify(asset.crawlerPolicy || {}),
+          asset.isActive ? 1 : 0,
+          asset.version,
+          asset.publishedAt,
+          asset.updatedAt,
+          asset.isActive ? 1 : 0,
+          domain,
+          asset.ownerId,
+          hostingSlotCap(tiers.enterprise.maxHostedDomains),
+          hostingSlotCap(tiers.pro.maxHostedDomains),
+          hostingSlotCap(tiers.free.maxHostedDomains),
+          asset.ownerId
         )
-          .bind(
-            asset.id,
-            asset.domain,
-            asset.ownerId,
-            asset.llmsTxt,
-            asset.llmsFullTxt,
-            asset.robotsTxt,
-            asset.schemaJsonLd,
-            asset.sitemapXml,
-            asset.indexNowKey,
-            JSON.stringify(asset.crawlerPolicy || {}),
-            asset.isActive ? 1 : 0,
-            asset.version,
-            asset.publishedAt,
-            asset.updatedAt
-          )
-          .run();
-        return asset;
-      } catch (e) {
-        console.warn('D1 saveHostedGeoAsset warning:', e);
-      }
+        .all<{ id: string; version: number; published_at: string }>();
+      if (!result.success) throw new Error(result.error || 'D1 GEO hosting write failed');
+      if (result.results.length === 0) throw new GeoHostingLimitError();
+      const row = result.results[0];
+      return { ...asset, id: row.id, version: row.version, publishedAt: row.published_at };
     }
 
     const mem = getMemoryStore();
     const idx = mem.geoHostedAssets.findIndex((a) => a.domain.toLowerCase() === domain);
-    if (idx >= 0) {
+    const existing = mem.geoHostedAssets[idx];
+    if (asset.isActive && !(existing?.isActive && existing.ownerId === asset.ownerId)) {
+      const owner = mem.users.find((u) => u.id === asset.ownerId);
+      if (!owner) throw new GeoHostingLimitError();
+      const cap = hostingSlotCap(mem.config.geoConfig.tiers[resolveEffectiveGeoTier(owner)].maxHostedDomains);
+      if (cap !== -1 && mem.geoHostedAssets.filter((a) => a.ownerId === asset.ownerId && a.isActive).length >= cap) {
+        throw new GeoHostingLimitError();
+      }
+    }
+    if (existing) {
+      asset.id = existing.id;
+      asset.version = existing.version + 1;
+      asset.publishedAt = existing.publishedAt;
       mem.geoHostedAssets[idx] = asset;
     } else {
       mem.geoHostedAssets.unshift(asset);
@@ -3625,42 +4155,64 @@ export const ServerStore = {
     return ownerId ? list.filter((a) => a.ownerId === ownerId) : list;
   },
 
+  async getActiveHostedGeoSchema(
+    env: CloudflareEnv,
+    domain: string
+  ): Promise<Pick<GeoHostedAsset, 'schemaJsonLd' | 'version'> | null> {
+    if (env.DB) {
+      return env.DB.prepare(
+        'SELECT schema_json_ld AS schemaJsonLd, version FROM geo_hosted_assets WHERE domain = ? AND is_active = 1 LIMIT 1'
+      ).bind(domain).first<{ schemaJsonLd: string; version: number }>();
+    }
+    const hosted = await this.getHostedGeoAssetByDomain(env, domain);
+    return hosted?.isActive ? hosted : null;
+  },
+
   async getHostedGeoAssetByDomain(env: CloudflareEnv, domain: string): Promise<GeoHostedAsset | null> {
     const clean = (domain || '').trim().toLowerCase();
     if (!clean) return null;
     if (env.DB) {
-      try {
-        const r = await env.DB.prepare('SELECT * FROM geo_hosted_assets WHERE domain = ? LIMIT 1')
-          .bind(clean)
-          .first<any>();
-        if (!r) return null;
-        return {
-          id: r.id,
-          domain: r.domain,
-          ownerId: r.owner_id,
-          llmsTxt: r.llms_txt || '',
-          llmsFullTxt: r.llms_full_txt || '',
-          robotsTxt: r.robots_txt || '',
-          schemaJsonLd: r.schema_json_ld || '',
-          sitemapXml: r.sitemap_xml || '',
-          indexNowKey: r.indexnow_key || '',
-          crawlerPolicy: (() => {
-            try {
-              return JSON.parse(r.crawler_policy_json || '{}');
-            } catch {
-              return {};
-            }
-          })(),
-          isActive: Boolean(r.is_active),
-          version: Number(r.version || 1),
-          publishedAt: r.published_at,
-          updatedAt: r.updated_at,
-        };
-      } catch {
-        return null;
-      }
+      // A partial publish treats null as a new asset. Never mask a failed read.
+      const r = await env.DB.prepare('SELECT * FROM geo_hosted_assets WHERE domain = ? LIMIT 1')
+        .bind(clean)
+        .first<any>();
+      if (r === null) return null;
+      return {
+        id: r.id,
+        domain: r.domain,
+        ownerId: r.owner_id,
+        llmsTxt: r.llms_txt || '',
+        llmsFullTxt: r.llms_full_txt || '',
+        robotsTxt: r.robots_txt || '',
+        schemaJsonLd: r.schema_json_ld || '',
+        sitemapXml: r.sitemap_xml || '',
+        indexNowKey: r.indexnow_key || '',
+        crawlerPolicy: JSON.parse(r.crawler_policy_json || '{}'),
+        isActive: Boolean(r.is_active),
+        version: Number(r.version || 1),
+        publishedAt: r.published_at,
+        updatedAt: r.updated_at,
+      };
     }
     return getMemoryStore().geoHostedAssets.find((a) => a.domain.toLowerCase() === clean) || null;
+  },
+
+  async deactivateHostedGeoAsset(env: CloudflareEnv, domain: string): Promise<void> {
+    const clean = (domain || '').trim().toLowerCase();
+    if (!clean) return;
+    if (env.DB) {
+      const result = await deactivateHostedAssetStatement(env.DB, clean).run();
+      if (!result.success) throw new Error(result.error || 'D1 hosted asset deactivation failed');
+      return;
+    }
+    const now = new Date().toISOString();
+    const mem = getMemoryStore();
+    for (const asset of mem.geoHostedAssets) {
+      if (asset.domain.toLowerCase() === clean && asset.isActive) {
+        asset.isActive = false;
+        asset.updatedAt = now;
+      }
+    }
   },
 
   async saveGeoPushLog(env: CloudflareEnv, log: GeoPushLog): Promise<GeoPushLog> {
@@ -3889,74 +4441,56 @@ export const ServerStore = {
     if (!cleanReason) {
       return { ok: false, error: '请填写人工调账原因，便于用户账本与系统审计追踪。' };
     }
-    const delta = Math.trunc(Number(input.delta));
-    if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 1000000) {
+    const delta = Number(input.delta);
+    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1000000) {
       return { ok: false, error: '调账积分必须为非零整数（单次绝对值不超过 1,000,000）。' };
     }
 
-    const users = await this.getUsers(env);
-    const target = users.find((u) => u.id === input.userId);
-    if (!target) {
-      return { ok: false, error: '未找到目标用户账号。' };
-    }
-
-    const ensured = await this._ensureGeoUserRecord(env, target);
-    const currentMonthly = Math.max(0, Number(ensured.geoCredits ?? 0));
-    const currentPermanent = Math.max(0, Number(ensured.geoPermanentCredits ?? 0));
-
-    let nextMonthly = currentMonthly;
-    let nextPermanent = currentPermanent;
-
-    if (input.bucket === 'permanent') {
-      nextPermanent = currentPermanent + delta;
-      if (nextPermanent < 0) {
-        return {
-          ok: false,
-          error: `永久积分不足：当前 ${currentPermanent}，无法扣减 ${Math.abs(delta)}。`,
-        };
-      }
-    } else {
-      nextMonthly = currentMonthly + delta;
-      if (nextMonthly < 0) {
-        return {
-          ok: false,
-          error: `周期积分不足：当前 ${currentMonthly}，无法扣减 ${Math.abs(delta)}。`,
-        };
-      }
-    }
-
-    if (env.DB) {
-      await env.DB.prepare(
-        'UPDATE users SET geo_credits = ?, geo_permanent_credits = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-      )
-        .bind(nextMonthly, nextPermanent, ensured.id)
-        .run();
-    } else {
-      ensured.geoCredits = nextMonthly;
-      ensured.geoPermanentCredits = nextPermanent;
-    }
-
+    const cfg = await this.getConfig(env);
     const bucketLabel = input.bucket === 'permanent' ? '永久积分' : '周期积分';
     const signLabel = delta > 0 ? `+${delta}` : `${delta}`;
-    const ledgerEntry = await this._appendGeoLedger(env, {
-      userId: ensured.id,
-      action: 'admin_adjust',
-      delta,
-      balanceAfter: nextMonthly + nextPermanent,
-      bucket: input.bucket,
-      domain: '',
-      detail: `管理员人工调账（${bucketLabel} ${signLabel}）：${cleanReason}`,
-    });
+    const detail = `管理员人工调账（${bucketLabel} ${signLabel}）：${cleanReason}`;
+    const insufficient = (balance: number) => `${bucketLabel}不足：当前 ${balance}，无法扣减 ${Math.abs(delta)}。`;
+    let receipt: User;
+    let ledgerEntry: GeoCreditLedgerEntry;
+    if (env.DB) {
+      const committed = await commitGeoBalance(env.DB, {
+        userId: input.userId, action: 'admin_adjust', bucket: input.bucket, delta, detail,
+      });
+      if (!committed) {
+        const row = await env.DB.prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+          .bind(input.userId).first<{ geo_credits: number; geo_permanent_credits: number }>();
+        if (!row) return { ok: false, error: '未找到目标用户账号。' };
+        const current = Math.max(0, input.bucket === 'permanent' ? row.geo_permanent_credits : row.geo_credits);
+        if (current + delta < 0) return { ok: false, error: insufficient(current) };
+        throw new Error('D1 GEO adjustment not confirmed');
+      }
+      receipt = committed.user;
+      ledgerEntry = committed.ledgerEntry;
+    } else {
+      const target = getMemoryStore().users.find(u => u.id === input.userId);
+      if (!target) return { ok: false, error: '未找到目标用户账号。' };
+      const u = await this._ensureGeoUserRecord(env, target);
+      const key = input.bucket === 'permanent' ? 'geoPermanentCredits' : 'geoCredits';
+      const current = Math.max(0, u[key] ?? 0);
+      if (current + delta < 0) return { ok: false, error: insufficient(current) };
+      u[key] = current + delta;
+      receipt = { ...u };
+      ledgerEntry = await this._appendGeoLedger(env, {
+        userId: u.id, action: 'admin_adjust', delta, bucket: input.bucket, domain: '', detail,
+        balanceAfter: Math.max(0, u.geoCredits ?? 0) + Math.max(0, u.geoPermanentCredits ?? 0),
+      });
+    }
 
     await this.logAudit(
       env,
       'Admin GEO Credit Adjust',
       operator,
       delta > 0 ? 'success' : 'warning',
-      `${ensured.email || ensured.id} ${input.bucket} ${signLabel} pts -> balance ${nextMonthly + nextPermanent} (${cleanReason})`
+      `${receipt.email || receipt.id} ${input.bucket} ${signLabel} pts -> balance ${ledgerEntry.balanceAfter} (${cleanReason})`
     );
 
-    const wallet = await this.getUserGeoWallet(env, ensured);
+    const wallet = await this._geoReceiptWallet(env, cfg, receipt);
     return { ok: true, wallet, ledgerEntry };
   },
 
@@ -4008,7 +4542,7 @@ export const ServerStore = {
       activeHosted: number;
       totalPushes: number;
       deliveredPushes: number;
-      pushSuccessRate: number;
+      pushSuccessRate: number | null;
       totalPointsConsumed: number;
       totalPointsGranted: number;
       totalActiveBalance: number;
@@ -4035,30 +4569,35 @@ export const ServerStore = {
     ]);
 
     const userMap = new Map(users.map((u) => [u.id, u]));
+    const computeNetConsumed = (entries: GeoCreditLedgerEntry[]) => {
+      const rawSpent = entries
+        .filter((l) => l.delta < 0)
+        .reduce((acc, l) => acc + Math.abs(l.delta), 0);
+      const refunded = entries
+        .filter((l) => l.action === 'credit_refund' && l.delta > 0)
+        .reduce((acc, l) => acc + l.delta, 0);
+      return Math.max(0, rawSpent - refunded);
+    };
 
     const userWallets = await Promise.all(
       users.map(async (u) => {
         const wallet = await this.getUserGeoWallet(env, u);
-        const totalSpent = ledger
-          .filter((l) => l.userId === u.id && l.delta < 0)
-          .reduce((acc, l) => acc + Math.abs(l.delta), 0);
+        const totalSpent = computeNetConsumed(ledger.filter((l) => l.userId === u.id));
         const auditCount = audits.filter((a) => a.ownerId === u.id).length;
         const hostedCount = hostedAssets.filter((h) => h.ownerId === u.id && h.isActive).length;
         return { user: u, wallet, totalSpent, auditCount, hostedCount };
       })
     );
 
-    const totalPointsConsumed = ledger
-      .filter((l) => l.delta < 0)
-      .reduce((acc, l) => acc + Math.abs(l.delta), 0);
+    const totalPointsConsumed = computeNetConsumed(ledger);
     const totalPointsGranted = ledger
-      .filter((l) => l.delta > 0)
+      .filter((l) => l.delta > 0 && l.action !== 'credit_refund')
       .reduce((acc, l) => acc + l.delta, 0);
     const totalActiveBalance = userWallets.reduce((acc, item) => acc + item.wallet.totalPoints, 0);
     const activeHosted = hostedAssets.filter((h) => h.isActive).length;
-    const deliveredPushes = pushLogs.filter((p) => p.status !== 'failed').length;
+    const deliveredPushes = pushLogs.filter((p) => p.status === 'delivered').length;
     const pushSuccessRate =
-      pushLogs.length > 0 ? Math.round((deliveredPushes / pushLogs.length) * 100) : 100;
+      pushLogs.length > 0 ? Math.round((deliveredPushes / pushLogs.length) * 100) : null;
 
     // Build honest 7-day rolling series from real audits & ledger timestamps
     const today = new Date();
@@ -4068,9 +4607,7 @@ export const ServerStore = {
       const dayKey = d.toISOString().slice(0, 10);
       const label = i === 0 ? '今日' : i === 1 ? '昨天' : dayKey.slice(5);
       const dayAudits = audits.filter((a) => (a.createdAt || '').startsWith(dayKey)).length;
-      const daySpent = ledger
-        .filter((l) => l.delta < 0 && (l.createdAt || '').startsWith(dayKey))
-        .reduce((acc, l) => acc + Math.abs(l.delta), 0);
+      const daySpent = computeNetConsumed(ledger.filter((l) => (l.createdAt || '').startsWith(dayKey)));
       dailySeries.push({ label, audits: dayAudits, spent: daySpent });
     }
 
@@ -4263,14 +4800,17 @@ export const ServerStore = {
       mem.domainLastScannedAt[record.domainId] = nowIso;
     }
 
-    if (record.actionTaken === 'auto_suspended' && record.registrationId) {
-      await this.mutateRegistration(
-        env,
-        record.registrationId,
-        'suspend',
-        operator,
-        `内容安全巡检高危自动挂起 (score=${record.riskScore}): ${record.evidence || record.category}`
-      );
+    if (record.actionTaken === 'auto_suspended') {
+      if (record.registrationId) {
+        await this.mutateRegistration(
+          env,
+          record.registrationId,
+          'suspend',
+          operator,
+          `内容安全巡检高危自动挂起 (score=${record.riskScore}): ${record.evidence || record.category}`
+        );
+      }
+      await this.deactivateHostedGeoAsset(env, record.domainName);
     } else if (record.verdict === 'malicious' || record.verdict === 'suspicious' || record.verdict === 'dangling') {
       await this.logAudit(
         env,

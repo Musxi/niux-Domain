@@ -17,7 +17,7 @@ const navLinks = (localeContent.navLinks || []).filter((l) => l.enabled !== fals
 const homeHref = localizedPath('/', lang);
 const altLang: Language = lang === 'zh' ? 'en' : 'zh';
 const altHref = switchLangPath(pathname, altLang);
-const siteName = config.branding.siteName || 'NIUX';
+const siteName = config.branding.siteName || 'NiuX';
 const normPath = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
 const currentPath = normPath(pathname);
 const isActivePath = (href: string) => {
@@ -66,15 +66,6 @@ const isActivePath = (href: string) => {
       >
         {lang === 'zh' ? 'EN' : '中文'}
       </a>
-
-      <button
-        type="button"
-        data-action="toggle-theme"
-        class="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface text-text-muted hover:text-text-main hover:border-text-muted/40 transition"
-        aria-label="Toggle theme"
-      >
-        <span data-theme-icon class="material-symbols-outlined text-[18px]">dark_mode</span>
-      </button>
 
       {user ? (
         <div class="relative">
@@ -164,7 +155,7 @@ const isActivePath = (href: string) => {
         <button
           type="button"
           data-action="open-auth"
-          class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3.5 text-sm font-medium text-white hover:opacity-95 transition whitespace-nowrap"
+          class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
         >
           {t.login}
         </button>

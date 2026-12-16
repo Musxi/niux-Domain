@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { parseLlmsTxtSpec } from '../src/lib/geo/htmlParser.ts';
+import { GUIDES_DATA } from '../src/lib/guides.ts';
 
 const BASE_URL = process.env.E2E_BASE_URL || 'http://127.0.0.1:3000';
 
@@ -222,6 +224,68 @@ test('API rejects invalid DNS target with 400 and persists admin config cleanly'
   assert.equal(getCfg.status, 200);
   const cfg = (await getCfg.json()) as { branding?: Record<string, any> };
   assert.ok(cfg.branding?.siteName, 'Expected branding.siteName from /api/system/config');
+  assert.equal(cfg.branding?.theme?.schemaVersion, 1, 'Expected ThemeSpec v1 in system config');
+  assert.match(cfg.branding?.theme?.color?.warning ?? '', /^#[0-9A-Fa-f]{6}$/);
+
+  const badTheme = await fetch(`${BASE_URL}/api/system/config`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      Origin: BASE_URL,
+      Authorization: `Bearer niux_sess_${adminToken}`,
+    },
+    body: JSON.stringify({
+      branding: { ...cfg.branding, theme: { ...cfg.branding?.theme, fontFamily: 'Inter' } },
+    }),
+  });
+  assert.equal(badTheme.status, 400, 'Unknown ThemeSpec fields must be rejected');
+
+  const loginLaunch = await fetch(`${BASE_URL}/login?local=1`, {
+    headers: { Accept: 'text/html' },
+    redirect: 'manual',
+  });
+  assert.equal(loginLaunch.status, 302, '/login must be a 302 launcher');
+  assert.equal(loginLaunch.headers.get('cache-control'), 'no-store', '/login must not be cached');
+  const loginTarget = new URL(loginLaunch.headers.get('location') || '/', BASE_URL);
+  assert.equal(loginTarget.pathname, '/');
+  assert.equal(loginTarget.searchParams.get('login'), '1', '/login must hand off via login=1');
+
+  const enLoginLaunch = await fetch(`${BASE_URL}/en/login`, {
+    headers: { Accept: 'text/html' },
+    redirect: 'manual',
+  });
+  assert.equal(enLoginLaunch.status, 302, '/en/login must be a 302 launcher');
+  const enLoginTarget = new URL(enLoginLaunch.headers.get('location') || '/', BASE_URL);
+  assert.equal(enLoginTarget.pathname, '/en');
+  assert.equal(enLoginTarget.searchParams.get('login'), '1');
+
+  const authedLoginLaunch = await fetch(`${BASE_URL}/login?redirect=/dashboard`, {
+    headers: { Accept: 'text/html', 'X-NIUX-Preview-Session': userToken },
+    redirect: 'manual',
+  });
+  assert.equal(authedLoginLaunch.status, 302, 'Authenticated /login must redirect to the target page');
+  const authedLoginTarget = new URL(authedLoginLaunch.headers.get('location') || '/', BASE_URL);
+  assert.equal(authedLoginTarget.pathname, '/dashboard');
+  assert.equal(authedLoginTarget.searchParams.get('login'), null, 'Authenticated login URL must not force a modal');
+
+  const popupLoginLaunch = await fetch(`${BASE_URL}/login?redirect=/dashboard&ba_popup=1`, {
+    headers: { Accept: 'text/html' },
+    redirect: 'manual',
+  });
+  assert.equal(popupLoginLaunch.status, 302);
+  const popupLoginTarget = new URL(popupLoginLaunch.headers.get('location') || '/', BASE_URL);
+  assert.equal(popupLoginTarget.pathname, '/dashboard');
+  assert.equal(popupLoginTarget.searchParams.get('ba_popup'), '1', 'Popup callback marker must be preserved');
+  assert.equal(popupLoginTarget.searchParams.get('login'), null, 'Popup callback must not auto-open the modal again');
+
+  const loginTargetPage = await fetchHtml(`${loginTarget.pathname}${loginTarget.search}`);
+  assert.equal(loginTargetPage.status, 200);
+  assert.ok(loginTargetPage.html.includes('html:root'), 'Login target page must render server-side ThemeSpec CSS variables');
+  assert.ok(loginTargetPage.html.includes('"primaryColor":"#3ddc97"'), 'Login target page must pass ThemeSpec primary color to the SDK appearance');
+  assert.ok(loginTargetPage.html.includes('"background":"#0b1117"'), 'Login target page must pass ThemeSpec background to the SDK appearance');
+  assert.ok(loginTargetPage.html.includes('"borderRadius":"8px"'), 'Login target page must pass ThemeSpec radius to the SDK appearance');
+  assert.ok(loginTargetPage.html.includes('"returnTo":"/"'), 'Login target page must strip transient login params from returnTo');
 
   const saveCfg = await fetch(`${BASE_URL}/api/system/config`, {
     method: 'POST',
@@ -259,8 +323,8 @@ test('Cache-busted Astro virtual TypeScript page scripts return valid transpiled
   }
 });
 
-// 6. Real-time telemetry API & Hero visualization + clean brand copy on / and /en/
-test('Telemetry API returns valid live snapshot and homepage renders chart, country map, and clean brand copy', async () => {
+// 6. Real-time telemetry API, Terminal homepage, English telemetry hero, and clean brand copy
+test('Telemetry API returns valid live snapshot, homepage routes render expected shell and clean brand copy', async () => {
   const telRes = await fetch(`${BASE_URL}/api/telemetry`, {
     headers: { Accept: 'application/json' },
   });
@@ -278,13 +342,37 @@ test('Telemetry API returns valid live snapshot and homepage renders chart, coun
   const shareSum = Math.round(tel.regions.reduce((s, r) => s + r.sharePct, 0) * 10) / 10;
   assert.equal(shareSum, 100.0, `Expected regional shares to sum to 100.0, got ${shareSum}`);
 
-  for (const homeRoute of ['/', '/en/']) {
+  const homeExpectations: Array<{ route: string; markers: string[] }> = [
+    {
+      route: '/',
+      markers: [
+        'data-theme="terminal"',
+        'data-nx-home',
+        'id="projects"',
+        'id="digest"',
+        'id="domains"',
+        'id="lookup"',
+        'id="geoForm"',
+        'id="nx-home-data"',
+      ],
+    },
+    {
+      route: '/en/',
+      markers: [
+        'data-hero-telemetry',
+        'id="telemetry-curve-svg"',
+        'id="telemetry-world-svg"',
+        'id="preview-fqdn"',
+      ],
+    },
+  ];
+
+  for (const { route: homeRoute, markers } of homeExpectations) {
     const { status, html } = await fetchHtml(homeRoute);
     assert.equal(status, 200, `GET ${homeRoute} expected 200, got ${status}`);
-    assert.ok(html.includes('data-hero-telemetry'), `${homeRoute} missing HeroTelemetryPanel`);
-    assert.ok(html.includes('id="telemetry-curve-svg"'), `${homeRoute} missing SVG curve chart`);
-    assert.ok(html.includes('id="telemetry-world-svg"'), `${homeRoute} missing SVG world map`);
-    assert.ok(html.includes('id="preview-fqdn"'), `${homeRoute} missing #preview-fqdn preview linkage`);
+    for (const marker of markers) {
+      assert.ok(html.includes(marker), `${homeRoute} missing ${marker}`);
+    }
     assert.equal(
       /Cloudflare\s*(边缘\s*DNS|Edge\s*DNS|Anycast|KV|Zone\s*同步)/i.test(html),
       false,
@@ -642,6 +730,29 @@ test('Unified 3-tier pricing uses locale currency (¥/$), GEO marketing removes 
   const zhHelp = await fetchHtml('/help');
   assert.ok(zhHelp.html.includes('GEO 与 AI 优化'), '/help must include GEO category filter');
   assert.ok(zhHelp.html.includes('geo-fundamentals'), '/help must list GEO fundamentals article');
+});
+
+test('Public GEO discovery exposes bilingual guides and reports only known page modification dates', async () => {
+  const [llms, sitemap] = await Promise.all([fetchHtml('/llms.txt'), fetchHtml('/sitemap.xml')]);
+  assert.equal(llms.status, 200);
+  assert.equal(sitemap.status, 200);
+  const spec = parseLlmsTxtSpec(llms.html);
+  const indexed = new Set(spec.links.map((item) => new URL(item.url).pathname));
+  const dates = new Map<string, string | undefined>();
+  for (const [, block] of sitemap.html.matchAll(/<url>([\s\S]*?)<\/url>/g)) {
+    const loc = block.match(/<loc>(.*?)<\/loc>/)?.[1];
+    assert.ok(loc);
+    dates.set(new URL(loc).pathname, block.match(/<lastmod>(.*?)<\/lastmod>/)?.[1]);
+  }
+  assert.ok(dates.has('/') && !dates.get('/'));
+  for (const lang of ['zh', 'en'] as const) {
+    const prefix = lang === 'zh' ? '' : '/en';
+    assert.ok(indexed.has(`${prefix}/geo-studio`) && indexed.has(`${prefix}/pricing`));
+    const guide = GUIDES_DATA[lang][0];
+    const path = `${prefix}/help/${guide.slug}`;
+    assert.ok(indexed.has(path));
+    assert.equal(dates.get(path), guide.updatedAt);
+  }
 });
 
 console.log(`Running L3 E2E integration tests against ${BASE_URL}...`);

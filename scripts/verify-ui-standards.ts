@@ -258,6 +258,301 @@ test('Public GEO marketing, unified UserLayout console, and Admin GEO ops pages 
   assert.ok(mkt.includes('data-auth-redirect'), 'GeoMarketingView missing post-login redirect bridge');
 });
 
+// 13. ThemeSpec v1 drives all NiuX surfaces; no hardcoded auth status palette remnants
+test('ThemeSpec v1 is wired through layouts, admin, Tailwind and login without hardcoded status colors', () => {
+  assert.ok(fs.existsSync(path.join(ROOT, 'src/lib/theme-spec.ts')), 'Missing ThemeSpec parser/consumer');
+  assert.ok(fs.existsSync(path.join(ROOT, 'tests/fixtures/theme-v1-vectors.json')), 'Missing ThemeSpec vectors fixture');
+  const terminalLayoutSrc = fs.readFileSync(path.join(ROOT, 'src/layouts/TerminalLayout.astro'), 'utf-8');
+  assert.ok(terminalLayoutSrc.includes('ThemeStyle'), 'TerminalLayout must render ThemeStyle');
+  for (const layout of ['BaseLayout.astro', 'UserLayout.astro', 'AdminLayout.astro']) {
+    const src = fs.readFileSync(path.join(ROOT, 'src/layouts', layout), 'utf-8');
+    assert.ok(src.includes('TerminalLayout'), `${layout} must delegate to TerminalLayout`);
+    assert.equal(/<html\b/.test(src), false, `${layout} must not render its own html shell`);
+  }
+  const loginViewPath = path.join(ROOT, 'src/components/views/LoginView.astro');
+  assert.equal(fs.existsSync(loginViewPath), false, 'Empty LoginView shell must be removed; /login is a 302 launcher');
+  const bandPanel = fs.readFileSync(path.join(ROOT, 'src/components/admin/BandIntegrationsPanel.astro'), 'utf-8');
+  assert.equal(
+    /(?:bg|text|border|from|to)-(?:emerald|amber|rose|sky|blue|green|yellow|red|orange|purple|violet|indigo)-[0-9]{2,3}/.test(bandPanel),
+    false,
+    'BandIntegrationsPanel still contains hardcoded palette classes'
+  );
+  const settings = fs.readFileSync(path.join(ROOT, 'src/pages/admin/settings.astro'), 'utf-8');
+  assert.ok(settings.includes('id="cms-theme-json"'), 'Admin settings missing ThemeSpec JSON editor');
+  assert.ok(settings.includes('validateThemeSpecForWrite'), 'Admin settings must validate ThemeSpec on save');
+  const tailwind = fs.readFileSync(path.join(ROOT, 'tailwind.config.js'), 'utf-8');
+  assert.ok(tailwind.includes('--radius-lg'), 'Tailwind must map radius to ThemeSpec variables');
+  assert.ok(tailwind.includes('--band-shadow-sm'), 'Tailwind must map shadows to ThemeSpec variables');
+  const css = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf-8');
+  assert.equal(/\[data-theme="(?:midnight|forest|ocean)"\]/.test(css), false, 'Legacy palettes must not be hardcoded in index.css');
+  assert.ok(css.includes('--color-ring:'), 'index.css must provide a ThemeSpec ring token fallback');
+  assert.ok(
+    /:focus-visible\s*\{[^}]*outline:[^;]*var\(--color-ring\)/.test(css),
+    'index.css must render focus-visible outlines from the resolved ring token'
+  );
+});
+
+test('Login reuses the auth-provided modal in place and /login is a 302 launcher', () => {
+  const loginViewPath = path.join(ROOT, 'src/components/views/LoginView.astro');
+  assert.equal(fs.existsSync(loginViewPath), false, 'Empty LoginView host must be removed');
+  const ui = fs.readFileSync(path.join(ROOT, 'src/scripts/ui.ts'), 'utf-8');
+  const modalRoot = fs.readFileSync(path.join(ROOT, 'src/components/astro/AuthModalRoot.astro'), 'utf-8');
+  const modalScript = fs.readFileSync(path.join(ROOT, 'src/scripts/bandAuthModal.ts'), 'utf-8');
+  const terminalLayoutForAuth = fs.readFileSync(path.join(ROOT, 'src/layouts/TerminalLayout.astro'), 'utf-8');
+  const bandPanel = fs.readFileSync(path.join(ROOT, 'src/components/admin/BandIntegrationsPanel.astro'), 'utf-8');
+  assert.ok(terminalLayoutForAuth.includes('AuthModalRoot'), 'TerminalLayout must mount the auth-provided modal root');
+  for (const layout of ['BaseLayout.astro', 'UserLayout.astro', 'AdminLayout.astro']) {
+    const src = fs.readFileSync(path.join(ROOT, 'src/layouts', layout), 'utf-8');
+    assert.ok(src.includes('TerminalLayout'), `${layout} must delegate to TerminalLayout`);
+    assert.equal(src.includes('niux-auth-dialog'), false, `${layout} must not render local login modal`);
+    assert.equal(src.includes('sign-in-user'), false, `${layout} must not render local developer login shortcut`);
+    assert.equal(src.includes('sign-in-admin'), false, `${layout} must not render local admin login shortcut`);
+  }
+  for (const gateLayout of ['UserLayout.astro', 'AdminLayout.astro']) {
+    const src = fs.readFileSync(path.join(ROOT, 'src/layouts', gateLayout), 'utf-8');
+    assert.ok(src.includes('data-nx-login'), `${gateLayout} gate CTA must open the SDK modal in place`);
+    assert.ok(src.includes('<noscript>'), `${gateLayout} gate must keep a no-JS /login launcher fallback`);
+  }
+  assert.equal(ui.includes('sign-in-user'), false, 'ui.ts must not handle local developer login shortcut');
+  assert.equal(ui.includes('sign-in-admin'), false, 'ui.ts must not handle local admin login shortcut');
+  const openAuthBlock = ui.slice(
+    ui.indexOf('export function openAuthDialog'),
+    ui.indexOf('export async function signOut')
+  );
+  assert.ok(openAuthBlock.includes('__niuxOpenAuthModal'), 'openAuthDialog must open the SDK modal first');
+  assert.ok(openAuthBlock.includes('showToast'), 'openAuthDialog must show visible feedback when the modal is unavailable');
+  assert.equal(openAuthBlock.includes('location.assign'), false, 'openAuthDialog must not navigate to an empty /login shell');
+  assert.ok(modalRoot.includes('id="niux-auth-root"'), 'AuthModalRoot must render the SDK mount point');
+  assert.ok(modalRoot.includes('installBandAuthModal'), 'AuthModalRoot must install the SDK modal');
+  assert.ok(modalRoot.includes("searchParams.get('login')"), 'AuthModalRoot must drive autoOpen from login=1');
+  assert.equal(modalRoot.includes('isLoginRoute'), false, 'AuthModalRoot must not tie autoOpen to a login route');
+  assert.ok(modalScript.includes('mountBandAuthModal'), 'Modal script must use mountBandAuthModal from @band-auth/web');
+  assert.ok(modalScript.includes('bffBasePath'), 'Modal script must bind the first-party BFF base path');
+  assert.ok(modalScript.includes('refreshSession'), 'Popup callback flow must refresh the SDK session');
+  assert.equal(modalScript.includes('isLoginPath'), false, 'Modal script must not special-case login routes');
+  assert.ok(modalScript.includes('auth_error'), 'Modal script must surface OIDC failure feedback');
+  assert.equal(bandPanel.includes('站点自建登录页'), false, 'Admin must not describe /login as a self-built login page');
+  assert.ok(bandPanel.includes('@band-auth/web'), 'Admin must describe the official SDK modal');
+  assert.ok(bandPanel.includes('302 启动入口'), 'Admin must describe /login as a 302 launcher');
+  for (const route of ['start.ts', 'callback.ts', 'logout.ts', 'authorize.ts', 'session.ts']) {
+    assert.ok(fs.existsSync(path.join(ROOT, 'src/pages/api/auth', route)), `Missing auth BFF route: ${route}`);
+  }
+  for (const loginPage of ['src/pages/login.astro', 'src/pages/en/login.astro']) {
+    const src = fs.readFileSync(path.join(ROOT, loginPage), 'utf-8');
+    assert.ok(src.includes('resolveLoginEntryLocation'), `${loginPage} must use the shared 302 launcher`);
+    assert.ok(src.includes('Astro.redirect('), `${loginPage} must redirect instead of rendering a login page`);
+    assert.equal(src.includes('LoginView'), false, `${loginPage} must not render LoginView`);
+    assert.equal(src.includes('BaseLayout'), false, `${loginPage} must not render a site shell`);
+    assert.equal(src.includes('<form'), false, `${loginPage} must not hand-roll a login form`);
+  }
+});
+
+// 14. Primary surfaces must use the resolved primary-foreground token (white fails on dark-mode light primary)
+test('Primary surfaces consume the resolved primary-foreground token instead of hardcoded white', () => {
+  const violations: string[] = [];
+  for (const file of [...astroFiles, ...scriptFiles]) {
+    const lines = fs.readFileSync(file, 'utf-8').split('\n');
+    lines.forEach((line, index) => {
+      if (/\bbg-primary\b/.test(line) && /\btext-white\b/.test(line)) {
+        violations.push(`${rel(file)}:${index + 1}: bg-primary combined with hardcoded text-white`);
+      }
+      if (/hover:bg-primary\b/.test(line) && /hover:text-white\b/.test(line)) {
+        violations.push(`${rel(file)}:${index + 1}: hover:bg-primary combined with hardcoded hover:text-white`);
+      }
+    });
+  }
+  assert.deepEqual(violations, [], `Primary foreground violations:\n${violations.join('\n')}`);
+});
+
+// 15. Button disabled state must stay readable through tokens instead of whole-element opacity
+test('Button disabled state uses tokenized surface/muted/border colors', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/ui/Button.astro'), 'utf-8');
+  assert.ok(src.includes('disabled:bg-surface'), 'Button.astro must set disabled:bg-surface');
+  assert.ok(src.includes('disabled:text-text-muted'), 'Button.astro must set disabled:text-text-muted');
+  assert.ok(src.includes('disabled:border-border'), 'Button.astro must set disabled:border-border');
+  assert.equal(src.includes('disabled:opacity-50'), false, 'Button.astro must not fade disabled labels with opacity-50');
+});
+
+// 16. Terminal theme has one ThemeSpec v1 source; no hardcoded palette fallbacks or stale theme names
+test('Terminal theme is sourced from design/niux-terminal.theme.json and consumed without hardcoded hex', () => {
+  const jsonPath = path.join(ROOT, 'design/niux-terminal.theme.json');
+  assert.ok(fs.existsSync(jsonPath), 'Missing design/niux-terminal.theme.json');
+  const spec = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+  assert.equal(spec.schemaVersion, 1, 'Terminal ThemeSpec must be schemaVersion 1');
+  assert.equal(spec.mode, 'dark', 'Terminal ThemeSpec must declare mode: dark');
+  assert.equal(spec.preset, 'dark-terminal', 'Terminal ThemeSpec must use preset dark-terminal');
+  for (const key of ['primary', 'background', 'surface', 'foreground', 'muted', 'border', 'ring', 'danger', 'success', 'warning']) {
+    assert.match(String(spec.color?.[key] || ''), /^#[0-9a-fA-F]{6}$/, `Invalid terminal color token: ${key}`);
+  }
+  assert.equal(spec.radius, '8px', 'Terminal radius must stay 8px');
+
+  const luminance = (hex: string): number => {
+    const channels = [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const contrast = (a: string, b: string): number => {
+    const la = luminance(a);
+    const lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  assert.ok(contrast(spec.color.foreground, spec.color.background) >= 4.5, 'foreground/background contrast must pass WCAG AA');
+  assert.ok(contrast(spec.color.foreground, spec.color.surface) >= 4.5, 'foreground/surface contrast must pass WCAG AA');
+  assert.ok(contrast(spec.color.muted, spec.color.background) >= 3, 'muted/background contrast must stay legible');
+
+  const themeSpecSrc = fs.readFileSync(path.join(ROOT, 'src/lib/theme-spec.ts'), 'utf-8');
+  assert.ok(themeSpecSrc.includes('design/niux-terminal.theme.json'), 'theme-spec.ts must import the terminal ThemeSpec JSON');
+  assert.equal(
+    /export const DEFAULT_NIUX_THEME_SPEC: ThemeSpecV1 = \{/.test(themeSpecSrc),
+    false,
+    'DEFAULT_NIUX_THEME_SPEC must not hardcode its palette inline'
+  );
+  assert.ok(themeSpecSrc.includes('html[data-theme="terminal"]'), 'buildThemeCss must emit the terminal selector');
+
+  const tailwind = fs.readFileSync(path.join(ROOT, 'tailwind.config.js'), 'utf-8');
+  assert.ok(tailwind.includes("'primary-foreground'"), 'tailwind.config.js must expose the primary-foreground token');
+  assert.ok(tailwind.includes('data-theme="terminal"'), 'tailwind darkMode selector must include terminal');
+
+  const fallbackViolations: string[] = [];
+  for (const file of [...astroFiles, ...scriptFiles]) {
+    const src = fs.readFileSync(file, 'utf-8');
+    if (/var\(--[a-z-]+,\s*#[0-9a-fA-F]{3,8}\)/.test(src)) {
+      fallbackViolations.push(`${rel(file)}: hardcoded hex fallback inside var()`);
+    }
+  }
+  assert.deepEqual(fallbackViolations, [], `Hardcoded token fallbacks:\n${fallbackViolations.join('\n')}`);
+
+  const legacyThemePattern = /['"](?:midnight|forest|ocean)['"]/;
+  for (const relPath of ['src/types.ts', 'src/lib/defaults.ts', 'src/scripts/ui.ts', 'src/scripts/bandAuthModal.ts']) {
+    const src = fs.readFileSync(path.join(ROOT, relPath), 'utf-8');
+    assert.equal(legacyThemePattern.test(src), false, `${relPath} still references removed legacy themes`);
+  }
+  const modal = fs.readFileSync(path.join(ROOT, 'src/scripts/bandAuthModal.ts'), 'utf-8');
+  assert.ok(modal.includes("theme === 'light' ? 'light' : 'dark'"), 'bandAuthModal must treat terminal and legacy dark themes as dark');
+
+  const proxy = fs.readFileSync(path.join(ROOT, 'src/pages/api/auth/band/[...path].ts'), 'utf-8');
+  for (const allowed of ['/platform/sso/discover', '/oauth2/authorize', '/list-sessions', '/revoke-session', '/revoke-other-sessions', '/link-social', '/api-key/', '/phone-number/']) {
+    assert.ok(proxy.includes(`'${allowed}'`), `Band Auth proxy allowlist missing SDK path: ${allowed}`);
+  }
+  assert.equal(proxy.includes("'/platform/sso/'"), false, 'Use exact /platform/sso/discover instead of the broad /platform/sso/ prefix');
+
+  // Future terminal shell files must not introduce raw hex literals.
+  const terminalStyleFiles: string[] = [];
+  for (const candidate of [
+    path.join(ROOT, 'src/styles/nx-terminal.css'),
+    path.join(ROOT, 'src/components/terminal'),
+  ]) {
+    if (!fs.existsSync(candidate)) continue;
+    const stat = fs.statSync(candidate);
+    if (stat.isDirectory()) {
+      for (const f of walkFiles(candidate, ['.astro', '.ts', '.css'])) terminalStyleFiles.push(f);
+    } else {
+      terminalStyleFiles.push(candidate);
+    }
+  }
+  const hexLeaks: string[] = [];
+  for (const file of terminalStyleFiles) {
+    const src = fs.readFileSync(file, 'utf-8');
+    if (/#[0-9a-fA-F]{3,8}\b/.test(src)) hexLeaks.push(`${rel(file)}: raw hex literal`);
+  }
+  assert.deepEqual(hexLeaks, [], `Terminal shell files must consume ThemeSpec tokens:\n${hexLeaks.join('\n')}`);
+});
+
+test('terminal shell reset must not outrank concrete control classes', () => {
+  const cssPath = path.join(ROOT, 'src/styles/nx-terminal.css');
+  // Strip comments before inspecting selectors (comments describe the bug and
+  // contain example selectors that would otherwise trigger false positives).
+  const css = fs.readFileSync(cssPath, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // Global element resets (button/select/input/a) must be wrapped in :where() so
+  // their specificity is 0. Otherwise .nx-shell button (0,2,1) overrides
+  // concrete control classes like .signIn/.finder/.primary (0,1,0), silently
+  // stripping background/border/padding/color. See UI_ENGINEERING_STANDARDS.md §1.
+  const bareReset = /(?:^|\n)\s*\.nx-shell\s+(a|button|select|input|h1|h2|h3|p)\b/;
+  assert.equal(
+    bareReset.test(css),
+    false,
+    'nx-terminal.css element resets must use :where(.nx-shell), not bare .nx-shell (specificity would outrank control classes)',
+  );
+  const whereReset = /:where\(\.nx-shell\)\s+button/;
+  assert.ok(whereReset.test(css), 'nx-terminal.css must wrap the button reset in :where(.nx-shell)');
+  // Primary CTA must set an explicit accessible foreground token.
+  const primaryRule = css.match(/\.primary(?![\w-])[^{]*\{[^}]*\}/);
+  assert.ok(primaryRule, 'nx-terminal.css must define a .primary control');
+  assert.match(primaryRule![0], /color:\s*var\(--accent-ink\)/, '.primary must set color:var(--accent-ink) for AA contrast');
+});
+
+test('Unified terminal shell, self-hosted fonts, theme contract, new routes and interactions stay wired', () => {
+  const fontsCss = fs.readFileSync(path.join(ROOT, 'src/styles/fonts.css'), 'utf-8');
+  assert.ok(/['"]Plus Jakarta Sans['"]/.test(fontsCss), 'fonts.css must declare Plus Jakarta Sans');
+  assert.ok(/['"]JetBrains Mono['"]/.test(fontsCss), 'fonts.css must declare JetBrains Mono');
+  assert.ok(fontsCss.includes('/fonts/plus-jakarta-sans-latin.woff2'), 'fonts.css must reference self-hosted Jakarta woff2');
+  assert.ok(fontsCss.includes('/fonts/jetbrains-mono-latin.woff2'), 'fonts.css must reference self-hosted JetBrains woff2');
+  for (const font of ['plus-jakarta-sans-latin.woff2', 'jetbrains-mono-latin.woff2', 'material-symbols-outlined.v2.woff2']) {
+    assert.ok(fs.existsSync(path.join(ROOT, 'public/fonts', font)), `Missing self-hosted font file: ${font}`);
+  }
+  assert.ok(fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf-8').includes("@import './styles/fonts.css'"), 'index.css must import fonts.css');
+  assert.ok(fs.readFileSync(path.join(ROOT, 'src/styles/nx-terminal.css'), 'utf-8').includes("@import './fonts.css'"), 'nx-terminal.css must import fonts.css');
+
+  const contractPath = path.join(ROOT, 'design/theme-contract.json');
+  assert.ok(fs.existsSync(contractPath), 'Missing design/theme-contract.json');
+  const contract = JSON.parse(fs.readFileSync(contractPath, 'utf-8'));
+  for (const key of ['presets', 'defaultThemeTokens', 'defaultDarkColors', 'gridLines', 'dotColors', 'contrastInk']) {
+    assert.ok(contract[key], `theme-contract.json missing ${key}`);
+  }
+  const themeSpecSrc = fs.readFileSync(path.join(ROOT, 'src/lib/theme-spec.ts'), 'utf-8');
+  assert.ok(themeSpecSrc.includes('design/theme-contract.json'), 'theme-spec.ts must import design/theme-contract.json');
+  assert.ok(themeSpecSrc.includes('"Plus Jakarta Sans"'), 'FONT_STACKS.system must use Plus Jakarta Sans');
+  assert.ok(themeSpecSrc.includes('"JetBrains Mono"'), 'FONT_STACKS.mono must use JetBrains Mono');
+
+  const terminalLayout = fs.readFileSync(path.join(ROOT, 'src/layouts/TerminalLayout.astro'), 'utf-8');
+  for (const needle of [
+    'TerminalIcons', 'Sidebar', 'TerminalTopBar', 'SiteFooter',
+    'data-nx-drawer', 'data-nx-overlay', 'niux-toast-stack',
+    'initGlobalUi', "import '../scripts/terminalShell'",
+    'data-theme="terminal"', '/fonts/plus-jakarta-sans-latin.woff2', 'ConfirmModal', 'DomainSearchModal',
+  ]) {
+    assert.ok(terminalLayout.includes(needle), `TerminalLayout missing wired element: ${needle}`);
+  }
+
+  for (const route of [
+    'src/pages/projects/[slug].astro',
+    'src/pages/en/projects/[slug].astro',
+    'src/pages/en/news.astro',
+    'src/pages/register/index.astro',
+    'src/pages/api/oss/home.ts',
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, route)), `Missing unified route: ${route}`);
+  }
+  const legacyDetail = fs.readFileSync(path.join(ROOT, 'src/pages/p/[slug].astro'), 'utf-8');
+  assert.ok(/Astro\.redirect\(/.test(legacyDetail), '/p/[slug] must redirect to the canonical detail route');
+  assert.ok(legacyDetail.includes('/projects/'), '/p/[slug] must redirect to /projects/[slug]');
+  const ossSeed = fs.readFileSync(path.join(ROOT, 'src/lib/ossSeed.ts'), 'utf-8');
+  assert.equal(ossSeed.includes('"/p/'), false, 'ossSeed must not link to legacy /p/ routes');
+
+  const shellScript = fs.readFileSync(path.join(ROOT, 'src/scripts/terminalShell.ts'), 'utf-8');
+  for (const needle of [
+    '#nx-query', 'data-nx-saved', 'data-nx-back', 'data-nx-save', 'data-nx-copy',
+    'data-nx-lightbox', 'data-nx-news-encoded', 'data-nx-toc', 'data-nx-login',
+    'niux:terminal:saved:v1', 'niux:terminal:rail', '/api/oss/home', '/register/',
+    '?domain=${encodeURIComponent', 'ArrowDown', 'ArrowUp', 'trapDrawerFocus', 'storage',
+  ]) {
+    assert.ok(shellScript.includes(needle), `terminalShell.ts missing interaction contract: ${needle}`);
+  }
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(shellScript), false, 'terminalShell.ts must not contain raw hex literals');
+  assert.equal(/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(shellScript), false, 'terminalShell.ts must not contain empty catch blocks');
+});
+
+test('All src files avoid raw hex color literals outside the theme contract JSON', () => {
+  const leaks: string[] = [];
+  for (const file of walkFiles(SRC_DIR, ['.astro', '.ts', '.css'])) {
+    const src = fs.readFileSync(file, 'utf-8')
+      .replace(/&#\d+;|&#x[0-9a-fA-F]+;/g, '');
+    if (/#[0-9a-fA-F]{3,8}\b/.test(src)) leaks.push(rel(file));
+  }
+  assert.deepEqual(leaks, [], `Raw hex color literals found outside design/theme-contract.json:\n${leaks.join('\n')}`);
+});
+
 console.log('Running L1 UI standardization static gate...');
 for (const t of tests) {
   t.fn();

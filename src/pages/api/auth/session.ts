@@ -8,13 +8,23 @@ import {
   createSignedSessionToken,
   isHttpsRequest,
   isPreviewAuthAllowed,
+  readSessionCookieClaims,
   resolveAuthenticatedUser,
 } from '../../../lib/server/security';
+import { buildSdkSessionRecord } from '../../../lib/server/authBff';
 import { ServerStore } from '../../../lib/server/store';
 
-export const GET: APIRoute = async ({ locals }) => {
+export const GET: APIRoute = async ({ request, locals }) => {
+  const claims = locals.user ? await readSessionCookieClaims(request, locals.env) : null;
+  const user = locals.user
+    ? {
+        ...locals.user,
+        image: (locals.user as { avatar?: string }).avatar || null,
+      }
+    : null;
   return json({
-    user: locals.user,
+    user,
+    session: locals.user && user ? buildSdkSessionRecord(user, claims) : null,
     previewAuthAllowed: isPreviewAuthAllowed(locals.env),
     authCapabilities: getBetterAuthCapabilities(locals.env),
   });

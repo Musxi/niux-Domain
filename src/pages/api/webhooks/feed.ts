@@ -1,88 +1,73 @@
 import type { APIRoute } from 'astro';
+import { checkRateLimit } from '../../../lib/server/apiKeys';
 import { getBandFeedSettings } from '../../../lib/server/bandConfig';
 import { verifyBandFeedWebhookSignature } from '../../../lib/server/bandFeed';
+import {
+  dispatchPendingFeedAcks,
+  inboxErrorResponse,
+  persistFeedNotice,
+  readInboxBody,
+  syncFeedChanges,
+} from '../../../lib/server/bandIntelligence';
 import { errorJson, json } from '../../../lib/server/http';
-import { ServerStore } from '../../../lib/server/store';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const REPLAY_TTL_MS = 10 * 60 * 1000;
-const seenWebhookIds = new Map<string, number>();
+const WEBHOOK_LIMIT = 120;
 
-export const POST: APIRoute = async ({ request, locals }) => {
-  const rawBody = await request.text();
-  if (rawBody.length > MAX_BODY_BYTES) {
-    return errorJson('Payload too large', 413);
-  }
+async function sourceBucket(address: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(address || 'unknown'));
+  const hex = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+  return `feed:webhook:${hex}`;
+}
 
+export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
   const webhookId = request.headers.get('webhook-id') || '';
   const webhookTs = request.headers.get('webhook-timestamp') || '';
   const webhookSig = request.headers.get('webhook-signature') || '';
-
-  const cfg = await getBandFeedSettings(locals.env);
-  if (!cfg.webhookSecret) {
+  if (!webhookId || webhookId.length > 256 || !webhookTs || webhookTs.length > 16 ||
+      !webhookSig || webhookSig.length > 2048) {
     return errorJson('Unauthorized', 401);
   }
 
-  const valid = await verifyBandFeedWebhookSignature(
-    cfg.webhookSecret,
-    webhookId,
-    webhookTs,
-    webhookSig,
-    rawBody
-  );
-  if (!valid) {
-    return errorJson('Unauthorized', 401);
-  }
-
-  const now = Date.now();
-  const prevSeen = seenWebhookIds.get(webhookId);
-  if (prevSeen && prevSeen > now) {
-    return json({ ok: true, deduplicated: true }, 202);
-  }
-  seenWebhookIds.set(webhookId, now + REPLAY_TTL_MS);
-
-  let payload: Record<string, any> = {};
   try {
-    payload = JSON.parse(rawBody);
-  } catch {
-    return errorJson('Invalid JSON', 400);
-  }
-
-  const deliveryId = String(payload?.data?.deliveryId || payload?.deliveryId || webhookId);
-  const persistPromise = (async () => {
-    if (locals.env.DB) {
-      try {
-        await locals.env.DB.prepare(
-          `INSERT INTO band_feed_deliveries (delivery_id, source_type, lifecycle, canonical_url, title, payload_json, ack_status)
-           VALUES (?, 'platform', ?, ?, ?, ?, 'received')
-           ON CONFLICT(delivery_id) DO UPDATE SET payload_json = excluded.payload_json`
-        )
-          .bind(
-            deliveryId,
-            String(payload?.data?.lifecycle || 'active'),
-            String(payload?.data?.canonicalUrl || ''),
-            String(payload?.data?.title || ''),
-            rawBody
-          )
-          .run();
-      } catch {
-        // Ignore if table not yet migrated
-      }
+    const rawBody = await readInboxBody(request, MAX_BODY_BYTES);
+    const { webhookSecret } = await getBandFeedSettings(locals.env);
+    if (!webhookSecret) return errorJson('Feed webhook secret is not configured.', 503);
+    if (!await verifyBandFeedWebhookSignature(webhookSecret, webhookId, webhookTs, webhookSig, rawBody)) {
+      return errorJson('Unauthorized', 401);
     }
-    await ServerStore.logAudit(
-      locals.env,
-      'Band Feed Webhook',
-      'feed.api.band',
-      'info',
-      `Received delivery ${deliveryId}`
-    );
-  })();
 
-  if (locals.runtime?.ctx?.waitUntil) {
-    locals.runtime.ctx.waitUntil(persistPromise);
-  } else {
-    void persistPromise;
+    const rate = await checkRateLimit(locals.env, {
+      bucketKey: await sourceBucket(clientAddress),
+      limit: WEBHOOK_LIMIT,
+      windowSeconds: 60,
+    });
+    if (!rate.allowed) {
+      return json({
+        ok: false,
+        code: 'FEED_WEBHOOK_RATE_LIMITED',
+        error: 'Feed webhook rate limit exceeded; retry after the current window.',
+      }, 429, { 'Retry-After': String(rate.retryAfterSeconds) });
+    }
+
+    const receipt = await persistFeedNotice(locals.env, webhookId, rawBody);
+    if (receipt.shouldSync) {
+      const refresh = syncFeedChanges(locals.env, 2)
+        .then(() => dispatchPendingFeedAcks(locals.env))
+        .catch((syncError) => {
+          console.warn('Feed webhook sync failed; scheduled retry remains available.', syncError);
+        });
+      const ctx = locals.runtime?.ctx;
+      if (ctx?.waitUntil) ctx.waitUntil(refresh);
+      else await refresh;
+    }
+    return json({
+      ok: true,
+      accepted: receipt.accepted,
+      deliveryId: receipt.deliveryId,
+      deduplicated: receipt.deduplicated,
+    }, 202);
+  } catch (error) {
+    return inboxErrorResponse(error);
   }
-
-  return json({ ok: true, accepted: true, deliveryId }, 202);
 };

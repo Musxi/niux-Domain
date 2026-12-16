@@ -1,0 +1,151 @@
+---
+/**
+ * V16 首页：项目货架 + 开源头条栏 + 开发者域名/GEO 双 Tab。
+ * 数据由页面从 ossStore 注入（D1 优先、种子降级），客户端不写死项目常量。
+ * 壳层（侧栏/顶栏/页脚/抽屉）由 TerminalLayout 提供；
+ * 交互（筛选/展开/收藏/双Tab/详情抽屉/搜索/移动抽屉）见 src/scripts/terminalShell.ts。
+ */
+import type { OssHomeData } from '../../lib/server/ossStore';
+import { serializeTerminalClientData } from '../../lib/terminalClientData';
+
+interface Props {
+  data: OssHomeData;
+}
+const { data } = Astro.props;
+const { projects, news } = data;
+
+const clientData = serializeTerminalClientData(data, 'zh');
+
+const envOptions = ['全部', ...Array.from(new Set(projects.flatMap((p) => p.env)))];
+const digestTopics = [
+  { key: 'all', label: '最新' },
+  { key: 'pick', label: '精选' },
+  { key: 'updates', label: '项目更新' },
+  { key: 'ai', label: 'AI' },
+  { key: 'community', label: '开源生态' },
+];
+const matchesTopic = (n: (typeof news)[number], topic: string): boolean =>
+  topic === 'all' ? true : topic === 'pick' ? Boolean(n.editorial || n.topic === 'ai' || n.topic === 'feature') : n.topic === topic;
+const digestCounts = Object.fromEntries(digestTopics.map((t) => [t.key, news.filter((n) => matchesTopic(n, t.key)).length]));
+const digestInitialCount = Math.min(5, digestCounts.all);
+const digestHasMore = news.length > 5;
+---
+
+<div class="nx-home" data-nx-home>
+  <header class="hero compact">
+    <p class="eyebrow">项目介绍 · 开源头条 · 开发者域名</p>
+    <h1>从选项目到部署上线，<br />一站式拥有自己的开源服务。</h1>
+    <p class="heroSub">NiuX 帮你找到值得部署的开源项目，讲清它解决什么问题、适合谁、部署前要准备什么；开源头条跟进版本与维护动态，开发者域名与 GEO 检测优化帮你发布和曝光，让项目真正跑在自己的设备或云账号上。</p>
+  </header>
+
+  <div class="homeGrid">
+    <section id="projects" class="introSection" aria-labelledby="projectsTitle">
+      <div class="sectionHead">
+        <div>
+          <h2 id="projectsTitle">开源项目介绍 <span class="sectionCount">共 {projects.length} 个</span></h2>
+          <p>编辑整理的说明与 NiuX 观点；GitHub 数据只作简短注脚，完整数据在项目详情。</p>
+        </div>
+        <label class="sorter">
+          <svg aria-hidden="true"><use href="#nx-filter"></use></svg>
+          <span id="envLabel">全部环境</span>
+          <svg class="chev" aria-hidden="true"><use href="#nx-down"></use></svg>
+          <select id="filters" aria-label="按部署方式筛选">
+            {envOptions.map((env) => <option value={env}>{env === '全部' ? '全部环境' : env}</option>)}
+          </select>
+        </label>
+      </div>
+      <div id="shelf" class="introList" aria-live="polite"></div>
+      <button type="button" id="more" aria-expanded="false"></button>
+    </section>
+
+    <aside class="newsRail" aria-labelledby="digestTitle">
+      <div class="newsRailHead">
+        <div><p class="eyebrow">编辑筛选 · 来源可查</p><h2 id="digestTitle">开源头条</h2></div>
+        <a class="moreLink" href="/news">全部头条 →</a>
+      </div>
+      <div id="digestTopics" class="digestTopics" role="group" aria-label="头条分类">
+        {digestTopics.map((t) => (
+          <button type="button" data-nx-digest-topic={t.key} aria-pressed={t.key === 'all' ? 'true' : 'false'}>{t.label}<span class="topicCount">{digestCounts[t.key]}</span></button>
+        ))}
+      </div>
+      <p id="digestSummary" class="feedSummary railSummary">{news.length ? `当前分类 ${news.length} 条 · 已显示 ${digestInitialCount} 条` : '当前分类 0 条'}</p>
+      <div id="digest" class="railList"></div>
+      <button type="button" class="expand" id="digestMore" aria-expanded="false" hidden={!digestHasMore}>{`加载更多（还剩 ${Math.max(0, news.length - digestInitialCount)} 条）↓`}</button>
+      <div class="railNote">
+        <b>项目介绍与头条怎么分工</b>
+        <p>项目介绍回答“它是什么、适合谁、怎么开始”；开源头条记录版本变化、维护动态与我们的判断。两者互补，不重复。</p>
+      </div>
+    </aside>
+  </div>
+
+  <section id="domains" class="serviceWrap" aria-labelledby="serviceTitle">
+    <div class="sectionHead">
+      <div>
+        <p class="eyebrow">上线之后</p>
+        <h2 id="serviceTitle">开发者域名与 GEO</h2>
+        <p>从同一个网站地址出发：给项目一个易记入口，再让 AI 读懂并引用你的项目。</p>
+      </div>
+    </div>
+    <div class="servicePanel">
+      <div class="svcTabs" role="tablist" aria-label="开发者服务">
+        <button type="button" role="tab" id="tab-domain" aria-controls="svc-domain" aria-selected="true" data-nx-svc="domain">开发者域名</button>
+        <button type="button" role="tab" id="tab-geo" aria-controls="svc-geo" aria-selected="false" data-nx-svc="geo" tabindex="-1">GEO 检测与优化</button>
+        <span class="svcHint">都从同一个域名开始</span>
+      </div>
+      <div class="svcBody" id="svc-domain" role="tabpanel" aria-labelledby="tab-domain">
+        <div class="svcCopy">
+          <h3>给已上线的项目一个易记地址</h3>
+          <p>查询名称不预留，未验证不跳转。提交申请前需要验证 NiuX 账号与网站管理权，审核期间占用 1 个免费名额；审核通过后才启用 302 跳转。</p>
+          <ol class="svcFlow">
+            <li><b>查询名称</b><span>选择后缀，确认是否可申请</span></li>
+            <li><b>验证归属</b><span>核对账号与网站管理权</span></li>
+            <li><b>人工审核</b><span>通过后启用公开跳转</span></li>
+          </ol>
+          <div class="svcLinks"><a href="/register">我的域名与 DNS →</a><a href="/help">申请条件</a></div>
+        </div>
+        <div class="svcAction">
+          <svg id="globe-ring" aria-hidden="true" viewBox="-110 -110 220 220"></svg>
+          <h4>查一个开发者域名</h4>
+          <form id="lookup" class="lookupForm" novalidate>
+            <input aria-label="域名前缀" id="prefix" placeholder="studio" maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <select id="suffix" aria-label="选择域名后缀"><option>.niux.com</option><option>.dev.niux.com</option><option>.vip.niux.com</option></select>
+            <button type="submit">查域名</button>
+          </form>
+          <p class="nx-formError" data-lookup-error hidden></p>
+          <p class="conditions"><span>查询不预留名称，未验证不跳转。</span></p>
+        </div>
+      </div>
+      <div class="svcBody" id="svc-geo" role="tabpanel" aria-labelledby="tab-geo" hidden>
+        <div class="svcCopy">
+          <h3>让 AI 读懂、引用并推荐你的项目</h3>
+          <p>提交项目现有的域名或公开网址即可。先检查项目介绍和文档是否方便 AI 抓取与理解，再按结果优化页面结构、事实来源与常见问答，最后用同一组问题复测 AI 回答有没有引用你的内容。</p>
+          <ol class="svcFlow">
+            <li><b>检测</b><span>页面能否抓取、结构是否清晰、来源是否可核对</span></li>
+            <li><b>优化</b><span>补齐标题、摘要、FAQ 与可引用的事实来源</span></li>
+            <li><b>复测</b><span>同模型同问题，对比 AI 引用变化</span></li>
+          </ol>
+          <div class="svcChecks"><span>抓取与站点地图</span><span>标题与结构化信息</span><span>可引用的事实来源</span><span>AI 回答来源核对</span></div>
+          <div class="svcLinks"><a href="/geo-studio">查看检测与优化步骤 →</a></div>
+        </div>
+        <div class="svcAction geoIntro">
+          <form id="geoForm" class="geoForm" novalidate>
+            <h4>先检测你的项目网址</h4>
+            <div class="geoField">
+              <input id="geoUrl" name="domain" type="text" inputmode="url" placeholder="https://your-project.example" aria-label="项目网址" autocomplete="off" spellcheck="false" required />
+              <button type="submit">开始检测</button>
+            </div>
+            <p class="nx-formError" data-geo-error hidden></p>
+          </form>
+          <div class="geoSteps">
+            <div><small>01 检查</small><b>AI 能抓到你的项目介绍吗？</b><p>核对抓取规则、站点地图与公开文档。</p></div>
+            <div><small>02 优化</small><b>页面是否说清“是什么、适合谁”？</b><p>改写标题与摘要，补充安装要求与常见问题。</p></div>
+            <div><small>03 复测</small><b>AI 回答引用了哪个网址？</b><p>用相同问题和模型再测，区分“提到项目名”与“引用你的文档”。</p></div>
+          </div>
+          <p class="note">检测与优化在 GEO 工作台完成，提交后自动带入该网址。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script type="application/json" id="nx-home-data" set:html={clientData} />

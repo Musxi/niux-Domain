@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import type { GeoAuditSnapshot, GeoDomainComparison, GeoProject, UnifiedGeoProject } from '../../../types';
-import { compareBaselineVsLatest, simulateRankingLift } from '../../../lib/geo/engine';
+import { comparableAuditHistory, compareBaselineVsLatest, simulateRankingLift } from '../../../lib/geo/engine';
 import {
   GEO_ACTION_META,
   GEO_CRAWLER_PRESETS,
@@ -48,8 +48,8 @@ export function buildGeoMonitoringSummary(
     const sorted = [...list].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
-    const baseline = sorted[0];
     const latest = sorted[sorted.length - 1];
+    const baseline = comparableAuditHistory(sorted, latest)[0];
     const comparison = compareBaselineVsLatest(baseline, latest);
     comparisons[domain] = comparison;
     const hosted = hostedByDomain.get(domain);
@@ -105,8 +105,8 @@ export function buildUnifiedGeoProjects(
     const list = [...(auditsByDomain.get(domain) || [])].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
-    const baseline = list[0] || null;
     const latest = list[list.length - 1] || null;
+    const baseline = latest ? comparableAuditHistory(list, latest)[0] : null;
     const hosted = hostedByDomain.get(domain);
     return {
       domain,
@@ -117,7 +117,7 @@ export function buildUnifiedGeoProjects(
       isOwnedNiuxDomain: source === 'internal',
       auditCount: list.length,
       latestScore: latest ? latest.overallScore : null,
-      baselineScore: baseline ? baseline.overallScore : null,
+      baselineScore: baseline && baseline !== latest ? baseline.overallScore : null,
       scoreDelta: baseline && latest ? latest.overallScore - baseline.overallScore : 0,
       geoScore: latest ? latest.geoScore : null,
       seoScore: latest ? latest.seoScore : null,
@@ -224,7 +224,7 @@ export const GET: APIRoute = async ({ locals }) => {
 
   const [wallet, domains, externalProjects, audits, hostedAssets, pushLogs, ledger] = await Promise.all([
     ServerStore.getUserGeoWallet(env, user),
-    ServerStore.getDomains(env),
+    ServerStore.getDomains(env, { ownerId: user.id }),
     ServerStore.getGeoProjects(env, user.id),
     ServerStore.getGeoAudits(env, { ownerId: user.id, limit: 80 }),
     ServerStore.getHostedGeoAssets(env, user.id),

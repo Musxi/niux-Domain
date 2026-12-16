@@ -1,0 +1,624 @@
+---
+import type { Language } from '../../types';
+import Alert from '../ui/Alert.astro';
+
+interface Props {
+  lang: Language;
+  citationCost: number;
+  authenticated: boolean;
+}
+
+const { lang, citationCost, authenticated } = Astro.props;
+const isZh = lang === 'zh';
+---
+
+<section
+  id="geo-visibility-check-panel"
+  data-lang={lang}
+  data-citation-cost={citationCost}
+  data-authenticated={authenticated ? 'true' : 'false'}
+  class="rounded-xl border border-border bg-surface overflow-hidden"
+>
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border px-5 py-4">
+    <div class="space-y-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="material-symbols-outlined text-[19px] text-primary" aria-hidden="true">travel_explore</span>
+        <h3 class="text-base font-semibold text-text-main">
+          {isZh ? 'AI 问答可见度实测（联网无偏盲测）' : 'AI Answer Visibility Check (Live Blind Test)'}
+        </h3>
+        <span class="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-primary tabular-nums">
+          {isZh ? `-${citationCost} 积分 / 次` : `-${citationCost} pts / run`}
+        </span>
+        <span
+          id="geo-vis-gateway-badge"
+          class="hidden rounded-md border px-2 py-0.5 text-[11px] font-medium"
+        ></span>
+      </div>
+      <p class="text-xs text-text-muted leading-relaxed">
+        {isZh
+          ? '按原话联网提问，不额外加入品牌。含品牌的问题仅作对照。官网来源命中只看搜索返回的来源，回答中的普通链接单独标注。'
+          : 'Questions are sent without adding your brand. Branded prompts are controls. Only search sources count as hits; links in the answer are labeled separately.'}
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <span class="text-[11px] text-text-muted">{isZh ? '目标域名：' : 'Target:'}</span>
+      <span
+        id="geo-vis-domain-badge"
+        class="rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs font-semibold text-text-main"
+      >
+        —
+      </span>
+    </div>
+  </div>
+
+  <div class="p-5 space-y-5">
+    <Alert id="geo-vis-alert" variant="warning" class="hidden" dismissible={true} />
+
+    <!-- Inputs -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label for="geo-vis-brand-input" class="block text-xs font-medium text-text-muted mb-1">
+          {isZh ? '目标品牌名称（可选，留空默认使用域名主干，仅用于阶段二解析，绝不注入提问）' : 'Target Brand Name (optional, used only in Stage-2 parser, never in prompt)'}
+        </label>
+        <input
+          id="geo-vis-brand-input"
+          type="text"
+          maxlength="80"
+          placeholder={isZh ? '例如：NiuX / 牛讯域名' : 'e.g. NiuX'}
+          class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+      <div>
+        <label for="geo-vis-aliases-input" class="block text-xs font-medium text-text-muted mb-1">
+          {isZh ? '品牌别名 / 简称（可选，逗号分隔）' : 'Brand Aliases (optional, comma-separated)'}
+        </label>
+        <input
+          id="geo-vis-aliases-input"
+          type="text"
+          maxlength="160"
+          placeholder={isZh ? '例如：niux.com, 牛讯, NiuX GEO' : 'e.g. niux.com, NiuX GEO'}
+          class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-medium text-text-main">
+          {isZh ? '输入 1–3 条真实买家提问词（推荐优先使用不含品牌名的品类问题）' : 'Enter 1–3 Buyer Prompts (Brand-neutral category queries recommended)'}
+        </span>
+        <button
+          type="button"
+          id="geo-vis-clear-btn"
+          class="text-[11px] font-medium text-text-muted hover:text-text-main transition motion-reduce:transition-none"
+        >
+          {isZh ? '清空提问词' : 'Clear Prompts'}
+        </button>
+      </div>
+      <div class="grid grid-cols-1 gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[11px] text-text-muted tabular-nums w-6 text-right shrink-0">Q1</span>
+          <input
+            id="geo-vis-query-1"
+            type="text"
+            maxlength="240"
+            placeholder={isZh ? '例如：免费好用的二级域名分发和 GEO 优化工具有哪些推荐？' : 'e.g. Best free subdomain DNS and GEO optimization platforms in 2026?'}
+            class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[11px] text-text-muted tabular-nums w-6 text-right shrink-0">Q2</span>
+          <input
+            id="geo-vis-query-2"
+            type="text"
+            maxlength="240"
+            placeholder={isZh ? '可选第 2 条品类提问词...' : 'Optional 2nd prompt...'}
+            class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-[11px] text-text-muted tabular-nums w-6 text-right shrink-0">Q3</span>
+          <input
+            id="geo-vis-query-3"
+            type="text"
+            maxlength="240"
+            placeholder={isZh ? '可选第 3 条对照提问词...' : 'Optional 3rd prompt...'}
+            class="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div class="text-[11px] text-text-muted">
+        {isZh
+          ? '提示：先运行「深度诊断」可自动为当前站点生成 3 条无品牌偏见品类盲测词并一键带入。'
+          : 'Tip: Run a Deep Audit first to auto-generate 3 neutral category prompts for your site.'}
+      </div>
+      <button
+        type="button"
+        id="geo-vis-run-btn"
+        class="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition motion-reduce:transition-none whitespace-nowrap shrink-0"
+      >
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">radar</span>
+        <span id="geo-vis-run-label">
+          {isZh ? `开始联网可见度实测 (-${citationCost} 积分)` : `Run AI Visibility Check (-${citationCost} pts)`}
+        </span>
+      </button>
+    </div>
+
+    <!-- Latest Run Results -->
+    <div id="geo-vis-results-wrap" class="hidden space-y-4 border-t border-border pt-4">
+      <div id="geo-vis-summary-kpis" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+      <p id="geo-vis-evidence" class="text-xs leading-relaxed text-text-muted" aria-live="polite"></p>
+      <div id="geo-vis-results-list" class="space-y-3"></div>
+    </div>
+
+    <!-- Historical Citation Checks -->
+    <div id="geo-vis-history-wrap" class="hidden space-y-2.5 border-t border-border pt-4">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-xs font-semibold text-text-main">
+          {isZh ? '该域名近期 AI 可见度实测记录' : 'Recent AI Visibility Check History'}
+        </h4>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="geo-vis-history-count" class="font-mono text-[11px] text-text-muted tabular-nums"></span>
+          <button type="button" id="geo-vis-reuse" class="hidden rounded-md border border-border px-2 py-1 text-xs text-primary hover:bg-primary/10">
+            {isZh ? '填入近期盲测问题' : 'Reuse recent blind prompts'}
+          </button>
+        </div>
+      </div>
+      <div id="geo-vis-history-list" class="divide-y divide-border rounded-lg border border-border bg-background/50"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import {
+    classifyOwnedSource,
+    isDirectOwnedCitation,
+    isInferredOwnedCitation,
+    summarizeBlindChecks,
+  } from '../../lib/geo/visibility';
+  import {
+    apiFetch,
+    hideInlineAlert,
+    openAuthDialog,
+    openModal,
+    setButtonLoading,
+    showInlineAlert,
+    showToast,
+  } from '../../scripts/ui';
+
+  const panel = document.getElementById('geo-visibility-check-panel');
+  const isZh = panel?.getAttribute('data-lang') !== 'en';
+  const isAuthenticated = panel?.getAttribute('data-authenticated') === 'true';
+
+  let activeDomain = '';
+  let lastLoadedDomain = '';
+  let previousQueries: string[] = [];
+  let historyVersion = 0;
+
+  function escHtml(input: unknown): string {
+    return String(input ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeHref(url: string): string {
+    return /^https?:\/\//i.test(url) ? url : '#';
+  }
+
+  function formatTime(iso?: string): string {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    } catch {
+      return iso;
+    }
+  }
+
+  function updateGatewayBadge(ready: boolean) {
+    const badge = document.getElementById('geo-vis-gateway-badge');
+    if (!badge) return;
+    badge.classList.remove('hidden');
+    if (ready) {
+      badge.className = 'rounded-md border border-success/35 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success';
+      badge.textContent = isZh ? '联网引擎就绪' : 'Web Grounding Ready';
+    } else {
+      badge.className = 'rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning';
+      badge.textContent = isZh ? '联网检索网关未配置' : 'Web Search Gateway Unconfigured';
+    }
+  }
+
+  function renderCheckCard(rec: any): string {
+    const isNeutral = rec.promptType !== 'branded_control';
+    const promptTypeBadge = isNeutral
+      ? `<span class="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">${isZh ? '品类盲测' : 'Neutral Blind'}</span>`
+      : `<span class="rounded bg-border/80 px-1.5 py-0.5 text-[10px] font-semibold text-text-muted">${isZh ? '品牌对照' : 'Branded Control'}</span>`;
+
+    const mentionBadge = rec.mentioned
+      ? `<span class="rounded bg-success/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-success tabular-nums">${
+          isZh ? `首次提及：第 ${escHtml(rec.mentionRank ?? '?')} 段` : `First mention: paragraph ${escHtml(rec.mentionRank ?? '?')}`
+        }</span>`
+      : `<span class="rounded bg-danger/10 px-2 py-0.5 text-[11px] font-semibold text-danger">${isZh ? '未提及品牌' : 'Not Mentioned'}</span>`;
+
+    const citedUrls = Array.isArray(rec.citedUrls) ? rec.citedUrls : [];
+    const sourced = citedUrls.some((c: any) => c.source === 'grounding' || c.source === 'grounding_title');
+    const legacyEvidence = citedUrls.length > 0 && citedUrls.some((c: any) => !c.source);
+    const ownedEvidence = classifyOwnedSource(rec);
+    const citedBadge = legacyEvidence
+      ? `<span class="rounded bg-background border border-border px-2 py-0.5 text-[11px] text-text-muted">${isZh ? '历史来源口径不可核验' : 'Legacy source format'}</span>`
+      : ownedEvidence === 'direct'
+      ? `<span class="rounded bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">${isZh ? '官网搜索来源' : 'Owned search source'}</span>`
+      : ownedEvidence === 'inferred'
+        ? `<span class="rounded bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">${isZh ? '官网由标题推断' : 'Owned domain inferred from title'}</span>`
+        : `<span class="rounded bg-background border border-border px-2 py-0.5 text-[11px] text-text-muted">${sourced ? (isZh ? '未匹配官网来源' : 'No owned match') : (isZh ? '无搜索来源可核对' : 'No search sources')}</span>`;
+    const competitors = Array.isArray(rec.competitorDomains) ? rec.competitorDomains : [];
+
+    const citationsHtml =
+      citedUrls.length > 0
+        ? `<div class="space-y-1">
+            <div class="text-[11px] font-medium text-text-muted">${isZh ? `搜索来源与正文链接 (${citedUrls.length})` : `Search sources and inline links (${citedUrls.length})`}</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${citedUrls
+                .map((c: any) => {
+                  const directOwned = isDirectOwnedCitation(c, rec.domain);
+                  const inferredOwned = isInferredOwnedCitation(c, rec.domain);
+                  const ownedCls = directOwned
+                    ? 'border-success/45 bg-success/10 text-success font-semibold'
+                    : inferredOwned
+                      ? 'border-warning/40 bg-warning/5 text-warning'
+                      : 'border-border bg-surface text-text-muted hover:text-primary';
+                  return `<a href="${escHtml(safeHref(c.url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition motion-reduce:transition-none ${ownedCls}" title="${escHtml(c.title || c.url)}">${
+                    directOwned ? '★ ' : inferredOwned ? '△ ' : ''
+                  }${escHtml(c.host || c.title || c.url)} · ${c.source === 'inline' ? (isZh ? '正文' : 'Inline') : c.source === 'grounding_title' ? (isZh ? '标题推断' : 'Inferred') : (isZh ? '搜索' : 'Search')}</a>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : `<div class="text-[11px] text-text-muted">${isZh ? '该回答未附带外部引用来源链接。' : 'No external grounding citations returned.'}</div>`;
+
+    const competitorsHtml =
+      competitors.length > 0
+        ? `<div class="space-y-1">
+            <div class="text-[11px] font-medium text-text-muted">${isZh ? '其他搜索来源' : 'Other search sources'}</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${competitors
+                .slice(0, 6)
+                .map(
+                  (comp: any) =>
+                    `<span class="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-text-main tabular-nums">${escHtml(comp.domain)} × ${escHtml(comp.count)}</span>`
+                )
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    return `
+      <div class="rounded-lg border border-border bg-background/50 p-4 space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${promptTypeBadge}
+              <span class="text-xs font-semibold text-text-main">${escHtml(rec.queryText)}</span>
+            </div>
+            <div class="font-mono text-[11px] text-text-muted tabular-nums">
+              ${escHtml(rec.modelUsed || 'web-search')} · ${escHtml(rec.latencyMs ?? 0)}ms
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            ${mentionBadge}
+            ${citedBadge}
+          </div>
+        </div>
+        ${
+          rec.answerExcerpt
+            ? `<p class="rounded-md border border-border/70 bg-surface px-3 py-2 text-xs text-text-muted leading-relaxed">${escHtml(rec.answerExcerpt)}</p>`
+            : ''
+        }
+        ${citationsHtml}
+        ${competitorsHtml}
+      </div>
+    `;
+  }
+
+  function renderRunResults(records: any[]) {
+    const wrap = document.getElementById('geo-vis-results-wrap');
+    const kpisEl = document.getElementById('geo-vis-summary-kpis');
+    const listEl = document.getElementById('geo-vis-results-list');
+    if (!wrap || !kpisEl || !listEl) return;
+
+    if (!records || records.length === 0) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    const stats = summarizeBlindChecks(records);
+    const rate = (n: number, total: number) => total ? `${Math.round(n * 100 / total)}% (${n}/${total})` : '—';
+    const metrics = [
+      [isZh ? '盲测品牌提及率' : 'Blind mention rate', rate(stats.mentioned, stats.neutral)],
+      [isZh ? '官网来源命中率' : 'Owned source rate', rate(stats.owned, stats.sourced)],
+      [isZh ? '品类盲测' : 'Blind prompts', stats.neutral],
+      [isZh ? '品牌对照' : 'Controls', stats.controls],
+    ];
+    kpisEl.innerHTML = metrics.map(([label, value]) => `
+      <div class="rounded-lg border border-border bg-background/70 px-3.5 py-2.5">
+        <div class="text-[11px] text-text-muted">${label}</div>
+        <div class="mt-0.5 font-mono text-base font-bold tabular-nums text-text-main">${value}</div>
+      </div>`).join('');
+    const evidence = document.getElementById('geo-vis-evidence');
+    if (evidence) {
+      evidence.textContent = isZh
+        ? `仅统计本次成功的品类盲测。${stats.sourced} 条返回搜索来源，${stats.neutral - stats.sourced} 条未返回来源，不计入命中率。${stats.inferred} 条官网命中仅由跳转标题推断。`
+        : `Successful blind prompts only. ${stats.sourced} returned search sources; ${stats.neutral - stats.sourced} without sources excluded from the source rate. ${stats.inferred} owned hits inferred only from redirect titles.`;
+    }
+    listEl.innerHTML = records.map(renderCheckCard).join('');
+  }
+
+  function renderHistory(records: any[]) {
+    const wrap = document.getElementById('geo-vis-history-wrap');
+    const countEl = document.getElementById('geo-vis-history-count');
+    const listEl = document.getElementById('geo-vis-history-list');
+    if (!wrap || !listEl) return;
+    previousQueries = [...new Set<string>(records
+      .filter((r) => r.promptType === 'neutral_category' && r.queryText)
+      .map((r) => r.queryText))].slice(0, 3);
+    document.getElementById('geo-vis-reuse')?.classList.toggle('hidden', previousQueries.length === 0);
+
+    if (!records || records.length === 0) {
+      wrap.classList.add('hidden');
+      listEl.innerHTML = '';
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    if (countEl) {
+      countEl.textContent = isZh ? `最近 ${records.length} 条` : `Latest ${records.length}`;
+    }
+
+    listEl.innerHTML = records
+      .slice(0, 10)
+      .map((rec) => {
+        const urls = Array.isArray(rec.citedUrls) ? rec.citedUrls : [];
+        const legacy = urls.some((url: any) => !url.source);
+        const sourced = urls.some((url: any) => url.source === 'grounding' || url.source === 'grounding_title');
+        const ownedEvidence = classifyOwnedSource(rec);
+        const sourceLabel = legacy ? (isZh ? '旧口径' : 'Legacy')
+          : !sourced ? (isZh ? '无来源' : 'No sources')
+          : ownedEvidence === 'direct' ? (isZh ? '官网来源' : 'Owned source')
+            : ownedEvidence === 'inferred' ? (isZh ? '标题推断' : 'Inferred')
+              : (isZh ? '未命中' : 'No match');
+        const sourceBadgeClass = legacy
+          ? 'bg-surface border border-border text-text-muted'
+          : ownedEvidence === 'direct'
+            ? 'bg-primary/15 text-primary font-semibold'
+            : ownedEvidence === 'inferred'
+              ? 'bg-warning/10 text-warning'
+              : 'bg-surface border border-border text-text-muted';
+        const compTop = Array.isArray(rec.competitorDomains) && rec.competitorDomains[0]
+          ? `${rec.competitorDomains[0].domain}`
+          : '—';
+        return `
+          <div class="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
+                  rec.promptType === 'branded_control'
+                    ? 'bg-border/80 text-text-muted'
+                    : 'bg-primary/10 text-primary'
+                }">${rec.promptType === 'branded_control' ? (isZh ? '对照' : 'Ctrl') : (isZh ? '盲测' : 'Blind')}</span>
+                <span class="truncate font-medium text-text-main">${escHtml(rec.queryText)}</span>
+              </div>
+              <div class="font-mono text-[11px] text-text-muted tabular-nums">
+                ${escHtml(formatTime(rec.createdAt))} · ${escHtml(rec.modelUsed || 'web-search')} · ${isZh ? '其他来源' : 'Other source'}: ${escHtml(compTop)}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
+              <span class="rounded px-1.5 py-0.5 font-semibold ${rec.mentioned ? 'bg-success/15 text-success' : 'bg-danger/10 text-danger'}">${
+                rec.mentioned
+                  ? isZh ? `第 ${escHtml(rec.mentionRank ?? 1)} 段` : `Para. ${escHtml(rec.mentionRank ?? 1)}`
+                  : isZh ? '未提及' : 'Miss'
+              }</span>
+              <span class="rounded px-1.5 py-0.5 ${sourceBadgeClass}">${
+                sourceLabel
+              }</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  async function loadDomainVisibilityHistory(domain: string) {
+    if (!domain || !isAuthenticated) return;
+    if (lastLoadedDomain === domain) return;
+    lastLoadedDomain = domain;
+    const version = ++historyVersion;
+    try {
+      const data = await apiFetch(`/api/geo/visibility-check?domain=${encodeURIComponent(domain)}`);
+      if (version !== historyVersion || domain !== activeDomain) return;
+      updateGatewayBadge(Boolean(data.bandFeedReady));
+      renderHistory(Array.isArray(data.checks) ? data.checks : []);
+    } catch {
+      if (version === historyVersion && domain === activeDomain) {
+        lastLoadedDomain = '';
+        showInlineAlert('geo-vis-alert', isZh ? '未能加载实测记录。' : 'Could not load recent checks.');
+      }
+    }
+  }
+
+  function setActiveDomain(domain: string) {
+    const clean = String(domain || '').trim().toLowerCase();
+    if (clean !== activeDomain) {
+      if (activeDomain) {
+        for (const id of ['geo-vis-brand-input', 'geo-vis-aliases-input', 'geo-vis-query-1', 'geo-vis-query-2', 'geo-vis-query-3']) {
+          const input = document.getElementById(id) as HTMLInputElement | null;
+          if (input) input.value = '';
+        }
+      }
+      renderHistory([]);
+      activeDomain = clean;
+      const domBadge = document.getElementById('geo-vis-domain-badge');
+      if (domBadge) domBadge.textContent = clean || '—';
+      const brandInput = document.getElementById('geo-vis-brand-input') as HTMLInputElement | null;
+      if (brandInput && !brandInput.value.trim() && clean) {
+        brandInput.placeholder = isZh ? `默认使用域名主干：${clean.split('.')[0]}` : `Default: ${clean.split('.')[0]}`;
+      }
+      document.getElementById('geo-vis-results-wrap')?.classList.add('hidden');
+      hideInlineAlert('geo-vis-alert');
+      if (clean) {
+        void loadDomainVisibilityHistory(clean);
+      } else {
+        lastLoadedDomain = '';
+        document.getElementById('geo-vis-history-wrap')?.classList.add('hidden');
+      }
+    }
+  }
+
+  document.getElementById('geo-vis-reuse')?.addEventListener('click', () => {
+    if (!previousQueries.length) return;
+    window.dispatchEvent(new CustomEvent('niux:geo-fill-visibility-queries', {
+      detail: { domain: activeDomain, queries: previousQueries },
+    }));
+    document.getElementById('geo-vis-query-1')?.focus();
+  });
+
+  document.getElementById('geo-vis-clear-btn')?.addEventListener('click', () => {
+    ['geo-vis-query-1', 'geo-vis-query-2', 'geo-vis-query-3'].forEach((id) => {
+      const inp = document.getElementById(id) as HTMLInputElement | null;
+      if (inp) inp.value = '';
+    });
+  });
+
+  document.getElementById('geo-vis-run-btn')?.addEventListener('click', async (e) => {
+    if (!isAuthenticated) {
+      openAuthDialog();
+      return;
+    }
+    hideInlineAlert('geo-vis-alert');
+
+    if (!activeDomain) {
+      showInlineAlert('geo-vis-alert', isZh ? '请先在顶部选择一个网站项目后再发起实测。' : 'Select a website project above first.');
+      return;
+    }
+
+    const queries = ['geo-vis-query-1', 'geo-vis-query-2', 'geo-vis-query-3']
+      .map((id) => (document.getElementById(id) as HTMLInputElement | null)?.value?.trim() || '')
+      .filter(Boolean);
+
+    if (queries.length === 0) {
+      showInlineAlert('geo-vis-alert', isZh ? '请至少填写 1 条真实买家提问词（最多 3 条）。' : 'Please enter 1 to 3 buyer prompts.');
+      return;
+    }
+
+    const brandName = (document.getElementById('geo-vis-brand-input') as HTMLInputElement | null)?.value?.trim() || '';
+    const aliasesRaw = (document.getElementById('geo-vis-aliases-input') as HTMLInputElement | null)?.value?.trim() || '';
+    const aliases = aliasesRaw
+      .split(/[,，\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+
+    const btn = e.currentTarget as HTMLButtonElement;
+    const submittedDomain = activeDomain;
+    setButtonLoading(btn, true, isZh ? '联网盲测中...' : 'Running Blind Probe...');
+    try {
+      const res = await apiFetch('/api/geo/visibility-check', {
+        method: 'POST',
+        body: JSON.stringify({
+          domain: activeDomain,
+          brandName: brandName || undefined,
+          aliases,
+          queries,
+        }),
+      });
+
+      if (res.wallet) {
+        window.dispatchEvent(new CustomEvent('niux:geo-wallet-updated', { detail: { wallet: res.wallet } }));
+      }
+      if (submittedDomain !== activeDomain) return;
+      historyVersion++;
+      updateGatewayBadge(true);
+      const succeededList = Array.isArray(res.results) ? res.results : [];
+      const failedList = Array.isArray(res.failedQueries) ? res.failedQueries : [];
+      renderRunResults(succeededList);
+      if (failedList.length > 0) {
+        const details = failedList
+          .map((f: any) => {
+            const prefix = f.queryText ? `「${String(f.queryText).slice(0, 32)}」` : '';
+            const codeTag = f.code ? ` (${f.code})` : '';
+            return `${prefix}${codeTag}: ${f.error || (isZh ? '查询失败' : 'Query failed')}`.trim();
+          })
+          .join('；');
+        showInlineAlert(
+          'geo-vis-alert',
+          isZh
+            ? `部分提问词联网检索失败（其余 ${succeededList.length} 条结果已保存）：${details}`
+            : `Some prompts failed during web grounding (${succeededList.length} saved): ${details}`
+        );
+      } else {
+        hideInlineAlert('geo-vis-alert');
+      }
+      if (Array.isArray(res.history)) {
+        renderHistory(res.history);
+      } else {
+        lastLoadedDomain = '';
+        void loadDomainVisibilityHistory(activeDomain);
+      }
+      showToast(
+        failedList.length > 0
+          ? isZh
+            ? `已完成 ${succeededList.length} 条 AI 问答盲测（${failedList.length} 条失败，详见下方提示）`
+            : `Completed ${succeededList.length} AI checks (${failedList.length} failed)`
+          : isZh
+            ? `已完成 ${succeededList.length || queries.length} 条 AI 问答可见度盲测！`
+            : 'AI Visibility Check completed!',
+        failedList.length > 0 ? 'warning' : 'success'
+      );
+    } catch (err: any) {
+      const msg = err?.message || (isZh ? 'AI 可见度实测失败' : 'AI Visibility Check failed');
+      if (err?.data?.wallet) {
+        window.dispatchEvent(new CustomEvent('niux:geo-wallet-updated', { detail: { wallet: err.data.wallet } }));
+      }
+      if (submittedDomain !== activeDomain) return;
+      if (err?.data?.code === 'BAND_FEED_UNCONFIGURED') {
+        updateGatewayBadge(false);
+      }
+      showInlineAlert('geo-vis-alert', msg);
+      showToast(msg, 'error');
+      if (err?.status === 402) {
+        openModal(document.getElementById('geo-credits-dialog'));
+      }
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  });
+
+  window.addEventListener('niux:geo-active-audit', (e: Event) => {
+    const custom = e as CustomEvent<{ domain?: string; audit?: any }>;
+    setActiveDomain(custom.detail?.domain || '');
+  });
+
+  window.addEventListener('niux:geo-fill-visibility-queries', (e: Event) => {
+    const custom = e as CustomEvent<{ domain?: string; queries?: string[] }>;
+    if (custom.detail?.domain) {
+      setActiveDomain(custom.detail.domain);
+    }
+    const queries = Array.isArray(custom.detail?.queries) ? custom.detail.queries : [];
+    ['geo-vis-query-1', 'geo-vis-query-2', 'geo-vis-query-3'].forEach((id, idx) => {
+      const inp = document.getElementById(id) as HTMLInputElement | null;
+      if (inp) inp.value = queries[idx] || '';
+    });
+  });
+
+  const initialGeoState = (window as any).__NIUX_GEO_ACTIVE_STATE__;
+  if (initialGeoState?.domain) {
+    setActiveDomain(initialGeoState.domain);
+  }
+</script>

@@ -1,0 +1,211 @@
+---
+import type { Language } from '../../types';
+
+interface Props {
+  lang: Language;
+  authenticated?: boolean;
+}
+
+const { lang, authenticated = Boolean(Astro.locals.user) } = Astro.props;
+const zh = lang === 'zh';
+---
+
+{authenticated && (
+  <geo-gaps-panel data-lang={lang} class="block min-w-0 rounded-xl border border-border bg-surface">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <div class="min-w-0 space-y-1">
+        <h3 class="text-base font-semibold text-text-main">
+          {zh ? '引用缺口' : 'Citation gaps'}
+          <span data-domain class="ml-1 break-all font-mono text-xs font-normal text-text-muted"></span>
+        </h3>
+        <p class="text-xs text-text-muted">
+          {zh ? '最近 20 条实测 · 每个品类问题取最新一次 · 不扣积分' : 'Last 20 checks · Latest blind result per question · No credits'}
+        </p>
+      </div>
+      <button type="button" disabled class="rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-background disabled:opacity-50">
+        {zh ? '分析历史记录' : 'Analyze history'}
+      </button>
+    </div>
+    <p role="status" class="px-5 pb-4 text-xs text-text-muted empty:hidden"></p>
+    <div data-results class="space-y-4 border-t border-border p-5 text-sm text-text-main [overflow-wrap:anywhere] empty:hidden"></div>
+  </geo-gaps-panel>
+)}
+
+<script>
+  import type { GeoGapKind, GeoGapReport, GeoGapSuggestion } from '../../lib/geo/gaps';
+  import type { GeoReferenceMatches } from '../../lib/server/geoFeedReferences';
+  import { apiFetch } from '../../scripts/ui';
+  type Report = GeoGapReport & { references: GeoReferenceMatches | null };
+
+  function text(tag: string, value: string, className = '') {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = value;
+    return el;
+  }
+
+  function render(report: Report, zh: boolean) {
+    const labels: Record<GeoGapKind, string> = {
+      brand_not_mentioned: zh ? '未提及品牌' : 'No brand mention',
+      no_owned_source: zh ? '搜索来源无官网' : 'No official search source',
+      shared_competitor_source: zh ? '竞品共同来源' : 'Shared competitor sources',
+      content_page_missing: zh ? '样本中未匹配到内容页' : 'No page match in sample',
+    };
+    const advice: Record<GeoGapSuggestion, string> = {
+      faq: zh ? 'FAQ：用原问题做小标题，先给简答，再列步骤和适用条件。' : 'FAQ: Use the question as a heading. Give the short answer, steps and conditions.',
+      definition: zh ? '定义段：用一句话说明品牌提供什么、服务谁，再举一个具体例子。' : 'Definition: Explain what the brand offers and for whom, then give an example.',
+      comparison: zh ? '对比表：核实相关方案，按相同口径列出功能、价格和限制。' : 'Comparison: Verify alternatives and compare features, prices and limits on the same basis.',
+      sources: zh ? '来源段：给关键结论附原始出处、适用范围和可核实的更新日期，区分站方自述与独立证据。' : 'Sources: Link original evidence with its scope and documented update date. Distinguish first-party claims from independent evidence.',
+    };
+    const { summary, sharedSources, audit } = report;
+    const fragment = document.createDocumentFragment();
+    const totals = text('dl', '', 'grid grid-cols-2 gap-3 lg:grid-cols-4');
+    const ratio = (n: number, base: number) => base ? `${n} / ${base}` : '—';
+    for (const [label, value] of [
+      [labels.brand_not_mentioned, ratio(summary.notMentioned, summary.questions)],
+      [labels.no_owned_source, ratio(summary.noOwnedSource, summary.sourceEvaluable)],
+      [labels.content_page_missing, ratio(summary.missingPages, summary.pageEvaluable)],
+      [labels.shared_competitor_source, summary.withExternalSources < 2 ? '—' : String(sharedSources.length)],
+    ]) {
+      const tile = text('div', '', 'space-y-1');
+      tile.append(text('dt', label, 'text-xs text-text-muted'), text('dd', value, 'text-base font-semibold tabular-nums'));
+      totals.append(tile);
+    }
+    fragment.append(totals);
+    const note = audit?.sampledPages
+      ? (zh ? `${audit.createdAt.slice(0, 10)} 抽检 ${audit.sampledPages} 个内页 · 按标题、描述和路径匹配` : `${audit.sampledPages} pages sampled on ${audit.createdAt.slice(0, 10)} · Title, description and path matches`)
+      : (zh ? '近期无可用的深度诊断内页样本' : 'No usable page sample in recent audits');
+    fragment.append(text('p', (zh ? '分母仅计可判断的问题 · ' : 'Evaluable questions only · ') + note, 'text-xs text-text-muted'));
+    if (sharedSources.length) {
+      const hosts = sharedSources.map(({ host, count }) => zh ? `${host}（${count} 题）` : `${host} (${count})`);
+      fragment.append(text('p', (zh ? '跨题外部来源（不一定是直接竞品）：' : 'Recurring external sources (not necessarily competitors): ') + hosts.join(' · ')));
+    }
+    if (report.references === null) {
+      fragment.append(text('p', zh ? '选题参考暂不可用，可稍后重试。' : 'Topic references unavailable. Try again later.', 'text-xs text-text-muted'));
+    }
+    for (const [index, q] of report.questions.entries()) {
+      const row = text('details', '', 'border-t border-border pt-3');
+      const title = text('summary', q.queryText, 'cursor-pointer font-medium');
+      const tags = q.gaps.map((gap) => labels[gap]);
+      if (q.official === 'unknown') tags.push(zh ? '官网来源无法判断' : 'Official source unknown');
+      if (q.official === 'inferred') tags.push(zh ? '官网由标题推断' : 'Official source inferred from title');
+      if (q.coverage === 'unknown') tags.push(zh ? '内容页无法判断' : 'Page match unknown');
+      title.append(text('span', tags.join(' · ') || (zh ? '未发现缺口' : 'No gaps detected'), 'mt-1 block text-xs text-text-muted'));
+      row.append(title);
+      const hosts = q.sources.map(({ host, evidence }) => {
+        if (evidence === 'inferred') return host + (zh ? '（标题推断）' : ' (title)');
+        if (evidence === 'aggregate') return host + (zh ? '（汇总）' : ' (aggregate)');
+        return host;
+      });
+      const checked = (zh ? '盲测 ' : 'Checked ') + q.createdAt.slice(0, 10);
+      row.append(text('p', [checked, ...hosts].join(' · '), 'mt-2 text-xs text-text-muted'));
+      if (q.reference) {
+        const line = text('p', zh ? '可核对的站方资料：' : 'First-party page to review: ', 'mt-2');
+        const link = document.createElement('a');
+        link.className = 'text-primary underline underline-offset-2';
+        link.textContent = q.reference.title;
+        link.href = q.reference.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        line.append(link);
+        row.append(line);
+      } else if (q.coverage === 'not_found') {
+        row.append(text('p', zh ? '先核对帮助中心和产品页，确实缺少答案时再补充内容。' : 'Check existing help and product pages before adding content.', 'mt-2'));
+      }
+      for (const key of q.suggestions) row.append(text('p', advice[key], 'mt-2 leading-relaxed'));
+      const references = report.references?.[index];
+      if (references?.length) {
+        const group = text('div', '', 'mt-3 space-y-2 border-l-2 border-border pl-3');
+        group.dataset.topicReferences = '';
+        group.append(text('p', zh ? '选题参考 · 不计入 AI 引用' : 'Topic ideas · Not AI citations', 'text-xs font-medium text-text-muted'));
+        for (const source of references) {
+          const link = document.createElement('a');
+          link.href = source.url;
+          if (link.protocol !== 'https:') continue;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.className = 'block text-primary underline underline-offset-2';
+          link.textContent = source.title;
+          const item = text('div', '', 'space-y-1');
+          item.append(link, text('p', `${link.hostname} · ${source.publishedAt.slice(0, 10)}`, 'text-xs tabular-nums text-text-muted'));
+          group.append(item);
+        }
+        row.append(group);
+      }
+      fragment.append(row);
+    }
+    return fragment;
+  }
+
+  type Selection = { domain?: string; audit?: { id?: string } | null };
+
+  class GeoGapsPanel extends HTMLElement {
+    private listeners?: AbortController;
+    private pending?: AbortController;
+
+    connectedCallback() {
+      const zh = this.dataset.lang !== 'en';
+      const button = this.querySelector('button')!;
+      const status = this.querySelector('[role="status"]')!;
+      const results = this.querySelector('[data-results]')!;
+      const badge = this.querySelector('[data-domain]')!;
+      const listeners = this.listeners = new AbortController();
+      let domain = '';
+      let auditId = '';
+
+      const select = (selection?: Selection) => {
+        const next = selection?.domain?.trim().toLowerCase() || '';
+        const id = selection?.audit?.id || '';
+        if (next && next === domain && id === auditId) return;
+        this.pending?.abort();
+        domain = next;
+        auditId = id;
+        badge.textContent = domain;
+        results.replaceChildren();
+        status.textContent = domain ? '' : (zh ? '请先选择网站项目。' : 'Select a site first.');
+        button.disabled = !domain;
+      };
+      window.addEventListener('niux:geo-active-audit', (event) => {
+        select((event as CustomEvent<Selection>).detail);
+      }, { signal: listeners.signal });
+      select((window as Window & { __NIUX_GEO_ACTIVE_STATE__?: Selection }).__NIUX_GEO_ACTIVE_STATE__);
+
+      // A dashboard render or a project switch should never trigger another D1 read.
+      button.addEventListener('click', async () => {
+        if (!domain || button.disabled) return;
+        const request = this.pending = new AbortController();
+        button.disabled = true;
+        results.replaceChildren();
+        status.textContent = zh ? '正在分析历史记录…' : 'Analyzing history…';
+        try {
+          const report = await apiFetch<Report & { ok: boolean }>(
+            `/api/geo/gaps?domain=${encodeURIComponent(domain)}`, { signal: request.signal }
+          );
+          if (request.signal.aborted) return;
+          if (!report.ok || report.domain !== domain) throw new Error('Unexpected GEO report');
+          if (report.questions.length) {
+            results.replaceChildren(render(report, zh));
+            status.textContent = '';
+          } else {
+            status.textContent = zh
+              ? '暂无品类盲测记录。请在可见度实测中提一个不包含品牌的问题。'
+              : 'No blind checks found. Run a visibility check with a question that omits your brand.';
+          }
+        } catch {
+          if (!request.signal.aborted) {
+            status.textContent = zh ? '无法读取历史记录，请重试。' : 'Could not read history. Please try again.';
+          }
+        } finally {
+          if (!request.signal.aborted) button.disabled = false;
+        }
+      }, { signal: listeners.signal });
+    }
+
+    disconnectedCallback() {
+      this.pending?.abort();
+      this.listeners?.abort();
+    }
+  }
+
+  if (!customElements.get('geo-gaps-panel')) customElements.define('geo-gaps-panel', GeoGapsPanel);
+</script>

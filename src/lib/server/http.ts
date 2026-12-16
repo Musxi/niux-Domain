@@ -41,6 +41,20 @@ export function assertCsrf(ctx: APIContext): Response | null {
   return null;
 }
 
+export function isValidCronBearer(request: Request, env: CloudflareEnv): boolean {
+  const expected = env.CRON_SECRET?.trim();
+  if (!expected) return false;
+  const auth = request.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ')) return false;
+  const provided = auth.slice(7).trim();
+  if (provided.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export async function readJsonBody<T = any>(request: Request): Promise<T> {
   try {
     return (await request.json()) as T;

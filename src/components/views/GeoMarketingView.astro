@@ -21,9 +21,14 @@ const geoCfg = config.geoConfig;
 
 const globalEngines = GEO_ENGINE_REGISTRY.filter((e) => e.region === 'global');
 const domesticEngines = GEO_ENGINE_REGISTRY.filter((e) => e.region === 'domestic');
-const defaultRedirectTarget = initialDomain
-  ? `/dashboard/geo?domain=${encodeURIComponent(initialDomain)}`
-  : '/dashboard/geo';
+const buildDashboardGeoHref = (domain?: string) => {
+  const params = new URLSearchParams();
+  if (domain) params.set('domain', domain);
+  if (!isZh) params.set('lang', 'en');
+  const qs = params.toString();
+  return qs ? `/dashboard/geo?${qs}` : '/dashboard/geo';
+};
+const defaultRedirectTarget = buildDashboardGeoHref(initialDomain);
 ---
 
 <div
@@ -40,8 +45,8 @@ const defaultRedirectTarget = initialDomain
           <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">verified_user</span>
           <span>
             {isZh
-              ? `欢迎回来，${user.name}。完整 10 引擎诊断、提排推演与一键边缘托管已整合至用户后台工作台。`
-              : `Welcome back, ${user.name}. Your full 10-engine workbench, lift simulator, and edge hosting live in the User Console.`}
+              ? `欢迎回来，${user.name}。10 个平台的技术检查、评分预估、配置文件与边缘托管已整合至用户后台工作台。`
+              : `Welcome back, ${user.name}. The workbench includes technical checks for 10 platforms, score estimates, configuration files and edge hosting.`}
           </span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -72,14 +77,14 @@ const defaultRedirectTarget = initialDomain
         style="text-wrap: balance;"
       >
         {isZh
-          ? '让你的网站在 ChatGPT、DeepSeek 与 Google 中被准确引用'
-          : 'Make your site citable across ChatGPT, Perplexity, DeepSeek & Google'}
+          ? '检查 AI 与搜索技术基础，实测回答中的官网来源'
+          : 'Check AI and search readiness, then test for sources in live answers'}
       </h1>
 
       <p class="mx-auto max-w-2xl text-base text-text-muted leading-relaxed">
         {isZh
-          ? '输入任意域名，免费体验零消耗基础合规快照。登录用户控制台后，立即解锁 5 维雷达深诊、国内外 10 引擎可见度矩阵、What-If 排名提升推演以及站内域名一键边缘托管。'
-          : 'Run a zero-cost baseline signal check on any domain right now. Sign in to unlock the full 5D radar audit, 10-engine citation matrix, What-If lift simulator, and one-click edge hosting.'}
+          ? '输入任意域名，免费体验基础技术检查。登录后可运行 5 维深度诊断、查看 10 个搜索与 AI 平台的技术就绪估算、比较修复前后的技术评分，并为站内域名托管配置文件。实际 AI 来源请通过联网盲测核对。'
+          : 'Run a free baseline technical check on any domain. Sign in for the 5-dimension audit, technical readiness estimates across 10 AI and search platforms, score comparisons, and configuration hosting. Check actual answer sources with a separate live blind test.'}
       </p>
     </div>
 
@@ -160,8 +165,8 @@ const defaultRedirectTarget = initialDomain
             {user ? (
               <a
                 id="guest-unlock-primary-link"
-                href="/dashboard/geo"
-                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+                href={buildDashboardGeoHref()}
+                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
               >
                 <span>{isZh ? '进入完整深度诊断' : 'Run Full Audit'}</span>
                 <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
@@ -171,8 +176,8 @@ const defaultRedirectTarget = initialDomain
                 id="guest-unlock-primary-btn"
                 type="button"
                 data-action="open-auth"
-                data-auth-redirect="/dashboard/geo"
-                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+                data-auth-redirect={buildDashboardGeoHref()}
+                class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
               >
                 <span>{isZh ? '登录解锁完整报告' : 'Sign In for Full Report'}</span>
                 <span class="material-symbols-outlined text-[17px]" aria-hidden="true">lock_open</span>
@@ -215,7 +220,7 @@ const defaultRedirectTarget = initialDomain
             data-action="open-auth"
             data-auth-redirect={defaultRedirectTarget}
             data-guest-unlock-trigger
-            class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-4 text-sm font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap shrink-0"
+            class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-4 text-sm font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap shrink-0"
           >
             <span class="material-symbols-outlined text-[17px]" aria-hidden="true">key</span>
             {isZh ? `免费登录领 ${geoCfg.freeSignupBonus} 积分解锁` : `Sign In · Get ${geoCfg.freeSignupBonus} Free Points`}
@@ -262,7 +267,7 @@ const defaultRedirectTarget = initialDomain
               {isZh ? '含逐条扣分定位与优先级排序' : 'Includes prioritized issue fixes'}
             </span>
             {user ? (
-              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+              <a href={buildDashboardGeoHref()} class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
                 {isZh ? '去工作台查看 →' : 'Open Workbench →'}
               </a>
             ) : (
@@ -285,10 +290,10 @@ const defaultRedirectTarget = initialDomain
           <div class="flex items-center justify-between">
             <div>
               <h3 class="text-sm font-semibold text-text-main">
-                {isZh ? '02. 国内外 10 大 AI 与搜索引擎可见度矩阵' : '02. 10 Global & China AI Visibility Matrix'}
+                {isZh ? '02. 10 个 AI 与搜索平台技术就绪检查' : '02. Technical Readiness Checks for 10 AI & Search Platforms'}
               </h3>
               <p class="text-xs text-text-muted mt-0.5">
-                {isZh ? '独立校验各平台爬虫放行状态、语料可读性与引用准备度' : 'Per-platform bot policy, corpus readiness, and citation score'}
+                {isZh ? '检查对应爬虫规则、页面可访问性与正文信号' : 'Checks crawler rules, page access and extractable content signals'}
               </p>
             </div>
             <span class="font-mono text-xs text-text-muted tabular-nums">5 Global / 5 China</span>
@@ -299,7 +304,7 @@ const defaultRedirectTarget = initialDomain
               <div class="flex items-center justify-between rounded-lg border border-border bg-background/50 px-3.5 py-2.5 text-xs">
                 <div class="min-w-0">
                   <div class="font-semibold text-text-main truncate">{isZh ? eng.nameZh : eng.nameEn}</div>
-                  <div class="font-mono text-[11px] text-text-muted truncate">{eng.crawlerBot}</div>
+                  <div class="font-mono text-[11px] text-text-muted truncate">{eng.primaryBot}</div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0 select-none blur-[4px] opacity-65" aria-hidden="true">
                   <div class="h-1.5 w-14 rounded-full bg-border overflow-hidden">
@@ -313,10 +318,12 @@ const defaultRedirectTarget = initialDomain
 
           <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
             <span class="text-xs text-text-muted">
-              {isZh ? '精准识别被误拦的 GPTBot / ClaudeBot / Bytespider / Baiduspider' : 'Detects blocked GPTBot, ClaudeBot, Bytespider & Baiduspider'}
+              {isZh
+                ? '检索与训练爬虫精准分流（OAI-SearchBot / PerplexityBot / Baiduspider / Bytespider）'
+                : 'Separates retrieval & training bots cleanly (OAI-SearchBot / PerplexityBot / Baiduspider / Bytespider)'}
             </span>
             {user ? (
-              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+              <a href={buildDashboardGeoHref()} class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
                 {isZh ? '立即检测 →' : 'Inspect Now →'}
               </a>
             ) : (
@@ -334,17 +341,20 @@ const defaultRedirectTarget = initialDomain
           </div>
         </div>
 
-        <!-- Locked Template 3: What-If Lift Simulator & Trend Verification -->
+        <!-- Locked Template 3: Technical score estimates & trend comparison -->
         <div class="lg:col-span-6 relative overflow-hidden rounded-xl border border-border bg-surface p-6 space-y-4">
           <div class="flex items-center justify-between">
             <div>
               <h3 class="text-sm font-semibold text-text-main">
-                {isZh ? '03. What-If 排名提升推演与前后对比曲线' : '03. What-If Lift Simulator & Before/After Verification'}
+                {isZh ? '03. What-If 技术评分预估与前后对比曲线' : '03. What-If Technical Score Estimates & Baseline Comparison'}
               </h3>
               <p class="text-xs text-text-muted mt-0.5">
-                {isZh ? '勾选待修复项即时预估分值增幅，复测自动对比基线变化' : 'Preview score gain before deploying; verify real lift after re-audit'}
+                {isZh ? '预估技术评分变化；AI 回答来源需另行联网盲测' : 'Estimate technical score changes; verify answer sources with a separate blind test'}
               </p>
             </div>
+            <span class="rounded border border-border px-2 py-1 text-[10px] text-text-muted">
+              {isZh ? '示例界面' : 'Illustrative UI'}
+            </span>
           </div>
 
           <div class="space-y-3 pb-10 select-none blur-[4px] opacity-65 pointer-events-none" aria-hidden="true">
@@ -358,8 +368,8 @@ const defaultRedirectTarget = initialDomain
                 <div class="mt-1 font-mono text-xl font-bold tabular-nums text-success">91</div>
               </div>
               <div class="rounded-lg border border-border bg-background/60 p-3">
-                <div class="text-[11px] text-text-muted">{isZh ? 'AI 引用预估增益' : 'Est. Lift'}</div>
-                <div class="mt-1 font-mono text-xl font-bold tabular-nums text-primary">+38%</div>
+                <div class="text-[11px] text-text-muted">{isZh ? '官网来源盲测' : 'Blind source check'}</div>
+                <div class="mt-1 font-mono text-sm font-bold text-primary">{isZh ? '需单独实测' : 'Run separately'}</div>
               </div>
             </div>
             <svg viewBox="0 0 420 96" class="w-full h-24">
@@ -374,10 +384,10 @@ const defaultRedirectTarget = initialDomain
 
           <div class="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-5 py-3.5 backdrop-blur-sm">
             <span class="text-xs text-text-muted">
-              {isZh ? '每次优化托管与推送自动打点，提排效果可视化可追溯' : 'Tracks score milestones after every hosting publish & push'}
+              {isZh ? '记录每次技术复测结果，比较评分与就绪状态变化' : 'Compare technical scores and readiness across audit runs'}
             </span>
             {user ? (
-              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+              <a href={buildDashboardGeoHref()} class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
                 {isZh ? '进入模拟器 →' : 'Open Simulator →'}
               </a>
             ) : (
@@ -400,24 +410,26 @@ const defaultRedirectTarget = initialDomain
           <div class="flex items-center justify-between">
             <div>
               <h3 class="text-sm font-semibold text-text-main">
-                {isZh ? '04. 合规资产自动生成、边缘托管与主动推送' : '04. Asset Studio, Edge Hosting & Search Push'}
+                {isZh ? '04. 配置文件生成、边缘托管与更新通知' : '04. Configuration Files, Edge Hosting & Update Notices'}
               </h3>
               <p class="text-xs text-text-muted mt-0.5">
-                {isZh ? '零幻觉生成 llms.txt / robots.txt / JSON-LD / sitemap.xml 并 1 键边缘生效' : 'Deterministic llms.txt, robots.txt, JSON-LD & IndexNow/Baidu push'}
+                {isZh ? '生成可供审核的 llms.txt、robots.txt、JSON-LD 与 sitemap.xml 配置' : 'Generate reviewable llms.txt, robots.txt, JSON-LD and sitemap.xml files'}
               </p>
             </div>
           </div>
 
           <div class="space-y-2.5 pb-10 select-none blur-[4px] opacity-65 pointer-events-none font-mono text-xs" aria-hidden="true">
             <div class="rounded-lg border border-border bg-background/70 p-3 text-text-muted leading-relaxed">
-              <div># llms.txt — Generated for your-site.niux.com</div>
-              <div>&gt; Structured brand entity &amp; canonical citations</div>
-              <div>- https://your-site.niux.com/docs</div>
-              <div>- https://your-site.niux.com/pricing</div>
+              <div># your-site.niux.com</div>
+              <div>&gt; Structured site summary &amp; core links</div>
+              <div>## Docs</div>
+              <div>- [Docs](https://your-site.niux.com/docs): Core product documentation &amp; guides</div>
+              <div>## Optional</div>
+              <div>- [Full Corpus](https://your-site.niux.com/llms-full.txt): Complete site digest</div>
             </div>
             <div class="flex items-center justify-between text-[11px] text-text-muted">
-              <span>IndexNow (Bing / ChatGPT Search) · HTTP 200</span>
-              <span>Baidu Link Submit · Ready</span>
+              <span>IndexNow · Update notice</span>
+              <span>Baidu · Token required</span>
             </div>
           </div>
 
@@ -426,7 +438,7 @@ const defaultRedirectTarget = initialDomain
               {isZh ? '站内二级域名支持边缘直出，外部域名支持一键导出部署' : 'Native edge hosting for platform subdomains + export for external sites'}
             </span>
             {user ? (
-              <a href="/dashboard/geo" class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
+              <a href={buildDashboardGeoHref()} class="text-xs font-semibold text-primary hover:underline whitespace-nowrap">
                 {isZh ? '打开资产中心 →' : 'Open Asset Studio →'}
               </a>
             ) : (
@@ -458,13 +470,13 @@ const defaultRedirectTarget = initialDomain
           </p>
           <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-text-main [text-wrap:balance]">
             {isZh
-              ? '什么是 GEO？让国内外 AI 引擎主动读懂并优先引用你的站点'
-              : 'What is GEO? Make Global & China AI engines read, trust, and cite your site'}
+            ? '什么是 GEO？改善技术可访问性，并实测 AI 回答中的来源'
+              : 'What is GEO? Improve technical access and measure sources in AI answers'}
           </h2>
           <p class="text-sm text-text-muted leading-relaxed">
             {isZh
-              ? '传统 SEO 争夺的是搜索引擎的「蓝色链接排名」，而生成式引擎优化（GEO）决定的是用户在 ChatGPT、Perplexity、DeepSeek、Kimi、豆包与百度 AI 提问时，你的品牌与文档能否作为权威信源被直接生成与引用。'
-              : 'Traditional SEO competes for ten blue links. Generative Engine Optimization (GEO) ensures ChatGPT Search, Perplexity, Claude, DeepSeek, Kimi, Doubao, and Baidu AI parse your canonical knowledge and cite your domain directly in answers.'}
+              ? '传统 SEO 关注搜索结果中的页面表现。GEO 可检查爬虫访问规则、页面内容与公开信息结构，并通过联网盲测记录 AI 回答是否提及品牌、是否返回官网来源。检查结果是技术信号；实际抓取、收录和回答来源由各平台决定。'
+              : 'Traditional SEO focuses on search result performance. GEO can assess crawler access, page content and public information structure, then use live blind tests to record brand mentions and returned site sources. Audit scores are technical signals; platforms control crawling, indexing and answer sources.'}
           </p>
           <div class="pt-2">
             <a
@@ -487,21 +499,21 @@ const defaultRedirectTarget = initialDomain
             </h3>
             <ul class="space-y-2 text-xs text-text-muted leading-relaxed">
               <li>• {isZh ? '关注网页 TDK、外链权重与传统蜘蛛抓取' : 'Focuses on meta tags, backlinks, and classic web spiders'}</li>
-              <li>• {isZh ? '大模型抓取常因 robots 误拦截或 HTML 噪声丢失核心事实' : 'LLMs miss key facts due to blocked retrieval bots or noisy DOM'}</li>
-              <li>• {isZh ? '缺少面向机器的摘要入口，品牌信息容易被张冠李戴' : 'No machine-readable corpus summary causes brand hallucinations'}</li>
+              <li>• {isZh ? '若检索爬虫受规则限制，或页面依赖 JavaScript 渲染，部分服务可能无法从初始 HTML 读取正文' : 'Crawler rules or JavaScript-rendered pages may limit what some services can read from the initial HTML'}</li>
+              <li>• {isZh ? '公开的摘要与事实出处可帮助说明站点信息；平台是否读取及如何使用仍由平台决定' : 'Public summaries and source links can clarify site information; platforms decide whether and how to use them'}</li>
             </ul>
           </div>
 
           <div class="rounded-xl border border-primary/40 bg-surface p-6 space-y-3">
             <div class="text-xs font-semibold text-primary">
-              {isZh ? 'NIUX GEO + SEO 双轨优化' : 'NIUX GEO + SEO Dual-Track'}
+              {isZh ? 'NiuX GEO + SEO 双轨优化' : 'NiuX GEO + SEO Dual-Track'}
             </div>
             <h3 class="text-base font-bold text-text-main">
-              {isZh ? '面向 AI 检索与搜索引擎的权威引用工程' : 'Citation-Ready Engineering for AI & Search'}
+              {isZh ? '面向 AI 检索与搜索引擎的技术配置' : 'Technical Configuration for AI & Search'}
             </h3>
             <ul class="space-y-2 text-xs text-text-main leading-relaxed">
               <li>• {isZh ? '精准区分检索爬虫（OAI-SearchBot / PerplexityBot）与训练爬虫' : 'Separates live retrieval crawlers from model training bots cleanly'}</li>
-              <li>• {isZh ? '自动合成标准 /llms.txt、JSON-LD 实体与 sitemap 机器语料' : 'Synthesizes compliant /llms.txt, Schema JSON-LD & XML sitemaps'}</li>
+              <li>• {isZh ? '生成可检查的 /llms.txt 导航、JSON-LD 与 XML Sitemap 文件' : 'Generates reviewable /llms.txt navigation, JSON-LD and XML Sitemap files'}</li>
               <li>• {isZh ? '站内域名支持边缘节点免改造托管，外部域名支持一键导出部署' : 'Zero-origin-change edge hosting for platform subdomains + export for external domains'}</li>
             </ul>
           </div>
@@ -513,12 +525,12 @@ const defaultRedirectTarget = initialDomain
         <div class="rounded-xl border border-border bg-surface p-6 space-y-2.5">
           <div class="font-mono text-xs font-semibold text-primary">01</div>
           <h3 class="text-base font-semibold text-text-main">
-            {isZh ? '10 引擎实测与短板定位' : '10-Engine Readiness Audit'}
+                {isZh ? '10 个平台技术检查与问题定位' : 'Technical Checks Across 10 Platforms'}
           </h3>
           <p class="text-sm text-text-muted leading-relaxed">
             {isZh
-              ? '覆盖 Google、Bing/ChatGPT、Perplexity、Claude 与百度、DeepSeek、Kimi、豆包、元宝等 10 大平台，定位阻碍引用的技术与语料短板。'
-              : 'Audits readiness across 5 Global and 5 China AI/search engines to uncover technical, crawler, and corpus bottlenecks.'}
+              ? '检查 Google、Bing 与多个 AI 搜索服务的爬虫规则、页面响应和正文信号。该矩阵不确认平台实际收录或回答引用。'
+              : 'Checks crawler rules, page responses and content signals for global and China AI/search services. The matrix does not confirm platform indexing or answer citations.'}
           </p>
         </div>
 
@@ -529,20 +541,20 @@ const defaultRedirectTarget = initialDomain
           </h3>
           <p class="text-sm text-text-muted leading-relaxed">
             {isZh
-              ? '自动生成 llms.txt、AI 友好 robots.txt、Schema JSON-LD 与 sitemap.xml；站内域名无需改动源站代码，一键发布边缘节点秒级生效。'
-              : 'Generates compliant llms.txt, robots.txt, JSON-LD, and sitemaps with zero-code edge deployment for hosted subdomains.'}
+              ? '生成 llms.txt、robots.txt、Schema JSON-LD 与 sitemap.xml；站内托管域名可通过 NiuX 边缘节点发布，外部域名可导出文件后自行部署。'
+              : 'Generates llms.txt, robots.txt, Schema JSON-LD and sitemap.xml. Hosted subdomains can publish through NiuX edge hosting; external sites can export files for deployment.'}
           </p>
         </div>
 
         <div class="rounded-xl border border-border bg-surface p-6 space-y-2.5">
           <div class="font-mono text-xs font-semibold text-primary">03</div>
           <h3 class="text-base font-semibold text-text-main">
-            {isZh ? '主动推送与量化提排验效' : 'Active Push & Measurable Lift'}
+            {isZh ? '更新通知与技术评分复测' : 'Update Notices & Technical Score Re-Checks'}
           </h3>
           <p class="text-sm text-text-muted leading-relaxed">
             {isZh
-              ? '通过 IndexNow 与百度站长主动推送加速索引，并在控制台历史趋势图中直观对比优化前后的分值增幅与引擎就绪度变化。'
-              : 'Accelerate discovery via IndexNow and Baidu Link Submit, then track verified Before/After score deltas over time.'}
+              ? '可向支持的服务提交页面更新通知，并在控制台对比不同时间的技术评分与就绪状态。提交不保证抓取或收录，评分变化也不代表 AI 引用增长。'
+              : 'Submit page update notices to supported services and compare technical scores and readiness over time. Submission does not guarantee crawling or indexing, and score changes do not measure AI citation growth.'}
           </p>
         </div>
       </div>
@@ -595,8 +607,8 @@ const defaultRedirectTarget = initialDomain
         </h2>
         <p class="text-sm text-text-muted leading-relaxed">
           {isZh
-            ? `新账号注册即享免费起步体验额度（含首月赠送与每月可续领免费额度），无需绑卡即可运行深度诊断、提排模拟与资产包生成；需要多域名原生托管或团队协作时，可随时升级融合会员方案。`
-            : `Every new account starts with free starter credits and renewable monthly free quota—no credit card required. Run full audits, simulate lift, and export GEO assets right away, then scale anytime with our unified plans.`}
+            ? `新账号注册即享免费起步体验额度（含首月赠送与每月可续领免费额度），无需绑卡即可运行深度诊断、预估技术评分并生成配置文件；需要多域名原生托管或团队协作时，可随时升级融合会员方案。`
+            : `Every new account starts with free starter credits and renewable monthly free quota—no credit card required. Run audits, estimate technical scores and export configuration files, then scale with our unified plans.`}
         </p>
         <div class="pt-1 flex flex-wrap items-center gap-4 text-xs text-text-muted">
           <a href={localizedPath('/pricing', lang)} class="font-semibold text-primary hover:underline">
@@ -620,7 +632,7 @@ const defaultRedirectTarget = initialDomain
             data-action="open-auth"
             data-auth-redirect={defaultRedirectTarget}
             data-guest-unlock-trigger
-            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">lock_open</span>
             <span>{isZh ? '免费登录并解锁完整报告' : 'Sign In Free to Unlock'}</span>
@@ -688,7 +700,9 @@ const defaultRedirectTarget = initialDomain
     const unlockPrimaryLink = document.getElementById('guest-unlock-primary-link') as HTMLAnchorElement | null;
 
     function updateUnlockTargets(domain: string) {
-      const targetPath = `/dashboard/geo?domain=${encodeURIComponent(domain)}`;
+      const targetPath = isZh
+        ? `/dashboard/geo?domain=${encodeURIComponent(domain)}`
+        : `/dashboard/geo?domain=${encodeURIComponent(domain)}&lang=en`;
       if (unlockPrimaryBtn) {
         unlockPrimaryBtn.setAttribute('data-auth-redirect', targetPath);
       }

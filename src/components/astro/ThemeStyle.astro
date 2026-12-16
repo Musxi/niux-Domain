@@ -1,0 +1,12 @@
+---
+import { buildThemeCss, type BrandingThemeInput } from '../../lib/theme-spec';
+
+interface Props {
+  branding?: BrandingThemeInput | null;
+}
+
+const { branding } = Astro.props;
+const themeCss = buildThemeCss(branding);
+---
+
+<style is:inline set:html={themeCss} />

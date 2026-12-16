@@ -15,11 +15,10 @@ function getAuthLangCookie(request: Request): string {
   return '';
 }
 
-function resolveLoginPath(request: Request, url: URL, redirectTo?: string): '/en/login' | '/login' {
-  if (url.searchParams.get('lang') === 'en') return '/en/login';
-  if (getAuthLangCookie(request) === 'en') return '/en/login';
-  if (redirectTo && (redirectTo === '/en' || redirectTo.startsWith('/en/'))) return '/en/login';
-  return '/login';
+function resolveFallbackPath(request: Request, url: URL): '/' | '/en' {
+  if (url.searchParams.get('lang') === 'en') return '/en';
+  if (getAuthLangCookie(request) === 'en') return '/en';
+  return '/';
 }
 
 function redirectWithClearAuthLang(location: string, extraSetCookies: string[] = []): Response {
@@ -36,19 +35,16 @@ function redirectWithClearAuthLang(location: string, extraSetCookies: string[] =
 
 export const GET: APIRoute = async ({ request, locals }) => {
   const url = new URL(request.url);
-  const loginPath = resolveLoginPath(request, url);
+  const fallbackPath = resolveFallbackPath(request, url);
   const errorParam = url.searchParams.get('error');
   if (errorParam) {
-    const desc = url.searchParams.get('error_description') || errorParam;
-    return redirectWithClearAuthLang(`${locals.origin}${loginPath}?error=${encodeURIComponent(desc)}`);
+    return redirectWithClearAuthLang(`${locals.origin}${fallbackPath}?auth_error=1`);
   }
 
   const code = url.searchParams.get('code') || '';
   const state = url.searchParams.get('state') || '';
   if (!code || !state) {
-    return redirectWithClearAuthLang(
-      `${locals.origin}${loginPath}?error=${encodeURIComponent('Missing authorization code or state')}`
-    );
+    return redirectWithClearAuthLang(`${locals.origin}${fallbackPath}?auth_error=1`);
   }
 
   try {
@@ -60,8 +56,6 @@ export const GET: APIRoute = async ({ request, locals }) => {
     return redirectWithClearAuthLang(`${locals.origin}${target}`, [cookie]);
   } catch (err: any) {
     await ServerStore.logAudit(locals.env, 'Band Auth Sign In Failed', 'oidc-callback', 'warning', err?.message || 'Unknown error');
-    return redirectWithClearAuthLang(
-      `${locals.origin}${loginPath}?error=${encodeURIComponent(err?.message || 'Authentication verification failed')}`
-    );
+    return redirectWithClearAuthLang(`${locals.origin}${fallbackPath}?auth_error=1`);
   }
 };

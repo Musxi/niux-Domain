@@ -3,7 +3,7 @@ import type { APIRoute } from 'astro';
 export const GET: APIRoute = async ({ locals }) => {
   const origin = locals.origin.replace(/\/+$/, '');
   const body = [
-    '# NIUX Multi-Suffix Subdomain & Edge DNS Platform',
+    '# NiuX Multi-Suffix Subdomain & Edge DNS Platform',
     '# Explicitly welcoming search engines and AI citation crawlers to public pages',
     '',
     'User-agent: *',

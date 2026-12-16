@@ -18,21 +18,13 @@ import type {
   ShowcaseItem,
   SiteContentConfig,
   SystemConfig,
-  ThemeDefinition,
   User,
 } from '../types';
+import themeContract from '../../design/theme-contract.json';
 import { generateGeoAssetBundle } from './geo/assets';
 import { evaluateGeoSeoAudit } from './geo/engine';
 import { DEFAULT_GEO_CONFIG, mergeGeoConfig } from './geo/registry';
-
-export const THEME_PRESETS: ThemeDefinition[] = [
-  { id: 'light', label: '纯净浅色 (Light)', type: 'light', primaryColor: '#2563eb', bgColor: '#fafafa' },
-  { id: 'dark', label: '曜石深色 (Dark)', type: 'dark', primaryColor: '#3b82f6', bgColor: '#09090b' },
-  { id: 'system', label: '跟随系统', type: 'auto', primaryColor: '#71717a', bgColor: 'linear-gradient(90deg, #fafafa 50%, #09090b 50%)' },
-  { id: 'midnight', label: '午夜蓝 (Midnight)', type: 'dark', primaryColor: '#6366f1', bgColor: '#0f172a' },
-  { id: 'forest', label: '深林绿 (Forest)', type: 'dark', primaryColor: '#10b981', bgColor: '#022c22' },
-  { id: 'ocean', label: '澄海蓝 (Ocean)', type: 'light', primaryColor: '#0284c7', bgColor: '#f0f9ff' },
-];
+import { DEFAULT_NIUX_THEME_SPEC, normalizeToThemeSpec, type ThemeSpecV1 } from './theme-spec';
 
 export const CATEGORIES: Category[] = [
   { id: 'all', labelKey: 'all', icon: 'apps', colorClass: 'text-text-muted' },
@@ -263,12 +255,13 @@ export const DEFAULT_CONFIG: SystemConfig = {
   },
   plans: DEFAULT_PLANS,
   branding: {
-    siteName: 'NIUX',
+    siteName: 'NiuX',
     logoUrl: '',
     slogan: '注册你的专属多后缀二级域名',
     subSlogan: '支持多后缀自由选择，免费即时开通，提供全球边缘 DNS 解析与毫秒级 302 跳转。',
-    copyright: '© 2026 NIUX. 保留所有权利。',
-    defaultTheme: 'light',
+    copyright: '© 2026 NiuX. 保留所有权利。',
+    defaultTheme: 'terminal',
+    theme: structuredClone(DEFAULT_NIUX_THEME_SPEC),
   },
   content: DEFAULT_SITE_CONTENT,
   security: DEFAULT_SECURITY_CONFIG,
@@ -531,8 +524,8 @@ export const SEED_POSTS: CommunityPost[] = [
   {
     id: 'p1',
     authorId: 'u_admin_999',
-    authorName: 'NIUX 团队',
-    title: 'NIUX 全面升级至原生 Astro 边缘 SSR 与多后缀审核体系',
+    authorName: 'NiuX 团队',
+    title: 'NiuX 全面升级至原生 Astro 边缘 SSR 与多后缀审核体系',
     content: '现已全面支持按后缀独立配置自动生效或人工审核、违规挂起自动停用线上解析与解封一键恢复，并新增开发者接入教程与 /llms.txt 开放索引。',
     category: 'announcement',
     likes: 48,
@@ -844,6 +837,29 @@ export const BASE_STATS: MarketStats = {
   activityTrend: 'up',
 };
 
+/**
+ * 旧版默认浅色蓝主题的指纹（色值见 design/theme-contract.json legacyDefaultLightTheme）。
+ * 仅当持久化配置仍等于这套旧默认时才迁移为终端主题；管理员自定义过的主题保持不动。
+ */
+function isLegacyDefaultLightTheme(theme: ThemeSpecV1): boolean {
+  return (
+    !theme.preset &&
+    theme.mode === 'auto' &&
+    theme.radius === '12px' &&
+    (theme.color?.primary || '').toUpperCase() === themeContract.legacyDefaultLightTheme.primary.toUpperCase() &&
+    (theme.color?.background || '').toUpperCase() === themeContract.legacyDefaultLightTheme.background.toUpperCase()
+  );
+}
+
+/** 读取历史配置时的主题归一化：缺失/旧默认 → 终端默认；自定义主题原样保留。 */
+function normalizeStoredBrandingTheme(raw: unknown): ThemeSpecV1 {
+  const normalized = normalizeToThemeSpec(raw);
+  if (!normalized || isLegacyDefaultLightTheme(normalized)) {
+    return structuredClone(DEFAULT_CONFIG.branding.theme);
+  }
+  return normalized;
+}
+
 export function mergeSystemConfig(incoming?: Partial<SystemConfig> | null): SystemConfig {
   if (!incoming || typeof incoming !== 'object') {
     return structuredClone(DEFAULT_CONFIG);
@@ -876,7 +892,13 @@ export function mergeSystemConfig(incoming?: Partial<SystemConfig> | null): Syst
   return {
     ...DEFAULT_CONFIG,
     ...incoming,
-    branding: { ...DEFAULT_CONFIG.branding, ...stripUndefined(incoming.branding) },
+    branding: {
+      ...DEFAULT_CONFIG.branding,
+      ...stripUndefined(incoming.branding),
+      // D2: terminal is the only supported theme; normalize legacy stored values on read.
+      defaultTheme: 'terminal',
+      theme: normalizeStoredBrandingTheme(incoming.branding?.theme),
+    },
     betterAuth: {
       ...DEFAULT_CONFIG.betterAuth,
       ...stripUndefined(incoming.betterAuth),

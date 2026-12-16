@@ -1,30 +1,7 @@
+@import './styles/fonts.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-@font-face {
-  font-family: 'Plus Jakarta Sans';
-  src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
-  font-weight: 400 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'JetBrains Mono';
-  src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
-  font-weight: 400 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Material Symbols Outlined';
-  src: url('/fonts/material-symbols-outlined.v2.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: block;
-}
 
 @layer base {
   .material-symbols-outlined {
@@ -61,117 +38,38 @@ html:not(.icons-ready) .material-symbols-outlined {
 }
 
 /*
-  NIUX Design System — Direction A (Precision Developer Infrastructure)
-  Light-first crisp alabaster canvas + seamless Obsidian Dark mode
+  NIUX Design System — ThemeSpec v1
+  All palette, radius, typography, density and shadow tokens are resolved from
+  design/niux-terminal.theme.json (and design/theme-contract.json for legacy
+  presets) and injected by ThemeStyle.astro; this file only declares layout
+  fallbacks and consumes the resolved tokens.
 */
 
 :root {
-  /* --- Base Theme (Light — Default) --- */
-  --color-primary: 37 99 235;       /* #2563EB Electric Cobalt */
-  --color-success: 16 185 129;      /* #10B981 Emerald */
-  --color-warning: 245 158 11;      /* #F59E0B Amber */
-  --color-error: 239 68 68;         /* #EF4444 Red */
-  --color-info: 37 99 235;          /* #2563EB */
-
-  --color-background: 250 250 250;  /* #FAFAFA Crisp Alabaster */
-  --color-surface: 255 255 255;     /* #FFFFFF Pure White */
-
-  --color-text-main: 9 9 11;        /* #09090B Deep Ink */
-  --color-text-muted: 82 82 91;     /* #52525B Zinc-600 */
-
-  --color-border: 228 228 231;      /* #E4E4E7 Zinc-200 */
-
-  --grid-line: rgba(9, 9, 11, 0.045);
-  --dot-color: rgba(9, 9, 11, 0.12);
-}
-
-/* --- Theme: Dark (Obsidian Infrastructure) --- */
-[data-theme="dark"] {
-  --color-primary: 59 130 246;      /* #3B82F6 Azure */
-  --color-success: 16 185 129;      /* #10B981 Emerald */
-  --color-warning: 251 191 36;      /* #FBBF24 */
-  --color-error: 248 113 113;       /* #F87171 */
-  --color-info: 96 165 250;         /* #60A5FA */
-
-  --color-background: 9 9 11;       /* #09090B Deep Obsidian */
-  --color-surface: 17 17 20;        /* #111114 Matte Charcoal */
-
-  --color-text-main: 250 250 250;   /* #FAFAFA Crisp White */
-  --color-text-muted: 161 161 170;  /* #A1A1AA Zinc-400 */
-
-  --color-border: 34 34 39;         /* #222227 Structural Hairline */
-
-  --grid-line: rgba(255, 255, 255, 0.045);
-  --dot-color: rgba(255, 255, 255, 0.14);
-}
-
-/* --- Theme: Midnight --- */
-[data-theme="midnight"] {
-  --color-primary: 99 102 241;
-  --color-success: 52 211 153;
-  --color-warning: 251 191 36;
-  --color-error: 248 113 113;
-  --color-info: 129 140 248;
-
-  --color-background: 15 23 42;
-  --color-surface: 30 41 59;
-
-  --color-text-main: 248 250 252;
-  --color-text-muted: 148 163 184;
-
-  --color-border: 51 65 85;
-
-  --grid-line: rgba(255, 255, 255, 0.05);
-  --dot-color: rgba(255, 255, 255, 0.14);
-}
-
-/* --- Theme: Forest --- */
-[data-theme="forest"] {
-  --color-primary: 16 185 129;
-  --color-success: 16 185 129;
-  --color-warning: 245 158 11;
-  --color-error: 239 68 68;
-  --color-info: 59 130 246;
-
-  --color-background: 2 44 34;
-  --color-surface: 6 78 59;
-
-  --color-text-main: 236 253 245;
-  --color-text-muted: 167 243 208;
-
-  --color-border: 4 120 87;
-
-  --grid-line: rgba(255, 255, 255, 0.05);
-  --dot-color: rgba(255, 255, 255, 0.15);
-}
-
-/* --- Theme: Ocean --- */
-[data-theme="ocean"] {
-  --color-primary: 2 132 199;
-  --color-success: 16 185 129;
-  --color-warning: 245 158 11;
-  --color-error: 239 68 68;
-  --color-info: 14 165 233;
-
-  --color-background: 240 249 255;
-  --color-surface: 255 255 255;
-
-  --color-text-main: 12 74 110;
-  --color-text-muted: 71 85 105;
-
-  --color-border: 186 230 253;
-
-  --grid-line: rgba(12, 74, 110, 0.05);
-  --dot-color: rgba(12, 74, 110, 0.12);
+  --color-ring: 61 220 151;
+  --radius-lg: 8px;
+  --radius-md: 8px;
+  --radius-sm: 8px;
+  --band-control-height: 38px;
+  --band-control-sm-height: 30px;
+  --band-control-font-size: 0.8125rem;
+  --band-font-sans: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --band-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 body {
   background-color: rgb(var(--color-background));
   color: rgb(var(--color-text-main));
+  font-family: var(--font-sans, var(--band-font-sans));
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid rgb(var(--color-ring));
+  outline-offset: 2px;
 }
 
 /* Architectural Grid Utilities */
@@ -189,10 +87,10 @@ body {
 
 /* Glass Surface */
 .glass-panel {
-  background: rgba(var(--color-surface), 0.82);
+  background: rgb(var(--color-surface) / 0.82);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(var(--color-border), 0.7);
+  border: 1px solid rgb(var(--color-border) / 0.7);
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -203,11 +101,11 @@ body {
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.35);
+  background: rgb(var(--color-text-muted) / 0.35);
   border-radius: 3px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.6);
+  background: rgb(var(--color-text-muted) / 0.6);
 }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }

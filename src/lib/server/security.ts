@@ -1,5 +1,7 @@
 import { Validators as BaseValidators } from '../../utils/validators';
 import type { Role, SystemConfig, User, UserPlan } from '../../types';
+import { DEFAULT_GEO_CONFIG } from '../geo/registry';
+import { DEFAULT_NIUX_THEME_SPEC, validateThemeSpecForWrite } from '../theme-spec';
 import { resolveBetterAuthUser } from './auth';
 import { isBandUserSessionRevoked } from './bandAuth';
 
@@ -26,6 +28,11 @@ function getSessionSecret(env: CloudflareEnv): string {
 
 export function isPreviewAuthAllowed(env: CloudflareEnv): boolean {
   return env?.ALLOW_DEV_MOCK_AUTH === 'true';
+}
+
+export function isSimulatedPaymentAllowed(env: CloudflareEnv): boolean {
+  const flag = (env as CloudflareEnv & { ENABLE_SIMULATED_PAYMENTS?: string }).ENABLE_SIMULATED_PAYMENTS;
+  return isPreviewAuthAllowed(env) || flag === 'true';
 }
 
 export const ServerValidators = {
@@ -346,6 +353,14 @@ function parseCookieMap(cookieHeader: string | null): Record<string, string> {
   return map;
 }
 
+export async function readSessionCookieClaims(
+  request: Request,
+  env: CloudflareEnv
+): Promise<{ user: User; iat?: number; exp: number } | null> {
+  const cookies = parseCookieMap(request.headers.get('Cookie'));
+  return verifySignedSessionTokenWithClaims(cookies[SESSION_COOKIE_NAME], env);
+}
+
 async function resolveAndCheckSignedSession(
   rawToken: string | undefined | null,
   env: CloudflareEnv
@@ -428,7 +443,7 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
   }
 
   if (raw.branding && typeof raw.branding === 'object') {
-    const allowedThemes = ['system', 'light', 'dark', 'midnight', 'forest', 'ocean'];
+    const allowedThemes: string[] = ['terminal'];
     const logoUrl =
       typeof raw.branding.logoUrl === 'string' &&
       (raw.branding.logoUrl === '' ||
@@ -436,14 +451,19 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
         BaseValidators.isSafeHttpUrl(raw.branding.logoUrl))
         ? raw.branding.logoUrl.trim()
         : '';
+    const theme =
+      raw.branding.theme === undefined || raw.branding.theme === null
+        ? structuredClone(DEFAULT_NIUX_THEME_SPEC)
+        : validateThemeSpecForWrite(raw.branding.theme);
 
     sanitized.branding = {
-      siteName: String(raw.branding.siteName || 'NIUX').slice(0, 80),
+      siteName: String(raw.branding.siteName || 'NiuX').slice(0, 80),
       logoUrl,
       slogan: String(raw.branding.slogan || '').slice(0, 200),
       subSlogan: String(raw.branding.subSlogan || '').slice(0, 400),
       copyright: String(raw.branding.copyright || '').slice(0, 200),
-      defaultTheme: allowedThemes.includes(raw.branding.defaultTheme) ? raw.branding.defaultTheme : 'light',
+      defaultTheme: allowedThemes.includes(raw.branding.defaultTheme) ? raw.branding.defaultTheme : 'terminal',
+      theme,
     };
   }
 
@@ -750,12 +770,13 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
       freeMonthlyGrant: clampInt(g.freeMonthlyGrant, 0, 1000, 20),
       freeBalanceCap: clampInt(g.freeBalanceCap, 0, 5000, 50),
       actionCosts: {
-        liteAudit: clampInt(rawCosts.liteAudit, 0, 100, 2),
-        deepAudit: clampInt(rawCosts.deepAudit, 0, 100, 5),
-        monitorRefresh: clampInt(rawCosts.monitorRefresh, 0, 100, 3),
-        assetGenerate: clampInt(rawCosts.assetGenerate, 0, 100, 4),
-        edgePublish: clampInt(rawCosts.edgePublish, 0, 100, 5),
-        pushSubmit: clampInt(rawCosts.pushSubmit, 0, 100, 2),
+        liteAudit: clampInt(rawCosts.liteAudit, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.liteAudit),
+        deepAudit: clampInt(rawCosts.deepAudit, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.deepAudit),
+        monitorRefresh: clampInt(rawCosts.monitorRefresh, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.monitorRefresh),
+        assetGenerate: clampInt(rawCosts.assetGenerate, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.assetGenerate),
+        edgePublish: clampInt(rawCosts.edgePublish, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.edgePublish),
+        pushSubmit: clampInt(rawCosts.pushSubmit, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.pushSubmit),
+        citationCheck: clampInt(rawCosts.citationCheck, 0, 100, DEFAULT_GEO_CONFIG.actionCosts.citationCheck),
       },
       ...(Object.keys(sanitizedTiers).length > 0 ? { tiers: sanitizedTiers } : {}),
       ...(Array.isArray(g.creditPacks)

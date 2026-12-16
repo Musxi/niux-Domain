@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "mode": "dark",
+  "preset": "dark-terminal",
+  "color": {
+    "primary": "#3ddc97",
+    "background": "#0b1117",
+    "surface": "#111a22",
+    "foreground": "#e6edf3",
+    "muted": "#8b9cae",
+    "border": "#22303d",
+    "ring": "#3ddc97",
+    "danger": "#fb7185",
+    "success": "#3ddc97",
+    "warning": "#f5a65b"
+  },
+  "radius": "8px",
+  "font": "system",
+  "density": "compact",
+  "shadow": "none"
+}

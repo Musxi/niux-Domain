@@ -25,8 +25,8 @@ export const GET: APIRoute = async ({ request, locals }) => {
         location = endUrl.toString();
       }
     }
-  } catch {
-    // Fallback to local home redirect
+  } catch (err) {
+    console.warn('[niux-auth] logout provider discovery failed, using local redirect:', err);
   }
 
   headers.set('Location', location);

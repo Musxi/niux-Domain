@@ -13,9 +13,8 @@ export interface GeoEngineRegistryItem {
   nameEn: string;
   primaryBot: string;
   secondaryBots?: string[];
-  requiresLlmsTxt: boolean;
-  requiresSchema: boolean;
-  pushProtocol: 'indexnow' | 'baidu' | 'sitemap';
+  /** A verified discovery channel exposed by the product; not an indexing guarantee. */
+  pushProtocol: 'indexnow' | 'baidu' | 'sitemap' | 'none';
   weight: number;
   descriptionZh: string;
   descriptionEn: string;
@@ -25,7 +24,7 @@ export interface GeoCrawlerPreset {
   bot: string;
   vendor: string;
   region: 'global' | 'domestic';
-  purpose: 'retrieval' | 'training';
+  purpose: 'retrieval' | 'user_triggered' | 'training';
   recommendedAllow: boolean;
   labelZh: string;
   labelEn: string;
@@ -66,13 +65,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'Google 搜索与 AI Overviews',
     nameEn: 'Google Search & AI Overviews',
     primaryBot: 'Googlebot',
-    secondaryBots: ['Google-Extended'],
-    requiresLlmsTxt: false,
-    requiresSchema: true,
     pushProtocol: 'sitemap',
     weight: 1.2,
-    descriptionZh: '依赖规范 TDK、Canonical、JSON-LD 实体与 sitemap 索引',
-    descriptionEn: 'Relies on clean TDK, Canonical, Schema JSON-LD & XML sitemap',
+    descriptionZh: '检查 Googlebot 可访问性、页面内容与 sitemap 发现信号；结构化数据不是抓取或展示保证',
+    descriptionEn: 'Checks Googlebot access, page content and sitemap discovery; structured data does not guarantee crawling or display',
   },
   {
     id: 'bing_copilot',
@@ -81,12 +77,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameEn: 'Bing & ChatGPT Search',
     primaryBot: 'Bingbot',
     secondaryBots: ['OAI-SearchBot'],
-    requiresLlmsTxt: true,
-    requiresSchema: true,
     pushProtocol: 'indexnow',
     weight: 1.2,
-    descriptionZh: '深度接入 IndexNow 免费秒推协议，并联动 ChatGPT 联网搜索索引',
-    descriptionEn: 'Native IndexNow push protocol powering Bing & ChatGPT Search',
+    descriptionZh: '检查 Bingbot 与 OAI-SearchBot 可访问性；IndexNow 是更新通知渠道，不代表 ChatGPT 引用或收录',
+    descriptionEn: 'Checks Bingbot and OAI-SearchBot access; IndexNow sends update notifications and does not establish ChatGPT citations or indexing',
   },
   {
     id: 'openai_search',
@@ -94,13 +88,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'OpenAI 实时检索 (OAI-SearchBot)',
     nameEn: 'OpenAI Live Search (OAI-SearchBot)',
     primaryBot: 'OAI-SearchBot',
-    secondaryBots: ['ChatGPT-User'],
-    requiresLlmsTxt: true,
-    requiresSchema: true,
-    pushProtocol: 'indexnow',
+    pushProtocol: 'none',
     weight: 1.1,
-    descriptionZh: '放行 OAI-SearchBot 可在屏蔽 GPTBot 训练的同时获得 ChatGPT 引用',
-    descriptionEn: 'Allowing OAI-SearchBot enables ChatGPT citations even if GPTBot is blocked',
+    descriptionZh: '检查 OAI-SearchBot 可访问性与页面内容；不推断 ChatGPT Search 的实际引用结果',
+    descriptionEn: 'Checks OAI-SearchBot access and page content; does not infer actual ChatGPT Search citations',
   },
   {
     id: 'perplexity',
@@ -108,12 +99,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'Perplexity AI 答案引擎',
     nameEn: 'Perplexity Answer Engine',
     primaryBot: 'PerplexityBot',
-    requiresLlmsTxt: true,
-    requiresSchema: true,
-    pushProtocol: 'indexnow',
+    pushProtocol: 'none',
     weight: 1.0,
-    descriptionZh: '高度偏好结构化 H1/H2 问答、/llms.txt 与权威实体摘要',
-    descriptionEn: 'Strongly prefers structured H1/H2 Q&A, /llms.txt & entity summaries',
+    descriptionZh: '检查 PerplexityBot 可访问性与可抽取页面内容；技术探测不代表答案引用',
+    descriptionEn: 'Checks PerplexityBot access and extractable page content; a technical probe does not establish answer citations',
   },
   {
     id: 'claude',
@@ -121,13 +110,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'Claude Web Search',
     nameEn: 'Claude Web Search',
     primaryBot: 'Claude-SearchBot',
-    secondaryBots: ['ClaudeBot'],
-    requiresLlmsTxt: true,
-    requiresSchema: false,
-    pushProtocol: 'sitemap',
+    pushProtocol: 'none',
     weight: 0.9,
-    descriptionZh: '优先抓取规范 Markdown / llms.txt 语料与清晰语义页面',
-    descriptionEn: 'Prefers clean Markdown / llms.txt corpora and semantic HTML',
+    descriptionZh: '检查 Claude 搜索爬虫可达性与页面可抽取正文',
+    descriptionEn: 'Checks Claude search crawler access and extractable page content',
   },
 
   // Domestic Engines (5)
@@ -137,12 +123,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: '百度搜索与文心一言',
     nameEn: 'Baidu Search & ERNIE',
     primaryBot: 'Baiduspider',
-    requiresLlmsTxt: false,
-    requiresSchema: true,
     pushProtocol: 'baidu',
     weight: 1.2,
-    descriptionZh: '中文核心搜索入口，支持百度站长免费主动推送 API 快速收录',
-    descriptionEn: 'Core CN search & ERNIE index supporting free Baidu Link Submit API',
+    descriptionZh: '检查 Baiduspider 可访问性；百度站长提交需要站点验证，回执不等于收录',
+    descriptionEn: 'Checks Baiduspider access; Baidu Webmaster submission requires site verification and a receipt does not mean indexing',
   },
   {
     id: 'doubao_bytedance',
@@ -150,12 +134,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: '字节豆包与头条搜索',
     nameEn: 'ByteDance Doubao & Toutiao',
     primaryBot: 'Bytespider',
-    requiresLlmsTxt: true,
-    requiresSchema: true,
-    pushProtocol: 'sitemap',
+    pushProtocol: 'none',
     weight: 1.1,
-    descriptionZh: '依赖 Bytespider 放行策略、中文语义摘要与完整 OpenGraph 元数据',
-    descriptionEn: 'Depends on Bytespider access, Chinese semantic copy & OpenGraph tags',
+    descriptionZh: '检查 Bytespider 可访问性与中文页面内容；不把站点地图视为豆包引用保证',
+    descriptionEn: 'Checks Bytespider access and Chinese page content; a sitemap is not treated as a Doubao citation guarantee',
   },
   {
     id: 'deepseek',
@@ -163,13 +145,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'DeepSeek 联网搜索',
     nameEn: 'DeepSeek Web Search',
     primaryBot: 'DeepSeekBot',
-    secondaryBots: ['Baiduspider', 'Bingbot'],
-    requiresLlmsTxt: true,
-    requiresSchema: true,
-    pushProtocol: 'indexnow',
+    pushProtocol: 'none',
     weight: 1.1,
-    descriptionZh: '结合 /llms.txt 清晰事实列表与结构化技术文档可显著提升引用权重',
-    descriptionEn: 'Combines clean /llms.txt fact lists with structured technical docs',
+    descriptionZh: '检查 DeepSeekBot 可访问性与公开内容；不推断 DeepSeek 的实际索引或引用结果',
+    descriptionEn: 'Checks DeepSeekBot access and public content; does not infer actual DeepSeek indexing or citations',
   },
   {
     id: 'kimi_moonshot',
@@ -177,13 +156,10 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: 'Kimi 智能助手搜索',
     nameEn: 'Kimi AI Search',
     primaryBot: 'MoonshotBot',
-    secondaryBots: ['Sogou web spider'],
-    requiresLlmsTxt: true,
-    requiresSchema: false,
-    pushProtocol: 'sitemap',
+    pushProtocol: 'none',
     weight: 0.9,
-    descriptionZh: '偏好长文结构清晰的 H1-H3 目录层次与标准 /llms-full.txt 摘要',
-    descriptionEn: 'Favors clear H1-H3 hierarchy and clean /llms-full.txt summaries',
+    descriptionZh: '检查 Moonshot 搜索爬虫可达性与页面可抽取正文',
+    descriptionEn: 'Checks Moonshot search crawler access and extractable page content',
   },
   {
     id: 'qwen_yuanbao',
@@ -191,20 +167,19 @@ export const GEO_ENGINE_REGISTRY: GeoEngineRegistryItem[] = [
     nameZh: '通义千问 / 腾讯元宝',
     nameEn: 'Alibaba Qwen / Tencent Yuanbao',
     primaryBot: 'YisouSpider',
-    secondaryBots: ['Sogou web spider', '360Spider'],
-    requiresLlmsTxt: true,
-    requiresSchema: true,
-    pushProtocol: 'sitemap',
+    secondaryBots: ['Sogou web spider'],
+    pushProtocol: 'none',
     weight: 0.9,
-    descriptionZh: '覆盖阿里夸克/通义与腾讯搜狗/元宝检索生态，重视 FAQ 与实体结构',
-    descriptionEn: 'Covers Qwen/Quark & Tencent Sogou/Yuanbao retrieval ecosystems',
+    descriptionZh: '以 YisouSpider 与搜狗 UA 规则作有限技术检查；不据此确认通义或元宝已收录或引用',
+    descriptionEn: 'Uses YisouSpider and Sogou user-agent rules as limited technical checks; does not confirm Qwen or Yuanbao indexing or citations',
   },
 ];
 
 /**
- * Declarative AI Crawler Presets separating Retrieval/Citation bots from Training bots.
+ * Crawler policy presets for retrieval, user requests and model training.
  */
 export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
+  // 1. Retrieval bots (default Allow in the generated robots.txt)
   {
     bot: 'OAI-SearchBot',
     vendor: 'OpenAI',
@@ -213,8 +188,8 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: 'ChatGPT 实时搜索爬虫',
     labelEn: 'ChatGPT Live Search Bot',
-    noteZh: '放行以在 ChatGPT 联网答案中获得引用链接',
-    noteEn: 'Allow for live citations in ChatGPT Search',
+    noteZh: '允许搜索抓取，是否引用由 ChatGPT 决定',
+    noteEn: 'Allow search crawling. ChatGPT decides what to cite.',
   },
   {
     bot: 'PerplexityBot',
@@ -224,8 +199,8 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: 'Perplexity 答案引擎爬虫',
     labelEn: 'Perplexity Answer Bot',
-    noteZh: '放行以进入 Perplexity 实时来源列表',
-    noteEn: 'Allow for Perplexity cited answers',
+    noteZh: '允许搜索抓取，来源由 Perplexity 选择',
+    noteEn: 'Allow search crawling. Perplexity selects its sources.',
   },
   {
     bot: 'Claude-SearchBot',
@@ -235,8 +210,8 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: 'Claude 联网检索爬虫',
     labelEn: 'Claude Search Bot',
-    noteZh: '放行以供 Claude 实时检索引用',
-    noteEn: 'Allow for Claude web retrieval citations',
+    noteZh: '允许 Claude 搜索抓取，是否引用由平台决定',
+    noteEn: 'Allow search crawling. Claude decides what to cite.',
   },
   {
     bot: 'Googlebot',
@@ -246,8 +221,8 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: 'Google 搜索主爬虫',
     labelEn: 'Google Search Core Bot',
-    noteZh: 'Google 搜索与 AI Overviews 核心收录通道',
-    noteEn: 'Core indexing bot for Google & AI Overviews',
+    noteZh: '设置 Googlebot 抓取规则，收录和展示由 Google 决定',
+    noteEn: 'Set Googlebot rules. Google decides what to index and display.',
   },
   {
     bot: 'Bingbot',
@@ -257,8 +232,19 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: 'Bing 搜索主爬虫',
     labelEn: 'Bing Search Core Bot',
-    noteZh: '支持 IndexNow 实时触发与 Copilot 引用',
-    noteEn: 'Powers Bing, IndexNow & Copilot answers',
+    noteZh: '设置 Bingbot 抓取规则，IndexNow 更新通知需另行提交',
+    noteEn: 'Set Bingbot rules. Submit IndexNow notifications separately.',
+  },
+  {
+    bot: 'Applebot',
+    vendor: 'Apple',
+    region: 'global',
+    purpose: 'retrieval',
+    recommendedAllow: true,
+    labelZh: 'Apple 搜索与 Siri 爬虫',
+    labelEn: 'Apple Search & Siri Bot',
+    noteZh: '设置 Applebot 抓取规则，搜索展示由 Apple 决定',
+    noteEn: 'Set Applebot rules. Apple decides what to show in search.',
   },
   {
     bot: 'Baiduspider',
@@ -268,8 +254,8 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: '百度与文心检索爬虫',
     labelEn: 'Baidu & ERNIE Spider',
-    noteZh: '国内百度搜索及文心一言核心抓取通道',
-    noteEn: 'Primary China search & ERNIE indexing bot',
+    noteZh: '设置百度搜索抓取规则，是否收录由百度决定',
+    noteEn: 'Set Baidu crawl rules. Baidu decides what to index.',
   },
   {
     bot: 'Bytespider',
@@ -279,8 +265,41 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: '字节豆包 / 头条爬虫',
     labelEn: 'ByteDance Doubao Spider',
-    noteZh: '豆包与头条搜索检索入口，可按需开启或关闭',
-    noteEn: 'Retrieval crawler for Doubao & Toutiao',
+    noteZh: '设置 Bytespider 抓取规则，不能据此确认豆包引用',
+    noteEn: 'Set Bytespider rules. These do not confirm Doubao citations.',
+  },
+  {
+    bot: 'DeepSeekBot',
+    vendor: 'DeepSeek',
+    region: 'domestic',
+    purpose: 'retrieval',
+    recommendedAllow: true,
+    labelZh: 'DeepSeek 联网检索爬虫',
+    labelEn: 'DeepSeek Retrieval Bot',
+    noteZh: '设置 DeepSeekBot 抓取规则，是否引用由平台决定',
+    noteEn: 'Set DeepSeekBot rules. DeepSeek decides what to cite.',
+  },
+  {
+    bot: 'MoonshotBot',
+    vendor: 'Moonshot / Kimi',
+    region: 'domestic',
+    purpose: 'retrieval',
+    recommendedAllow: true,
+    labelZh: 'Kimi (Moonshot) 检索爬虫',
+    labelEn: 'Kimi (Moonshot) Bot',
+    noteZh: '设置 MoonshotBot 抓取规则，来源由 Kimi 选择',
+    noteEn: 'Set MoonshotBot rules. Kimi selects its sources.',
+  },
+  {
+    bot: 'YisouSpider',
+    vendor: 'Alibaba / Quark',
+    region: 'domestic',
+    purpose: 'retrieval',
+    recommendedAllow: true,
+    labelZh: '神马 / 夸克与通义爬虫',
+    labelEn: 'Alibaba Yisou / Quark Spider',
+    noteZh: '设置 YisouSpider 抓取规则，不能据此确认通义收录',
+    noteEn: 'Set YisouSpider rules. These do not confirm Qwen indexing.',
   },
   {
     bot: 'Sogou web spider',
@@ -290,9 +309,46 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: true,
     labelZh: '搜狗与腾讯元宝爬虫',
     labelEn: 'Sogou & Tencent Yuanbao Spider',
-    noteZh: '支撑微信搜一搜与腾讯元宝生态检索',
-    noteEn: 'Feeds WeChat Search & Tencent Yuanbao',
+    noteZh: '设置搜狗爬虫规则，不能据此确认腾讯元宝引用',
+    noteEn: 'Set Sogou crawl rules. These do not confirm Yuanbao citations.',
   },
+
+  // 2. User-Triggered Real-Time Fetchers (Default Allow; note partial robots.txt semantics)
+  {
+    bot: 'ChatGPT-User',
+    vendor: 'OpenAI',
+    region: 'global',
+    purpose: 'user_triggered',
+    recommendedAllow: true,
+    labelZh: 'ChatGPT 用户实时打开抓取',
+    labelEn: 'ChatGPT User-Triggered Fetcher',
+    noteZh: '用于 ChatGPT 用户请求的网页访问，规则适用方式由平台决定',
+    noteEn: 'For pages requested by ChatGPT users. The platform decides how to apply crawl rules.',
+  },
+  {
+    bot: 'Claude-User',
+    vendor: 'Anthropic',
+    region: 'global',
+    purpose: 'user_triggered',
+    recommendedAllow: true,
+    labelZh: 'Claude 用户实时会话抓取',
+    labelEn: 'Claude User-Triggered Fetcher',
+    noteZh: '用于 Claude 用户请求的网页访问，规则适用方式由平台决定',
+    noteEn: 'For pages requested by Claude users. The platform decides how to apply crawl rules.',
+  },
+  {
+    bot: 'Perplexity-User',
+    vendor: 'Perplexity',
+    region: 'global',
+    purpose: 'user_triggered',
+    recommendedAllow: true,
+    labelZh: 'Perplexity 用户实时会话抓取',
+    labelEn: 'Perplexity User-Triggered Fetcher',
+    noteZh: '用于 Perplexity 用户请求的网页访问，规则适用方式由平台决定',
+    noteEn: 'For pages requested by Perplexity users. The platform decides how to apply crawl rules.',
+  },
+
+  // 3. Training crawlers and tokens (default Disallow, configured separately from retrieval)
   {
     bot: 'GPTBot',
     vendor: 'OpenAI',
@@ -301,8 +357,19 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: false,
     labelZh: 'OpenAI 模型训练爬虫',
     labelEn: 'OpenAI Model Training Bot',
-    noteZh: '仅用于基座模型训练，屏蔽不影响 ChatGPT 联网引用',
-    noteEn: 'Used for training; blocking does not hurt ChatGPT Search',
+    noteZh: '声明训练抓取偏好，搜索规则可在 OAI-SearchBot 单独设置',
+    noteEn: 'Set training preferences separately from OAI-SearchBot rules.',
+  },
+  {
+    bot: 'ClaudeBot',
+    vendor: 'Anthropic',
+    region: 'global',
+    purpose: 'training',
+    recommendedAllow: false,
+    labelZh: 'Anthropic 模型训练爬虫',
+    labelEn: 'Anthropic Model Training Bot',
+    noteZh: '声明训练抓取偏好，搜索规则可在 Claude-SearchBot 单独设置',
+    noteEn: 'Set training preferences separately from Claude-SearchBot rules.',
   },
   {
     bot: 'Google-Extended',
@@ -312,8 +379,30 @@ export const GEO_CRAWLER_PRESETS: GeoCrawlerPreset[] = [
     recommendedAllow: false,
     labelZh: 'Google AI 训练授权标识',
     labelEn: 'Google AI Training Token',
-    noteZh: '控制内容是否用于 AI 模型训练，不影响普通搜索排名',
-    noteEn: 'Controls AI training usage without impacting Google Search ranking',
+    noteZh: '声明 AI 训练偏好，与 Googlebot 抓取规则分开设置',
+    noteEn: 'Set AI training preferences separately from Googlebot rules.',
+  },
+  {
+    bot: 'Applebot-Extended',
+    vendor: 'Apple',
+    region: 'global',
+    purpose: 'training',
+    recommendedAllow: false,
+    labelZh: 'Apple AI 训练授权标识',
+    labelEn: 'Apple AI Training Token',
+    noteZh: '声明 AI 训练偏好，与 Applebot 抓取规则分开设置',
+    noteEn: 'Set AI training preferences separately from Applebot rules.',
+  },
+  {
+    bot: 'CCBot',
+    vendor: 'Common Crawl',
+    region: 'global',
+    purpose: 'training',
+    recommendedAllow: false,
+    labelZh: 'Common Crawl 公共训练集爬虫',
+    labelEn: 'Common Crawl Training Bot',
+    noteZh: '声明是否允许 Common Crawl 抓取公开内容',
+    noteEn: 'Specify whether Common Crawl may crawl public content.',
   },
 ];
 
@@ -329,19 +418,19 @@ export const GEO_DIMENSION_REGISTRY: GeoDimensionMeta[] = [
     labelEn: 'Technical SEO',
     shortZh: '技术 SEO',
     shortEn: 'Tech SEO',
-    descriptionZh: 'TTFB 响应、TDK 标题描述、Canonical 规范链接、OpenGraph 与 H1/H2 语义结构',
-    descriptionEn: 'TTFB, Title/Description, Canonical, OpenGraph & H1/H2 hierarchy',
+    descriptionZh: 'HTTP 状态、页面标题与描述、Canonical 一致性、noindex 指令、Open Graph 与 H1/H2 结构',
+    descriptionEn: 'HTTP status, title and description, canonical URL, noindex directives, Open Graph and H1/H2 structure',
   },
   {
     key: 'aiCorpus',
     weight: 25,
     category: 'geo',
-    labelZh: 'AI 语料可读性 (llms.txt)',
-    labelEn: 'AI Corpus (llms.txt)',
-    shortZh: 'AI 语料',
-    shortEn: 'AI Corpus',
-    descriptionZh: '/llms.txt 标准索引文件、清晰事实摘要、问答段落与低噪声信息密度',
-    descriptionEn: '/llms.txt specification, crisp factual summary, Q&A density',
+    labelZh: '正文可提取性与内容结构',
+    labelEn: 'Text Extraction & Content Structure',
+    shortZh: '正文结构',
+    shortEn: 'Content',
+    descriptionZh: '检查初始 HTML 中可提取的正文、问答结构、事实数据、署名和日期',
+    descriptionEn: 'Checks the initial HTML for extractable text, direct answers, facts, authorship and dates',
   },
   {
     key: 'entitySchema',
@@ -351,8 +440,8 @@ export const GEO_DIMENSION_REGISTRY: GeoDimensionMeta[] = [
     labelEn: 'Entity & Schema',
     shortZh: '实体结构',
     shortEn: 'Schema',
-    descriptionZh: 'Schema.org JSON-LD（WebSite / Organization / SoftwareApplication / FAQPage）',
-    descriptionEn: 'Schema.org JSON-LD entities (WebSite, Organization, FAQPage)',
+    descriptionZh: '已检测到的 Schema.org JSON-LD 完整度；属于辅助结构化信号，不是平台抓取、排名或引用门槛',
+    descriptionEn: 'Completeness of detected Schema.org JSON-LD; a supporting signal, not a platform crawling, ranking, or citation requirement',
   },
   {
     key: 'crawlerAccess',
@@ -362,8 +451,8 @@ export const GEO_DIMENSION_REGISTRY: GeoDimensionMeta[] = [
     labelEn: 'AI Crawler Governance',
     shortZh: '爬虫放行',
     shortEn: 'Crawlers',
-    descriptionZh: 'robots.txt 对国内（百度/豆包/搜狗）与海外（OAI/Perplexity/Google/Bing）检索爬虫的精准放行',
-    descriptionEn: 'robots.txt readiness for global & domestic AI retrieval crawlers',
+    descriptionZh: '检查目标网址的 robots.txt 规则是否允许各检索爬虫抓取',
+    descriptionEn: 'Checks whether robots.txt allows retrieval crawlers to fetch the target URL',
   },
   {
     key: 'indexPush',
@@ -373,8 +462,8 @@ export const GEO_DIMENSION_REGISTRY: GeoDimensionMeta[] = [
     labelEn: 'Indexing & Push Protocol',
     shortZh: '索引推送',
     shortEn: 'Indexing',
-    descriptionZh: 'sitemap.xml 完整度、IndexNow 协议密钥校验与百度主动推送就绪度',
-    descriptionEn: 'sitemap.xml validity, IndexNow key & Baidu push readiness',
+    descriptionZh: '检查 XML 站点地图标记、robots.txt 中的 Sitemap 声明和 IndexNow 密钥验证状态',
+    descriptionEn: 'Checks for XML sitemap markers, Sitemap entries in robots.txt and IndexNow key verification',
   },
 ];
 
@@ -389,43 +478,51 @@ export const GEO_ACTION_META: Record<GeoActionKey, GeoActionMeta> = {
   },
   deepAudit: {
     key: 'deepAudit',
-    labelZh: '深度诊断与提排推演',
-    labelEn: 'Deep Audit & Lift Plan',
-    descriptionZh: '完整内容密度剖析、逐项提分推演与国内外平台修复优先级清单',
-    descriptionEn: 'Full density audit, What-If score lift modeling & prioritized fixes',
+    labelZh: '深度诊断与技术评分预估',
+    labelEn: 'Deep Audit & Technical Score Estimate',
+    descriptionZh: '抽查页面内容和抓取规则，按优先级列出问题，预估修复后的技术评分和就绪平台数',
+    descriptionEn: 'Sample pages and crawl rules, prioritize issues and estimate technical scores and readiness after fixes',
     icon: 'analytics',
   },
   monitorRefresh: {
     key: 'monitorRefresh',
-    labelZh: '监控复测验收',
-    labelEn: 'Monitoring Re-Check',
-    descriptionZh: '重新探测目标站点并生成前后基线对比、引擎转绿验收与趋势点',
-    descriptionEn: 'Re-probe target to verify score gain, engine green-flips & trend points',
+    labelZh: '技术复测与对比',
+    labelEn: 'Technical Recheck & Comparison',
+    descriptionZh: '复测目标网站，对比基准与本次的技术评分和各平台就绪状态，更新评分趋势',
+    descriptionEn: 'Repeat the audit, compare technical scores and readiness with the baseline and update the score trend',
     icon: 'monitoring',
   },
   assetGenerate: {
     key: 'assetGenerate',
     labelZh: '全套优化资产生成',
     labelEn: 'Generate Optimization Bundle',
-    descriptionZh: '一键生成标准 llms.txt、AI robots.txt、Schema JSON-LD 与 sitemap.xml',
-    descriptionEn: 'Generate llms.txt, AI robots.txt, Schema JSON-LD & sitemap.xml',
+    descriptionZh: '生成可选导航文件 llms.txt、爬虫规则 robots.txt、Schema JSON-LD 与 sitemap.xml',
+    descriptionEn: 'Generate optional llms.txt navigation, robots.txt rules, Schema JSON-LD and sitemap.xml',
     icon: 'auto_awesome',
   },
   edgePublish: {
     key: 'edgePublish',
     labelZh: '站内边缘一键托管',
     labelEn: '1-Click Edge Hosting',
-    descriptionZh: '将全套优化文件零代码部署至 NIUX 边缘节点，立即可被国内外爬虫抓取',
-    descriptionEn: 'Zero-code edge deploy for your NIUX subdomain, live for crawlers immediately',
+    descriptionZh: '将配置文件发布到 NiuX 边缘节点，发布后请复测公网访问情况。是否抓取由各平台决定',
+    descriptionEn: 'Publish files to NiuX Edge and recheck public access. Each platform decides whether to crawl them',
     icon: 'cloud_upload',
   },
   pushSubmit: {
     key: 'pushSubmit',
     labelZh: '双通道主动推送',
     labelEn: 'Dual-Channel Push',
-    descriptionZh: '通过免费 IndexNow 国际协议或百度站长 API 提交 URL 加速收录',
-    descriptionEn: 'Submit URLs via free IndexNow or Baidu Link Submit API',
+    descriptionZh: '向对应提交服务发送 URL 更新通知；平台是否抓取、收录及其时间由平台决定',
+    descriptionEn: 'Send URL update notifications to supported submission services; crawling, indexing and timing are platform-controlled',
     icon: 'send',
+  },
+  citationCheck: {
+    key: 'citationCheck',
+    labelZh: 'AI 问答可见度实测',
+    labelEn: 'AI Answer Visibility Check',
+    descriptionZh: '联网抽测 1–3 个问题，区分盲测与品牌对照。查看本次回答是否提及品牌、搜索来源是否包含官网',
+    descriptionEn: 'Test 1–3 questions online. Check brand mentions and official site links in search sources, with blind and branded samples shown separately',
+    icon: 'fact_check',
   },
 };
 
@@ -450,6 +547,7 @@ export const DEFAULT_GEO_CONFIG: GeoServiceConfig = {
     assetGenerate: 4,
     edgePublish: 5,
     pushSubmit: 2,
+    citationCheck: 4,
   },
   tiers: {
     free: {
@@ -611,8 +709,34 @@ export function mergeGeoConfig(incoming?: Partial<GeoServiceConfig> | null): Geo
         ? Math.max(0, Math.min(5000, Math.round(incoming.freeBalanceCap)))
         : DEFAULT_GEO_CONFIG.freeBalanceCap,
     actionCosts: {
-      ...DEFAULT_GEO_CONFIG.actionCosts,
-      ...(incoming.actionCosts || {}),
+      liteAudit:
+        typeof incoming.actionCosts?.liteAudit === 'number' && Number.isFinite(incoming.actionCosts.liteAudit)
+          ? Math.max(0, Math.round(incoming.actionCosts.liteAudit))
+          : DEFAULT_GEO_CONFIG.actionCosts.liteAudit,
+      deepAudit:
+        typeof incoming.actionCosts?.deepAudit === 'number' && Number.isFinite(incoming.actionCosts.deepAudit)
+          ? Math.max(0, Math.round(incoming.actionCosts.deepAudit))
+          : DEFAULT_GEO_CONFIG.actionCosts.deepAudit,
+      monitorRefresh:
+        typeof incoming.actionCosts?.monitorRefresh === 'number' && Number.isFinite(incoming.actionCosts.monitorRefresh)
+          ? Math.max(0, Math.round(incoming.actionCosts.monitorRefresh))
+          : DEFAULT_GEO_CONFIG.actionCosts.monitorRefresh,
+      assetGenerate:
+        typeof incoming.actionCosts?.assetGenerate === 'number' && Number.isFinite(incoming.actionCosts.assetGenerate)
+          ? Math.max(0, Math.round(incoming.actionCosts.assetGenerate))
+          : DEFAULT_GEO_CONFIG.actionCosts.assetGenerate,
+      edgePublish:
+        typeof incoming.actionCosts?.edgePublish === 'number' && Number.isFinite(incoming.actionCosts.edgePublish)
+          ? Math.max(0, Math.round(incoming.actionCosts.edgePublish))
+          : DEFAULT_GEO_CONFIG.actionCosts.edgePublish,
+      pushSubmit:
+        typeof incoming.actionCosts?.pushSubmit === 'number' && Number.isFinite(incoming.actionCosts.pushSubmit)
+          ? Math.max(0, Math.round(incoming.actionCosts.pushSubmit))
+          : DEFAULT_GEO_CONFIG.actionCosts.pushSubmit,
+      citationCheck:
+        typeof incoming.actionCosts?.citationCheck === 'number' && Number.isFinite(incoming.actionCosts.citationCheck)
+          ? Math.max(0, Math.round(incoming.actionCosts.citationCheck))
+          : DEFAULT_GEO_CONFIG.actionCosts.citationCheck,
     },
     tiers: mergedTiers,
     creditPacks:

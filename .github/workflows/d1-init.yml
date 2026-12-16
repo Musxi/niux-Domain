@@ -1,62 +1,145 @@
-name: D1 Schema Init
+name: D1 Schema Init & Migrate
 
-# Manual-only workflow: creates all tables/indexes in the production D1 database.
-# Safe to re-run — db/schema.sql is idempotent (CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS).
-#
+# Manual only. Inspect first; applying requires both an explicit opt-in and a known schema.
+# The shared concurrency group keeps remote file imports clear of scheduled maintenance.
 # Required repository secrets:
 #   CLOUDFLARE_API_TOKEN  - API token with "D1: Edit" permission (My Profile > API Tokens)
-#   CLOUDFLARE_ACCOUNT_ID - Dashboard URL /accounts/<this-id>/... or Workers & Pages overview right sidebar
+#   CLOUDFLARE_ACCOUNT_ID - Cloudflare Account ID
 
 on:
   workflow_dispatch:
     inputs:
       database:
         description: 'D1 database name'
+        type: string
         required: true
         default: 'niux_db'
       dry_run:
-        description: 'Only list existing tables (no schema apply)'
+        description: 'Only inspect current tables and schema state (no SQL apply)'
+        type: boolean
+        required: false
+        default: true
+      apply_acknowledged:
+        description: 'I reviewed the plan and authorize remote SQL writes to the selected database (also turn off dry_run)'
         type: boolean
         required: false
         default: false
 
+permissions:
+  contents: read
+
 concurrency:
-  group: d1-schema-init
+  group: niux-d1-operations
   cancel-in-progress: false
 
 jobs:
   init:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      WRANGLER: wrangler@4.172.1
+      DB_NAME: ${{ inputs.database }}
+      SCHEMA_QUERY: >-
+        SELECT count(*) AS object_count,
+               json_group_array(json_object('type', type, 'name', name, 'sql', sql)) AS objects
+        FROM sqlite_master
+        WHERE name NOT GLOB 'sqlite_*'
+          AND NOT (type = 'table' AND name IN ('_cf_KV', '_cf_METADATA'))
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Setup Node
+      - name: Setup Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: '22'
 
-      - name: Preflight — list tables before
+      - name: Validate dispatch and inspect live schema
+        id: inspect
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          APPLY_ACKNOWLEDGED: ${{ inputs.apply_acknowledged }}
         run: |
-          npx --yes wrangler@3.78.9 d1 execute "${{ inputs.database }}" --remote \
-            --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+          set -euo pipefail
+          if [[ "$DRY_RUN" != true && ( "$DRY_RUN" != false || "$APPLY_ACKNOWLEDGED" != true ) ]]; then
+            echo '::error::To apply, set dry_run=false and apply_acknowledged=true.'
+            exit 1
+          fi
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo '::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required.'
+            exit 1
+          fi
+          if [[ ! "$DB_NAME" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$ ]]; then
+            echo '::error::Invalid D1 database name.'
+            exit 1
+          fi
+          echo "Inspecting $DB_NAME (dry_run=$DRY_RUN)"
+          plan=$(npx --yes "$WRANGLER" d1 execute "$DB_NAME" --remote --json --command "$SCHEMA_QUERY" |
+            node scripts/d1-schema-guard.mjs inspect)
+          printf '%s\n' "$plan" >> "$GITHUB_OUTPUT"
 
-      - name: Apply schema
-        if: ${{ !inputs.dry_run }}
+      - name: Apply reviewed migration sequence
+        if: ${{ inputs.dry_run == false && inputs.apply_acknowledged == true }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SCHEMA_STATE: ${{ steps.inspect.outputs.schema_state }}
+          NEEDS_005: ${{ steps.inspect.outputs.needs_005_migration }}
         run: |
-          npx --yes wrangler@3.78.9 d1 execute "${{ inputs.database }}" --remote --file=./db/schema.sql
+          set -euo pipefail
+          apply() {
+            echo "Applying $1"
+            npx --yes "$WRANGLER" d1 execute "$DB_NAME" --remote --yes --file="$1"
+          }
+          needs_schema_sql=1
+          case "$SCHEMA_STATE:$NEEDS_005" in
+            empty:false|005:false|007:false|008:false|current:false) ;;
+            006:false) apply db/migrations/007_feed_sync_progress.sql ;;
+            009:false)
+              apply db/migrations/010_oss_project_editorial_fields.sql
+              apply db/migrations/011_oss_projects_seed.sql
+              needs_schema_sql=0
+              ;;
+            010:false)
+              apply db/migrations/011_oss_projects_seed.sql
+              needs_schema_sql=0
+              ;;
+            001:true|002:true|003:true|004:true|modern-dns:true|modern-domains:true)
+              migration004=db/migrations/004_security_safety_lifecycle_and_api.sql
+              if [[ "$SCHEMA_STATE" == modern-* ]]; then
+                # Only exact 002/003 layouts with pre-existing DNS columns are eligible.
+                # Prepare before the first write. Never replay 004's duplicate ADD COLUMN.
+                migration004="$RUNNER_TEMP/004_security_safety_lifecycle_and_api.sql"
+                node scripts/d1-schema-guard.mjs prepare-004 "$SCHEMA_STATE" > "$migration004"
+              fi
+              if [[ "$SCHEMA_STATE" == 001 ]]; then
+                apply db/migrations/002_better_auth_and_sitemap_push.sql
+              fi
+              if [[ "$SCHEMA_STATE" == 001 || "$SCHEMA_STATE" == 002 || "$SCHEMA_STATE" == modern-* ]]; then
+                apply db/migrations/003_band_auth_and_feed.sql
+              fi
+              if [[ "$SCHEMA_STATE" != 004 ]]; then
+                apply "$migration004"
+              fi
+              apply db/migrations/005_geo_enterprise_and_visibility.sql
+              ;;
+            *) echo '::error::Unknown, missing or inconsistent migration plan'; exit 1 ;;
+          esac
+          if [[ "$SCHEMA_STATE" != current && "$needs_schema_sql" == 1 ]]; then
+            # Pre-009 states finish with schema.sql (006–011 plus the rate-limit index).
+            apply db/schema.sql
+          fi
 
-      - name: Verify — table count
+      - name: Assert the resulting schema
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        if: ${{ inputs.dry_run == false && inputs.apply_acknowledged == true }}
         run: |
-          npx --yes wrangler@3.78.9 d1 execute "${{ inputs.database }}" --remote \
-            --command "SELECT count(*) AS table_count FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+          set -euo pipefail
+          npx --yes "$WRANGLER" d1 execute "$DB_NAME" --remote --json --command "$SCHEMA_QUERY" |
+            node scripts/d1-schema-guard.mjs verify

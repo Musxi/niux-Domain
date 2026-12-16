@@ -244,7 +244,15 @@ export async function apiFetch<T = any>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`) as Error & {
+      status?: number;
+      data?: any;
+      retryAfter?: string | null;
+    };
+    err.status = res.status;
+    err.data = data;
+    err.retryAfter = res.headers.get('Retry-After');
+    throw err;
   }
   return data as T;
 }
@@ -677,14 +685,6 @@ export function isModalOpen(elOrId: string | HTMLElement | null): boolean {
   return el.getAttribute('aria-hidden') === 'false' && !el.classList.contains('hidden');
 }
 
-function syncThemeIcons(): void {
-  const current = document.documentElement.getAttribute('data-theme') || 'light';
-  const isDark = current === 'dark' || current === 'midnight' || current === 'forest';
-  document.querySelectorAll('[data-theme-icon]').forEach((icon) => {
-    icon.textContent = isDark ? 'light_mode' : 'dark_mode';
-  });
-}
-
 /* =========================================================================
  * Upgraded Standardized Toast Queue (max 4, dismiss button, hover pause)
  * ========================================================================= */
@@ -876,136 +876,25 @@ export function confirmDialog(options: {
 }
 
 /* =========================================================================
- * Authentication Dialog & Preview-Compatible Session Flow
+ * Auth Entry: open the official @band-auth/web modal in place.
  * ========================================================================= */
 
-function setAuthDialogError(message: string | null): void {
-  const dlg = document.getElementById('niux-auth-dialog');
-  const errEl = dlg?.querySelector('[data-auth-error]') as HTMLElement | null;
-  if (!errEl) return;
-  if (!message) {
-    hideInlineAlert(errEl);
+export function openAuthDialog(redirectTo?: string): void {
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const requested = redirectTo || current;
+  const target =
+    requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\')
+      ? requested
+      : undefined;
+  if (typeof window.__niuxOpenAuthModal === 'function' && window.__niuxOpenAuthModal(target)) {
     return;
   }
-  showInlineAlert(errEl, message);
-}
-
-function setAuthDialogBusy(busy: boolean): void {
-  const dlg = document.getElementById('niux-auth-dialog');
-  if (!dlg) return;
-  dlg.querySelectorAll('button[data-action^="sign-in-"], form[data-auth-email-form] button[type="submit"]').forEach((btn) => {
-    (btn as HTMLButtonElement).disabled = busy;
-  });
-}
-
-let pendingAuthRedirect: string | undefined;
-
-export function openAuthDialog(redirectTo?: string): void {
-  const dlg = document.getElementById('niux-auth-dialog');
-  pendingAuthRedirect = redirectTo && redirectTo.startsWith('/') ? redirectTo : undefined;
-  setAuthDialogError(null);
-  setAuthDialogBusy(false);
-  openModal(dlg);
-}
-
-export async function signInAs(
-  roleOrOptions: 'user' | 'admin' | { role?: 'user' | 'admin'; email?: string },
-  redirectTo?: string
-): Promise<void> {
-  const effectiveRedirect = redirectTo || pendingAuthRedirect;
-  const payload = typeof roleOrOptions === 'string' ? { role: roleOrOptions } : roleOrOptions;
-  const dlg = document.getElementById('niux-auth-dialog');
-  const isEn = dlg?.dataset.lang === 'en' || document.documentElement.lang === 'en';
-
-  setAuthDialogError(null);
-  setAuthDialogBusy(true);
-
-  const performLoginAndCheckCookie = async () => {
-    const res = await apiFetch<{ user?: { id?: string; name?: string; role?: string }; previewToken?: string }>(
-      '/api/auth/session',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-        skipPreviewAuth: true,
-      }
-    );
-    const verify = await apiFetch<{ user?: { id?: string; name?: string; role?: string } | null }>(
-      '/api/auth/session',
-      {
-        method: 'GET',
-        skipPreviewAuth: true,
-      }
-    );
-    return { res, cookieAccepted: Boolean(verify?.user?.id) };
-  };
-
-  try {
-    let { res, cookieAccepted } = await performLoginAndCheckCookie();
-
-    if (!cookieAccepted && typeof (document as any).requestStorageAccess === 'function') {
-      try {
-        await (document as any).requestStorageAccess();
-        const retry = await performLoginAndCheckCookie();
-        res = retry.res;
-        cookieAccepted = retry.cookieAccepted;
-      } catch {
-        // Storage access denied or unsupported
-      }
-    }
-
-    const roleLabel =
-      res?.user?.role === 'admin'
-        ? isEn
-          ? 'Signed in as Platform Admin'
-          : '已切换为管理员身份'
-        : isEn
-          ? 'Signed in successfully'
-          : '登录成功';
-
-    if (cookieAccepted) {
-      // Keep previewToken as a safety fallback if an iframe drops cookies on top-level navigation,
-      // while leaving native cookie navigation active (useInPlaceNav = false).
-      if (res?.previewToken) {
-        setPreviewSessionToken(res.previewToken, false);
-      } else {
-        clearPreviewSessionToken();
-      }
-      pendingAuthRedirect = undefined;
-      await closeModal(dlg, { force: true });
-      showToast(roleLabel, 'success');
-      if (effectiveRedirect) {
-        window.location.href = effectiveRedirect;
-      } else {
-        window.location.reload();
-      }
-      return;
-    }
-
-    if (res?.previewToken) {
-      setPreviewSessionToken(res.previewToken, true);
-      pendingAuthRedirect = undefined;
-      await closeModal(dlg, { force: true });
-      showToast(roleLabel, 'success');
-      const target = buildPreviewUrl(effectiveRedirect || window.location.href, res.previewToken);
-      window.location.replace(target);
-      return;
-    }
-
-    setAuthDialogBusy(false);
-    setAuthDialogError(
-      isEn
-        ? 'Session cookie could not be persisted in this browser context.'
-        : '当前浏览器无法保持登录状态，请重试或检查浏览器隐私设置。'
-    );
-  } catch (err: any) {
-    setAuthDialogBusy(false);
-    const msg = err?.message || (isEn ? 'Sign in failed. Please try again.' : '登录失败，请稍后重试');
-    if (isModalOpen(dlg)) {
-      setAuthDialogError(msg);
-    } else {
-      showToast(msg, 'error');
-    }
-  }
+  showToast(
+    document.documentElement.lang === 'en'
+      ? 'Sign-in is temporarily unavailable. Please try again later.'
+      : '登录服务暂时不可用，请稍后重试。',
+    'error'
+  );
 }
 
 export async function signOut(): Promise<void> {
@@ -1019,28 +908,19 @@ export async function signOut(): Promise<void> {
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: '{}',
     });
-  } catch {
-    // Band Auth may be unconfigured; ignore
+  } catch (err) {
+    console.warn('[niux-auth] upstream sign-out request failed', err);
   }
   try {
-    await apiFetch('/api/auth/session', { method: 'DELETE', skipPreviewAuth: true });
-  } catch {
-    // ignore network errors on sign out
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    });
+  } catch (err) {
+    console.warn('[niux-auth] local logout request failed', err);
   }
   window.location.href = '/api/auth/oidc/logout';
-}
-
-export function toggleTheme(): void {
-  const root = document.documentElement;
-  const current = root.getAttribute('data-theme') || 'light';
-  const next = current === 'dark' || current === 'midnight' || current === 'forest' ? 'light' : 'dark';
-  root.setAttribute('data-theme', next);
-  try {
-    localStorage.setItem('niux_theme', next);
-  } catch {
-    // ignore
-  }
-  syncThemeIcons();
 }
 
 /* =========================================================================
@@ -1172,7 +1052,7 @@ async function runModalDomainLookup(rawName: string, suffix?: string): Promise<v
               </div>
               <a
                 href="${registerHref}"
-                class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+                class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
               >
                 <span>${isEn ? 'Claim This Domain' : '立即开通此域名'}</span>
                 <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
@@ -1308,7 +1188,7 @@ async function runModalDomainLookup(rawName: string, suffix?: string): Promise<v
                 <span class="font-mono text-xs font-medium tabular-nums text-text-muted">${altPrice}</span>
                 ${
                   alt.available
-                    ? `<a href="/register/${encodeURIComponent(alt.fullAddress)}" class="inline-flex h-8 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap">
+                    ? `<a href="/register/${encodeURIComponent(alt.fullAddress)}" class="inline-flex h-8 items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap">
                         ${isEn ? 'Select →' : '选择注册 →'}
                       </a>`
                     : `<a href="${isEn ? `/en/suffix/${encodeURIComponent(alt.zoneSlug)}` : `/suffix/${encodeURIComponent(alt.zoneSlug)}`}" class="text-xs font-medium text-text-muted hover:text-primary transition whitespace-nowrap">
@@ -1354,7 +1234,8 @@ export function openDomainSearchModal(rawName: string, suffix?: string): void {
 declare global {
   interface Window {
     __niuxOpenDomainSearch?: (rawName: string, suffix?: string) => void;
-    __niuxOpenAuth?: () => void;
+    __niuxOpenAuth?: (redirectTo?: string) => void;
+    __niuxOpenAuthModal?: (redirectTo?: string) => boolean;
     __niuxUiInitialized?: boolean;
   }
 }
@@ -1365,8 +1246,6 @@ export function initGlobalUi(): void {
 
   if (window.__niuxUiInitialized) return;
   window.__niuxUiInitialized = true;
-
-  syncThemeIcons();
 
   // Reconcile preview session query param (_niux_s) & cookie-less hydration cleanly
   const currentAuthUser = document.body?.getAttribute('data-auth-user') || '';
@@ -1475,24 +1354,10 @@ export function initGlobalUi(): void {
     const actionEl = target.closest('[data-action]') as HTMLElement | null;
     if (actionEl) {
       const action = actionEl.getAttribute('data-action');
-      if (action === 'toggle-theme') {
-        toggleTheme();
-        return;
-      }
       if (action === 'open-auth') {
         if (menuPanel) menuPanel.classList.add('hidden');
         const nextRedirect = actionEl.getAttribute('data-auth-redirect') || undefined;
         openAuthDialog(nextRedirect);
-        return;
-      }
-      if (action === 'sign-in-user') {
-        const nextRedirect = actionEl.getAttribute('data-auth-redirect') || undefined;
-        void signInAs('user', nextRedirect);
-        return;
-      }
-      if (action === 'sign-in-admin') {
-        const nextRedirect = actionEl.getAttribute('data-auth-redirect') || undefined;
-        void signInAs('admin', nextRedirect);
         return;
       }
       if (action === 'sign-out') {
@@ -1565,22 +1430,10 @@ export function initGlobalUi(): void {
     }
   });
 
-  // Delegated form submissions for Auth Email Form & Modal Re-Search Form
+  // Delegated form submissions for Modal Re-Search Form
   document.addEventListener('submit', (e) => {
     const form = e.target as HTMLFormElement | null;
     if (!form) return;
-
-    if (form.matches('[data-auth-email-form]')) {
-      e.preventDefault();
-      const input = form.querySelector('input[name="email"]') as HTMLInputElement | null;
-      const email = input?.value.trim() || '';
-      if (!email) {
-        input?.focus();
-        return;
-      }
-      void signInAs({ email });
-      return;
-    }
 
     if (form.id === 'niux-modal-search-form') {
       e.preventDefault();

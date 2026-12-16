@@ -1,9 +1,13 @@
 ---
-import type { Language, SystemConfig, User } from '../../types';
+import type { DomainListing, Language, SystemConfig, User, UserGeoWallet } from '../../types';
 import Alert from '../ui/Alert.astro';
 import Button from '../ui/Button.astro';
 import FormActionBar from '../ui/FormActionBar.astro';
 import Modal from '../ui/Modal.astro';
+import GeoDeepReportCard from '../geo/GeoDeepReportCard.astro';
+import GeoVisibilityCheckPanel from '../geo/GeoVisibilityCheckPanel.astro';
+import GeoGapsPanel from '../geo/GeoGapsPanel.astro';
+import GeoFactsPanel from '../geo/GeoFactsPanel.astro';
 import {
   GEO_ACTION_META,
   GEO_CRAWLER_PRESETS,
@@ -13,19 +17,22 @@ import {
 } from '../../lib/geo/registry';
 import { resolveLocalizedPrice } from '../../lib/i18n';
 import {
-  compareBaselineVsLatest,
+  comparableAuditHistory,
   computeMultiSeriesTrend,
   computeRadarPolygon,
   simulateRankingLift,
 } from '../../lib/geo/engine';
 import { safeJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
+import { isSimulatedPaymentAllowed } from '../../lib/server/security';
 import { buildGeoMonitoringSummary, buildUnifiedGeoProjects } from '../../pages/api/geo/overview';
 
 interface Props {
   lang: Language;
   config: SystemConfig;
   user: User | null;
+  wallet: UserGeoWallet | null;
+  domains: DomainListing[];
   initialDomain?: string;
   embedded?: boolean;
   adminDiagnostic?: boolean;
@@ -35,6 +42,8 @@ const {
   lang,
   config,
   user,
+  wallet,
+  domains: allDomains,
   initialDomain = '',
   embedded = false,
   adminDiagnostic = false,
@@ -43,12 +52,11 @@ const env = Astro.locals.env;
 const geoCfg = config.geoConfig;
 const isZh = lang === 'zh';
 const isAdminDiag = Boolean(adminDiagnostic && user?.role === 'admin');
+const simulatedPaymentsAllowed = isSimulatedPaymentAllowed(env);
 
 // Strict per-user data loading: never inject another user's placeholder audits for logged-in accounts
-const [wallet, allDomains, externalProjects, audits, hostedAssets, pushLogs, ledger] = user
+const [externalProjects, audits, hostedAssets, pushLogs, ledger] = user
   ? await Promise.all([
-      ServerStore.getUserGeoWallet(env, user),
-      ServerStore.getDomains(env),
       ServerStore.getGeoProjects(env, user.id),
       ServerStore.getGeoAudits(env, { ownerId: user.id, limit: 80 }),
       ServerStore.getHostedGeoAssets(env, user.id),
@@ -56,8 +64,6 @@ const [wallet, allDomains, externalProjects, audits, hostedAssets, pushLogs, led
       ServerStore.getGeoCreditLedger(env, user.id, 40),
     ])
   : await Promise.all([
-      Promise.resolve(null),
-      Promise.resolve([]),
       Promise.resolve([]),
       ServerStore.getGeoAudits(env, { ownerId: 'u_mock_123', limit: 20 }),
       ServerStore.getHostedGeoAssets(env, 'u_mock_123'),
@@ -96,9 +102,11 @@ const domainAudits = selectedDomain
   : [];
 
 const activeAudit = domainAudits.length > 0 ? domainAudits[domainAudits.length - 1] : null;
+const chartAudits = activeAudit ? comparableAuditHistory(domainAudits, activeAudit) : [];
 const baselineAudit =
-  domainAudits.length >= 2 ? domainAudits[domainAudits.length - 2] : activeAudit;
-const activeSimulation = activeAudit ? simulateRankingLift(activeAudit) : null;
+  chartAudits.length >= 2 ? chartAudits[chartAudits.length - 2] : activeAudit;
+const activePolicy = hostedAssets.find((h) => h.domain.toLowerCase() === selectedDomain)?.crawlerPolicy;
+const activeSimulation = activeAudit ? simulateRankingLift(activeAudit, undefined, activePolicy) : null;
 
 const radarLatest = activeAudit
   ? computeRadarPolygon(activeAudit.dimensionScores, 130, 120, 82)
@@ -128,13 +136,13 @@ const milestones = activeAudit
             p.channel === 'baidu'
               ? isZh ? '百度推送' : 'Baidu Push'
               : p.channel === 'sitemap'
-                ? isZh ? '地图唤醒' : 'Sitemap Ping'
+                ? isZh ? '站点地图检查' : 'Sitemap Check'
                 : 'IndexNow',
         })),
     ]
   : [];
 
-const trendGeo = computeMultiSeriesTrend(domainAudits, milestones, 680, 210);
+const trendGeo = computeMultiSeriesTrend(chartAudits, milestones, 680, 210);
 const activeProject = projects.find((p) => p.domain === selectedDomain) || null;
 const internalCount = projects.filter((p) => p.source === 'internal').length;
 const externalCount = projects.filter((p) => p.source === 'external').length;
@@ -163,12 +171,12 @@ const initialPayload = {
 };
 
 const tierOrder = GEO_TIER_ORDER;
-const actionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit'] as const;
+const actionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit', 'citationCheck'] as const;
 const diagnosticPreviewSteps = [
   { num: '01', zh: '连通性与 TTFB 延迟', en: 'HTTPS & TTFB Probe' },
   { num: '02', zh: 'HTML 语义与标题结构', en: 'HTML Semantics & Headings' },
   { num: '03', zh: 'robots.txt AI 爬虫策略', en: 'robots.txt AI Bot Policy' },
-  { num: '04', zh: '/llms.txt 语料声明', en: '/llms.txt AI Corpus' },
+  { num: '04', zh: '/llms.txt 可选导航', en: 'Optional /llms.txt navigation' },
   { num: '05', zh: 'Schema JSON-LD 实体', en: 'Schema JSON-LD Entities' },
   { num: '06', zh: 'Sitemap 与主动推送就绪', en: 'Sitemap & Push Readiness' },
 ];
@@ -200,8 +208,8 @@ const diagnosticPreviewSteps = [
         </h1>
         <p class="max-w-2xl text-sm text-text-muted">
           {isZh
-            ? '只需跟着「① 网站体检 → ② 一键优化 → ③ 推送收录」三步操作，让 ChatGPT、DeepSeek、豆包和搜索引擎更快找到并推荐你的网站。'
-            : 'Follow 3 simple steps — Audit, One-Click Optimize, and Multi-Channel Push — so AI & search engines discover and recommend your site faster.'}
+            ? '检查网站的抓取规则和页面内容，生成配置文件，再向支持的搜索引擎提交页面更新。'
+            : 'Audit crawl rules and page content, generate configuration files, then submit URL updates to participating search engines.'}
         </p>
       </div>
 
@@ -210,7 +218,7 @@ const diagnosticPreviewSteps = [
           <button
             type="button"
             id="geo-open-add-project-btn"
-            class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
             <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
             <span>{isZh ? '添加外部网站' : 'Add External Site'}</span>
@@ -278,7 +286,7 @@ const diagnosticPreviewSteps = [
                   {p.latestScore !== null ? (
                     <>
                       <div class="text-sm font-bold text-text-main">{p.latestScore}</div>
-                      {p.auditCount >= 2 && (
+                      {p.baselineScore !== null && (
                         <div class={`text-[10px] font-semibold ${p.scoreDelta > 0 ? 'text-success' : p.scoreDelta < 0 ? 'text-error' : 'text-text-muted'}`}>
                           {p.scoreDelta > 0 ? `▲+${p.scoreDelta}` : p.scoreDelta < 0 ? `▼${p.scoreDelta}` : '0'}
                         </div>
@@ -304,24 +312,24 @@ const diagnosticPreviewSteps = [
             step: '1',
             zhTitle: '网站体检与趋势',
             enTitle: 'Site Health Audit',
-            zhSub: '看看 AI 和搜索引擎能不能搜到你',
-            enSub: 'See if AI & search engines can find you',
+            zhSub: '检查页面可访问性与抓取规则',
+            enSub: 'Check page access and crawl rules',
           },
           {
             id: 'assets',
             step: '2',
-            zhTitle: '一键优化与生效',
+            zhTitle: '生成与部署配置',
             enTitle: 'One-Click Optimize',
-            zhSub: '自动补齐 AI 读懂网站所需的规范',
-            enSub: 'Auto-fix AI corpus, crawlers & schema',
+            zhSub: '配置爬虫规则、结构化数据和站点地图',
+            enSub: 'Set crawl rules, structured data and sitemaps',
           },
           {
             id: 'push',
             step: '3',
-            zhTitle: '多选推送加速收录',
+            zhTitle: '多渠道提交页面更新信号',
             enTitle: 'Multi-Channel Push',
-            zhSub: '主动通知搜索引擎和 AI 来抓网站',
-            enSub: 'Notify AI & search engines to crawl now',
+            zhSub: '向支持的搜索引擎提交更新通知',
+            enSub: 'Submit update notifications to participating search engines',
           },
         ].map((t, idx) => (
           <button
@@ -338,7 +346,7 @@ const diagnosticPreviewSteps = [
             <span
               data-step-num={t.id}
               class={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums ${
-                idx === 0 ? 'bg-primary text-white' : 'border border-border bg-surface text-text-muted'
+                idx === 0 ? 'bg-primary text-primary-foreground' : 'border border-border bg-surface text-text-muted'
               }`}
             >
               {t.step}
@@ -391,7 +399,7 @@ const diagnosticPreviewSteps = [
                 ? `共 ${domainAudits.length} 次历史体检 · 最近体检 ${activeAudit.createdAt.slice(0, 16).replace('T', ' ')} · 响应 ${activeAudit.signals.ttfbMs}ms`
                 : `${domainAudits.length} historical audits · Latest ${activeAudit.createdAt.slice(0, 16).replace('T', ' ')} · TTFB ${activeAudit.signals.ttfbMs}ms`
               : selectedDomain
-                ? isZh ? '尚未做过体检 · 约 10 秒即可查清 10 大 AI 与搜索引擎的收录情况' : 'No audit yet · 10s to check 10 AI & search engines'
+                ? isZh ? '尚未体检 · 首次体检将记录技术评分基线' : 'Run your first audit to establish a technical baseline'
                 : isZh ? '请先添加外部网站或注册站内域名' : 'Add an external site or register a subdomain'}
           </div>
         </div>
@@ -414,7 +422,7 @@ const diagnosticPreviewSteps = [
             </option>
             <option value="monitorRefresh">
               {isZh
-                ? `复测验收提分 (-${isAdminDiag ? 0 : geoCfg.actionCosts.monitorRefresh} 积分)`
+                ? `复测对比分数 (-${isAdminDiag ? 0 : geoCfg.actionCosts.monitorRefresh} 积分)`
                 : `Re-Audit & Verify (-${isAdminDiag ? 0 : geoCfg.actionCosts.monitorRefresh} pts)`}
             </option>
             <option value="demoSelfCheck">
@@ -426,10 +434,10 @@ const diagnosticPreviewSteps = [
           <button
             type="button"
             id="geo-run-audit-btn"
-            class="h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
-            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">play_arrow</span>
-            <span id="geo-run-audit-label">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true" data-btn-icon>play_arrow</span>
+            <span id="geo-run-audit-label" data-btn-label>
               {activeAudit ? (isZh ? '开始新一轮体检' : 'Run New Audit') : isZh ? '开始首次体检' : 'Run First Audit'}
             </span>
           </button>
@@ -453,11 +461,11 @@ const diagnosticPreviewSteps = [
         <div class="md:col-span-8 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div class="space-y-0.5">
             <div class="text-[11px] font-semibold text-text-main">
-              {isZh ? '花这笔积分，你将立刻获得：' : 'What you get immediately:'}
+              {isZh ? '体检内容：' : 'Audit details:'}
             </div>
             <p id="geo-audit-outcome-text" class="text-xs text-text-muted leading-relaxed">
               {isZh
-                ? '6 项真实在线探测 · 10 大国内外 AI/搜索平台收录体检 · 逐项提分修复清单 · 自动建档历史评分曲线'
+                ? '6 阶段在线探测 · 10 个平台的技术就绪状态 · 修复清单 · 历史评分曲线'
                 : '6 live checks · 10 AI & search engine readiness matrix · actionable fix checklist · saved to score history curve'}
             </p>
           </div>
@@ -482,7 +490,7 @@ const diagnosticPreviewSteps = [
           <h3 id="geo-empty-title" class="text-lg font-bold text-text-main">
             {selectedDomain
               ? isZh
-                ? `先给 ${selectedDomain} 做一次免费感极强的快速体检`
+                ? `为 ${selectedDomain} 进行首次体检`
                 : `Run your first quick health check for ${selectedDomain}`
               : isZh
                 ? '添加你的第一个网站，开始三步 GEO 优化'
@@ -491,8 +499,8 @@ const diagnosticPreviewSteps = [
           <p id="geo-empty-desc" class="text-sm text-text-muted leading-relaxed">
             {selectedDomain
               ? isZh
-                ? '不用懂任何技术术语：系统会模拟 ChatGPT、DeepSeek、豆包和搜索引擎访问你的网站，用大白话告诉你哪里扣分、修完能涨多少分，并自动记录历史评分曲线。'
-                : 'No jargon required: we check how ChatGPT, DeepSeek, Perplexity, and search engines read your site, explain what is missing in plain language, and save your baseline curve.'
+                ? '检查页面内容、抓取规则和结构化数据，列出待修复问题，记录首次评分以便复测对比。'
+                : 'Check page content, crawl rules and structured data. Review the issues and save a baseline for future audits.'
               : isZh
                 ? '你在平台注册的站内解析域名会自动出现在上方项目栏；也可以随时添加任意外部网站。'
                 : 'Your internal DNS subdomains sync automatically above, and you can add any external website.'}
@@ -504,7 +512,7 @@ const diagnosticPreviewSteps = [
             <button
               type="button"
               id="geo-empty-start-btn"
-              class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-5 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
             >
               <span class="material-symbols-outlined text-[18px]" aria-hidden="true">radar</span>
               <span>
@@ -517,7 +525,7 @@ const diagnosticPreviewSteps = [
             <button
               type="button"
               id="geo-empty-add-site-btn"
-              class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-5 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
             >
               <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
               <span>{isZh ? '添加外部网站' : 'Add External Site'}</span>
@@ -556,7 +564,7 @@ const diagnosticPreviewSteps = [
           </div>
           <p class="text-xs text-text-muted">
             {isZh
-              ? '正在逐项模拟 AI 与搜索引擎访问，完成后自动展示评分曲线与一键提分方案'
+              ? '正在检查网站响应、抓取规则和页面内容，完成后将展示评分曲线与修复建议。'
               : 'Probing real HTTP, crawler rules, and AI corpus signals before updating your score curve'}
           </p>
         </div>
@@ -595,9 +603,9 @@ const diagnosticPreviewSteps = [
           <button
             type="button"
             id="geo-goto-step2-btn"
-            class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="h-10 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
-            <span id="geo-goto-step2-label">{isZh ? '进入第 2 步 · 一键优化提分' : 'Go to Step 2 · Optimize'}</span>
+            <span id="geo-goto-step2-label">{isZh ? '查看第 2 步优化配置' : 'Review Step 2 Assets'}</span>
             <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
           </button>
           <button
@@ -605,7 +613,7 @@ const diagnosticPreviewSteps = [
             id="geo-goto-step3-from-step1-btn"
             class="h-10 inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-text-main hover:border-primary/50 transition whitespace-nowrap"
           >
-            <span>{isZh ? '直接去第 3 步推送收录' : 'Step 3 · Push'}</span>
+            <span>{isZh ? '第 3 步 · 提交更新' : 'Step 3 · Submit Updates'}</span>
           </button>
         </div>
       </div>
@@ -678,7 +686,7 @@ const diagnosticPreviewSteps = [
               <span class="inline-block w-3 h-0.5 bg-primary"></span> {isZh ? '综合健康分' : 'Overall'}
             </span>
             <span class="inline-flex items-center gap-1.5 text-info">
-              <span class="inline-block w-3 border-t-2 border-dashed border-info"></span> {isZh ? 'AI 推荐友好度 (GEO)' : 'GEO (AI)'}
+              <span class="inline-block w-3 border-t-2 border-dashed border-info"></span> {isZh ? 'GEO 技术分' : 'GEO Score'}
             </span>
             <span class="inline-flex items-center gap-1.5 text-success">
               <span class="inline-block w-3 h-0.5 bg-success"></span> {isZh ? '搜索基础分 (SEO)' : 'SEO'}
@@ -709,7 +717,7 @@ const diagnosticPreviewSteps = [
         </div>
       </div>
 
-      <!-- C2. Score Gauge + 5D Overlay Radar + Bidirectional What-If Lift Simulator -->
+      <!-- C2. Audit score, dimension radar and technical score estimates -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <!-- Panel 1: Radial Score Gauge -->
         <div class="lg:col-span-3 rounded-xl border border-border bg-surface p-5 flex flex-col justify-between space-y-4">
@@ -861,17 +869,17 @@ const diagnosticPreviewSteps = [
           <div id="geo-dim-legend" class="grid grid-cols-5 gap-1 border-t border-border pt-2.5 text-center"></div>
         </div>
 
-        <!-- Panel 3: Multi-Select Optimization Lift Simulator -->
+        <!-- Panel 3: What-If estimates technical scores and readiness only. -->
         <div class="lg:col-span-5 rounded-xl border border-border bg-surface p-5 flex flex-col justify-between space-y-4">
           <div class="flex items-start justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold text-text-main">
-                {isZh ? '修完能涨多少分？实时收益预估' : 'How Much Will Fixes Boost My Score?'}
+                {isZh ? '修复后的技术评分预估' : 'Estimated Audit Score After Fixes'}
               </h3>
               <p class="text-[11px] text-text-muted mt-0.5">
                 {isZh
-                  ? '勾选你想修复的问题，实时看预计提分，再一键跳到第 2 步自动搞定'
-                  : 'Check items below to preview score gains, then run them in Step 2'}
+                  ? '仅估算所选文件部署生效后的技术分和就绪平台数。抓取规则使用第 2 步的爬虫设置。'
+                  : 'Estimates assume the selected files take effect after deployment. Crawl rules use the settings in Step 2.'}
               </p>
             </div>
             <span class="font-mono text-[10px] text-text-muted shrink-0">
@@ -879,15 +887,15 @@ const diagnosticPreviewSteps = [
             </span>
           </div>
 
-          <div id="geo-sim-summary" class="rounded-lg border border-border bg-background/70 p-3.5 space-y-2.5">
+          <div id="geo-sim-summary" aria-live="polite" class="rounded-lg border border-border bg-background/70 p-3.5 space-y-2.5">
             <div class="flex items-center justify-between text-xs">
-              <span class="text-text-muted">{isZh ? '预计综合健康分提升' : 'Projected Score Jump'}</span>
+              <span class="text-text-muted">{isZh ? '当前分 → 预计分' : 'Current → Estimated'}</span>
               <span class="font-mono font-bold tabular-nums text-text-main">
                 <span id="sim-before-score">{activeSimulation?.currentScore ?? 0}</span>
                 <span class="mx-1.5 text-text-muted">→</span>
-                <span id="sim-after-score" class="text-success">{activeSimulation?.projectedScore ?? 0}</span>
-                <span id="sim-delta-badge" class="ml-1.5 text-success">
-                  (+{activeSimulation?.scoreGain ?? 0})
+                <span id="sim-after-score">{activeSimulation?.projectedScore ?? 0}</span>
+                <span id="sim-delta-badge" class="ml-1.5">
+                  {activeSimulation?.scoreGain ? `(${activeSimulation.scoreGain > 0 ? '+' : ''}${activeSimulation.scoreGain})` : ''}
                 </span>
               </span>
             </div>
@@ -903,24 +911,23 @@ const diagnosticPreviewSteps = [
                 style={`width: ${activeSimulation?.currentScore ?? 0}%`}
               ></div>
             </div>
-            <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+            <div class="grid grid-cols-2 gap-2 pt-1 text-center">
               <div>
-                <div class="text-[10px] text-text-muted">{isZh ? 'AI 平台达标' : 'Ready Engines'}</div>
+                <div class="text-[10px] text-text-muted">{isZh ? '技术就绪平台数' : 'Technically Ready Engines'}</div>
                 <div id="sim-engines-val" class="font-mono text-xs font-bold tabular-nums text-text-main">
                   {activeSimulation?.currentReadyEngines ?? 0}/10 → {activeSimulation?.projectedReadyEngines ?? 0}/10
                 </div>
               </div>
               <div>
-                <div class="text-[10px] text-text-muted">{isZh ? '预计 AI 引用提升' : 'AI Citation Lift*'}</div>
-                <div id="sim-citation-val" class="font-mono text-xs font-bold tabular-nums text-success">
-                  +{activeSimulation?.estimatedCitationLiftPct ?? 0}%
-                </div>
-              </div>
-              <div>
-                <div class="text-[10px] text-text-muted">{isZh ? '预计收录提速' : 'Index Speedup*'}</div>
-                <div id="sim-speed-val" class="font-mono text-xs font-bold tabular-nums text-primary">
-                  +{activeSimulation?.estimatedIndexingSpeedupPct ?? 0}%
-                </div>
+                <div class="text-[10px] text-text-muted">{isZh ? '官网搜索来源' : 'Owned-site sources'}</div>
+                <button
+                  type="button"
+                  id="geo-sim-open-visibility"
+                  aria-controls="geo-visibility-check-panel"
+                  class="font-mono text-xs font-bold text-primary hover:underline"
+                >
+                  {isZh ? '通过联网盲测验证' : 'Verify with blind test'}
+                </button>
               </div>
             </div>
           </div>
@@ -948,17 +955,17 @@ const diagnosticPreviewSteps = [
         <div id="geo-dimension-diff-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3.5"></div>
       </div>
 
-      <!-- C4. Domestic (5) vs Global (5) 10-Engine Readiness & Green-Flip Matrix -->
+      <!-- C4. Technical readiness and changes from baseline across 10 platforms -->
       <div class="rounded-xl border border-border bg-surface p-5 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 class="text-base font-semibold text-text-main">
-              {isZh ? '国内外 10 大 AI 与搜索引擎收录状态' : 'Global (5) vs China (5) Engine Readiness Matrix'}
+              {isZh ? '10 个 AI 与搜索平台的技术就绪状态' : 'Technical Readiness for 10 AI and Search Platforms'}
             </h3>
             <p class="text-xs text-text-muted">
               {isZh
-                ? '直观查看哪些平台已经能读懂你的网站，哪些还被拦截或缺少介绍文件；优化后转绿的平台会自动高亮'
-                : 'See which AI & search engines can already read your site, with automatic green-flip highlights'}
+                ? '根据抓取规则和页面信号评估。技术就绪不代表平台已收录或引用网站。'
+                : 'These estimates use crawl rules and page signals. Readiness does not confirm indexing or citations.'}
             </p>
           </div>
           <div id="geo-engine-ready-summary" class="font-mono text-xs font-semibold tabular-nums text-primary"></div>
@@ -1005,8 +1012,8 @@ const diagnosticPreviewSteps = [
             </h3>
             <p class="text-xs text-text-muted">
               {isZh
-                ? '已自动为你勾上高价值待修复项，点击底部按钮即可进入第 2 步一键执行可视化修复'
-                : 'High-impact fixes are pre-selected; click the bottom bar to run visual batch optimization'}
+                ? '可通过生成文件修复并估分的项目已勾选。其他问题请按下方建议手动处理。'
+                : 'File changes with score estimates are preselected. Follow the guidance below for manual changes.'}
             </p>
           </div>
 
@@ -1031,7 +1038,7 @@ const diagnosticPreviewSteps = [
                 id="geo-select-geo"
                 class="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-text-muted hover:text-text-main transition"
               >
-                {isZh ? '仅 AI 推荐项' : 'GEO Only'}
+                {isZh ? '仅 GEO 项' : 'GEO Only'}
               </button>
               <button
                 type="button"
@@ -1068,6 +1075,18 @@ const diagnosticPreviewSteps = [
         </div>
         <div id="geo-issues-list" class="divide-y divide-border"></div>
       </div>
+
+      <!-- C7. Modular Edge Delivery Verification, Gate Caps & Deep Audit Report -->
+      <GeoDeepReportCard lang={lang} />
+
+      <!-- C8. Step 1 Bottom: Modular AI Answer Visibility Check Panel (inside report canvas so hidden when empty/scanning) -->
+      <GeoVisibilityCheckPanel
+        lang={lang}
+        citationCost={geoCfg.actionCosts.citationCheck}
+        authenticated={Boolean(user)}
+      />
+      <GeoGapsPanel lang={lang} authenticated={Boolean(user)} />
+      <GeoFactsPanel lang={lang} authenticated={Boolean(user)} />
     </div>
 
     <!-- Compact Sticky Bottom Batch Optimization Bar (Strictly ≤15% Mobile Height) -->
@@ -1090,7 +1109,7 @@ const diagnosticPreviewSteps = [
         <button
           type="button"
           id="geo-batch-run-btn"
-          class="h-9 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+          class="h-9 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
         >
           <span class="material-symbols-outlined text-[16px]" aria-hidden="true">rocket_launch</span>
           <span id="geo-batch-run-label">{isZh ? '一键优化所选项' : 'Run Selected Fixes'}</span>
@@ -1108,12 +1127,12 @@ const diagnosticPreviewSteps = [
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div class="space-y-1">
           <h2 class="text-base sm:text-lg font-bold text-text-main">
-            {isZh ? '第 2 步 · 勾选要优化的内容，一键帮网站配齐 AI 规范' : 'Step 2 · Pick Your Fixes & Optimize in One Click'}
+            {isZh ? '第 2 步 · 选择要生成的配置文件' : 'Step 2 · Choose Configuration Files'}
           </h2>
           <p id="geo-step2-site-hint" class="text-xs text-text-muted">
             {isZh
-              ? '不用懂代码文件是什么：勾选下方想要的效果，站内解析域名自动托管 3 分钟生效，外部网站一键生成完整部署包。'
-              : 'No technical jargon: check the outcomes you want. Internal domains deploy automatically; external sites download a ready bundle.'}
+              ? '站内解析域名支持边缘托管，外部网站可下载配置包后自行部署。'
+              : 'Use edge hosting for internal domains or download a bundle to deploy on an external site.'}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1167,7 +1186,7 @@ const diagnosticPreviewSteps = [
 
         <div class="lg:col-span-5 space-y-1.5">
           <div class="text-xs font-bold text-text-main">
-            {isZh ? '完成后你能获得这些明确提升：' : 'Concrete benefits after running:'}
+            {isZh ? '所选任务的预计结果：' : 'Expected results for selected tasks:'}
           </div>
           <div id="geo-opt-outcome-list" class="space-y-1 text-xs text-text-muted"></div>
         </div>
@@ -1176,7 +1195,7 @@ const diagnosticPreviewSteps = [
           <button
             type="button"
             id="geo-step2-oneclick-btn"
-            class="h-11 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="h-11 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">rocket_launch</span>
             <span id="geo-step2-oneclick-label">{isZh ? '一键优化并生效' : 'Optimize Now'}</span>
@@ -1250,9 +1269,9 @@ const diagnosticPreviewSteps = [
             <button
               type="button"
               id="geo-opt-to-push-btn"
-              class="h-9 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              class="h-9 inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
             >
-              <span>{isZh ? '进入第 3 步 · 推送收录加速生效' : 'Next · Push to Index'}</span>
+              <span>{isZh ? '进入第 3 步 · 提交更新' : 'Next · Submit Updates'}</span>
               <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
             </button>
           </div>
@@ -1290,6 +1309,7 @@ const diagnosticPreviewSteps = [
               </label>
               <input
                 id="asset-domain-input"
+                readonly
                 type="text"
                 value={selectedDomain}
                 class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
@@ -1308,44 +1328,65 @@ const diagnosticPreviewSteps = [
             </div>
             <div>
               <label for="asset-desc-input" class="block text-xs font-medium text-text-muted mb-1">
-                {isZh ? '一句话介绍你的产品或服务（用于 AI 推荐摘要）' : 'Core Factual Summary (for AI citation)'}
+                {isZh ? '用一句话介绍你的产品或服务（用于站点摘要）' : 'Site summary: describe your product or service'}
               </label>
               <textarea
                 id="asset-desc-input"
                 rows="2"
-                placeholder={isZh ? '用大白话写清你的网站提供什么服务、适合谁用...' : 'Describe what your site offers clearly for AI citation...'}
+                placeholder={isZh ? '说明你的网站提供什么服务、适合谁用…' : 'Describe what your site offers and who it serves…'}
                 class="w-full rounded-lg border border-border bg-background p-2.5 text-xs text-text-main focus:border-primary focus:outline-none"
               ></textarea>
             </div>
           </div>
 
           <div class="border-t border-border pt-4 space-y-2.5">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-xs font-semibold text-text-main">
-                {isZh ? '国内外 AI 爬虫放行开关' : 'Global & China AI Crawler Switches'}
+                {isZh ? '国内外 AI 爬虫三分类放行开关' : 'Global & China AI Crawler 3-Tier Switches'}
               </span>
-              <span class="text-[10px] text-text-muted">{isZh ? '区分搜索推荐 vs 模型训练' : 'Retrieval vs Training'}</span>
+              <span class="text-[10px] text-text-muted">
+                {isZh ? '检索推荐 / 用户实时触发 / 模型训练' : 'Retrieval / User-Triggered / Training'}
+              </span>
             </div>
+            <p class="text-[11px] text-text-muted leading-relaxed">
+              {isZh
+                ? 'robots.txt 用于声明抓取规则。各平台对用户主动请求的处理方式可能不同，不能仅凭这些规则判断实际访问结果。'
+                : 'robots.txt declares crawl rules. Platforms may handle user requests differently, so these rules alone cannot confirm actual access.'}
+            </p>
             <div id="asset-crawler-toggles" class="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              {GEO_CRAWLER_PRESETS.map((c) => (
-                <label class="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2 cursor-pointer text-xs">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-mono font-semibold text-text-main">{c.bot}</span>
-                      <span class={`text-[10px] font-medium ${c.purpose === 'training' ? 'text-warning' : 'text-primary'}`}>
-                        {c.purpose === 'training' ? (isZh ? '训练' : 'Train') : (isZh ? '检索推荐' : 'Search')}
-                      </span>
+              {GEO_CRAWLER_PRESETS.map((c) => {
+                const purposeClass =
+                  c.purpose === 'training'
+                    ? 'text-warning'
+                    : c.purpose === 'user_triggered'
+                      ? 'text-success'
+                      : 'text-primary';
+                const purposeLabel =
+                  c.purpose === 'training'
+                    ? isZh ? '模型训练' : 'Training'
+                    : c.purpose === 'user_triggered'
+                      ? isZh ? '用户实时触发' : 'User-Triggered'
+                      : isZh ? '检索推荐' : 'Retrieval';
+                return (
+                  <label class="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2 cursor-pointer text-xs">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-mono font-semibold text-text-main">{c.bot}</span>
+                        <span class={`text-[10px] font-medium ${purposeClass}`}>
+                          {purposeLabel}
+                        </span>
+                      </div>
+                      <div class="text-[10px] text-text-muted truncate">{isZh ? c.noteZh : c.noteEn}</div>
                     </div>
-                    <div class="text-[10px] text-text-muted truncate">{isZh ? c.noteZh : c.noteEn}</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    data-crawler-bot={c.bot}
-                    checked={c.recommendedAllow}
-                    class="h-4 w-4 accent-primary shrink-0"
-                  />
-                </label>
-              ))}
+                    <input
+                      type="checkbox"
+                      data-crawler-bot={c.bot}
+                      checked={c.recommendedAllow}
+                      class="h-4 w-4 accent-primary shrink-0"
+                    />
+                  </label>
+                );
+              })}
             </div>
           </div>
 
@@ -1365,7 +1406,7 @@ const diagnosticPreviewSteps = [
             <button
               type="button"
               id="geo-publish-edge-btn"
-              class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+              class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
             >
               <span class="material-symbols-outlined text-[16px]" aria-hidden="true">cloud_upload</span>
               <span>
@@ -1382,6 +1423,7 @@ const diagnosticPreviewSteps = [
             <div class="flex flex-wrap items-center gap-1.5" id="asset-file-tabs">
               {[
                 { id: 'llms', label: '/llms.txt' },
+                { id: 'llmsFull', label: '/llms-full.txt' },
                 { id: 'robots', label: '/robots.txt' },
                 { id: 'schema', label: 'Schema JSON-LD' },
                 { id: 'sitemap', label: '/sitemap.xml' },
@@ -1441,12 +1483,12 @@ const diagnosticPreviewSteps = [
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div class="space-y-1">
           <h2 class="text-base sm:text-lg font-bold text-text-main">
-            {isZh ? '第 3 步 · 勾选推送渠道，一键通知搜索引擎和 AI 来抓你的网站' : 'Step 3 · Select Channels & Push to AI / Search Engines'}
+            {isZh ? '第 3 步 · 提交页面更新或检查站点地图' : 'Step 3 · Submit URL Updates or Check the Sitemap'}
           </h2>
           <p class="text-xs text-text-muted leading-relaxed">
             {isZh
-              ? '被动等待搜索引擎发现新网站往往需要 1~2 周；主动推送相当于直接递名片，已为你智能勾选免配置的推荐通道，点一下就能批量发出。'
-              : 'Waiting passively for crawlers can take 1–2 weeks. We pre-selected zero-config recommended channels so you can notify multiple engines in one click.'}
+              ? '可向支持的搜索引擎提交页面更新信号；是否抓取、收录及所需时间由各平台决定。'
+              : 'Submit page update signals to participating search engines; each platform controls whether and when to crawl or index.'}
           </p>
         </div>
 
@@ -1492,26 +1534,26 @@ const diagnosticPreviewSteps = [
             <div class="space-y-1 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-sm font-bold text-text-main">
-                  {isZh ? '海外 AI 与搜索加速 (IndexNow)' : 'Global AI & Search (IndexNow)'}
+                  {isZh ? 'IndexNow 页面更新通知' : 'IndexNow URL Notifications'}
                 </span>
               </div>
               <div class="text-[11px] font-medium text-primary">
-                {isZh ? '推荐必选 · 免账号免配置' : 'Recommended · Zero Config'}
+                {isZh ? '需验证站点密钥' : 'Site key verification required'}
               </div>
               <p class="text-xs text-text-muted leading-relaxed">
                 {isZh
-                  ? '一次推送同时通知 Bing、ChatGPT 搜索源、Perplexity 与 Yandex，分钟级触发爬虫访问。'
-                  : 'Notifies Bing, ChatGPT Search, Perplexity & Yandex in one request for fast crawling.'}
+                  ? '通过 IndexNow 向支持该协议的搜索引擎提交有变动的网址。'
+                  : 'Submit changed URLs to search engines that participate in IndexNow.'}
               </p>
             </div>
           </label>
           <div class="border-t border-border/70 pt-2.5 flex items-center justify-between text-[11px] text-text-muted font-mono tabular-nums">
-            <span>{isZh ? '最快 24 小时内见效' : 'Crawl trigger in mins'}</span>
+            <span>{isZh ? '提交后可查看回执' : 'View the response after submission'}</span>
             <span class="font-bold text-primary">-{geoCfg.actionCosts.pushSubmit} {isZh ? '积分' : 'pts'}</span>
           </div>
         </div>
 
-        <!-- Channel 2: Sitemap & AI Index Wakeup (Pre-selected Recommended) -->
+        <!-- Channel 2: Sitemap discovery check -->
         <div
           data-push-card="sitemap"
           class="rounded-xl border border-primary bg-primary/[0.04] p-4 flex flex-col justify-between space-y-3 transition"
@@ -1526,21 +1568,21 @@ const diagnosticPreviewSteps = [
             <div class="space-y-1 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-sm font-bold text-text-main">
-                  {isZh ? '全站地图与 AI 语料唤醒' : 'Sitemap & AI Corpus Wakeup'}
+                  {isZh ? '站点地图检查' : 'Sitemap Check'}
                 </span>
               </div>
               <div class="text-[11px] font-medium text-primary">
-                {isZh ? '推荐必选 · 零门槛自动校验' : 'Recommended · Auto-Verified'}
+                {isZh ? '仅检查，不提交网址' : 'Check only · No URL submission'}
               </div>
               <p class="text-xs text-text-muted leading-relaxed">
                 {isZh
-                  ? '自动校验并广播 /sitemap.xml 与 /llms.txt 最新版本，引导搜索引擎按图索骥发现全站页面。'
-                  : 'Verifies and broadcasts /sitemap.xml and /llms.txt so engines discover all key pages.'}
+                  ? '检查 /sitemap.xml 的结构，以及 /robots.txt 是否声明了站点地图地址。'
+                  : 'Check the structure of /sitemap.xml and look for a Sitemap declaration in /robots.txt.'}
               </p>
             </div>
           </label>
           <div class="border-t border-border/70 pt-2.5 flex items-center justify-between text-[11px] text-text-muted font-mono tabular-nums">
-            <span>{isZh ? '新站与改版后必推' : 'Best after Step 2 fixes'}</span>
+            <span>{isZh ? '适合部署后复查' : 'Useful after deployment'}</span>
             <span class="font-bold text-primary">-{geoCfg.actionCosts.pushSubmit} {isZh ? '积分' : 'pts'}</span>
           </div>
         </div>
@@ -1568,8 +1610,8 @@ const diagnosticPreviewSteps = [
                 </div>
                 <p class="text-xs text-text-muted leading-relaxed">
                   {isZh
-                    ? '直连百度搜索资源平台提交页面更新，加快国内百度搜索与文心一言生态收录。'
-                    : 'Direct pass-through submission to Baidu Webmaster API for faster China indexing.'}
+                    ? '将所选网址提交到百度搜索资源平台，查看接口返回的处理结果。'
+                    : 'Submit the selected URLs to Baidu Webmaster and review its response.'}
                 </p>
               </div>
             </label>
@@ -1612,7 +1654,7 @@ const diagnosticPreviewSteps = [
             </span>
           </div>
           <span class="text-[11px] font-semibold text-primary whitespace-nowrap">
-            {isZh ? '自定义推送网址 / 密钥（可选）' : 'Customize URLs / Key'}
+            {isZh ? '自定义推送网址 / IndexNow 密钥' : 'Customize URLs / Key'}
           </span>
         </summary>
         <div class="border-t border-border p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1628,18 +1670,18 @@ const diagnosticPreviewSteps = [
           </div>
           <div class="space-y-1.5">
             <label for="push-indexnow-key" class="block text-xs font-medium text-text-muted">
-              {isZh ? 'IndexNow 验证密钥（站内域名已自动托管验证文件）' : 'IndexNow Verification Key'}
+              {isZh ? 'IndexNow 验证密钥' : 'IndexNow Verification Key'}
             </label>
             <input
               id="push-indexnow-key"
               type="text"
-              value={hostedAssets[0]?.indexNowKey || 'a9c4f2b81e7d40659f3c2b1a8e7d6c54'}
+              value={hostedAssets.find(h => h.isActive && h.domain === selectedDomain)?.indexNowKey || ''}
               class="h-9 w-full rounded-lg border border-border bg-surface px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
             />
             <p class="text-[11px] text-text-muted">
               {isZh
-                ? '系统会自动匹配当前选中网站项目的域名与托管密钥，通常保持默认即可。'
-                : 'Auto-matched to the active site project; defaults work out of the box.'}
+                ? '提交前请确认当前域名根目录下的验证文件可公开访问，且内容与密钥一致。'
+                : 'Check that the key file at the site root is publicly accessible and contains this key.'}
             </p>
           </div>
         </div>
@@ -1670,7 +1712,7 @@ const diagnosticPreviewSteps = [
 
         <div class="lg:col-span-5 space-y-1.5">
           <div class="text-xs font-bold text-text-main">
-            {isZh ? '花这笔积分，你能获得什么效果：' : 'Expected outcomes from this push:'}
+            {isZh ? '所选操作：' : 'Selected actions:'}
           </div>
           <div id="geo-push-outcome-list" class="space-y-1 text-xs text-text-muted"></div>
         </div>
@@ -1679,13 +1721,13 @@ const diagnosticPreviewSteps = [
           <button
             type="button"
             id="geo-batch-push-btn"
-            class="h-11 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:opacity-95 transition whitespace-nowrap"
+            class="h-11 w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 transition whitespace-nowrap"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">send</span>
             <span id="geo-batch-push-label">{isZh ? '一键批量推送所选渠道' : 'Push Selected Channels'}</span>
           </button>
           <span class="text-[11px] text-center text-text-muted">
-            {isZh ? '按所选渠道逐项发送并实时展示回执' : 'Dispatched channel-by-channel with live receipts'}
+            {isZh ? '按所选渠道逐项执行并展示结果' : 'Run each action and show its result'}
           </span>
         </div>
       </div>
@@ -1814,6 +1856,7 @@ const diagnosticPreviewSteps = [
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {geoCfg.creditPacks.map((pack) => {
           const packPrice = resolveLocalizedPrice(pack, lang);
+          const paymentUnavailable = packPrice.amount > 0 && !simulatedPaymentsAllowed;
           return (
             <div class="rounded-xl border border-border bg-background/70 p-4 flex flex-col justify-between space-y-3">
               <div class="space-y-1">
@@ -1835,9 +1878,12 @@ const diagnosticPreviewSteps = [
               <button
                 type="button"
                 data-buy-pack={pack.id}
+                disabled={paymentUnavailable}
                 class="w-full rounded-lg border border-primary bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20 transition"
               >
-                {isZh ? `立即购入 (${packPrice.formatted})` : `Purchase (${packPrice.formatted})`}
+                {paymentUnavailable
+                  ? isZh ? '生产支付尚未开放' : 'Payments unavailable'
+                  : isZh ? `立即购入 (${packPrice.formatted})` : `Purchase (${packPrice.formatted})`}
               </button>
             </div>
           );
@@ -1853,6 +1899,7 @@ const diagnosticPreviewSteps = [
         {tierOrder.map((tid) => {
           const t = geoCfg.tiers[tid];
           const tPrice = resolveLocalizedPrice(t, lang);
+          const paymentUnavailable = tPrice.amount > 0 && !simulatedPaymentsAllowed;
           return (
             <div class="rounded-xl border border-border bg-background/70 p-4 flex flex-col justify-between space-y-3">
               <div class="space-y-1">
@@ -1876,11 +1923,14 @@ const diagnosticPreviewSteps = [
               <button
                 type="button"
                 data-upgrade-tier={tid}
-                class="w-full rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95 transition"
+                disabled={paymentUnavailable}
+                class="w-full rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 transition"
               >
                 {wallet?.tier === tid
                   ? isZh ? '当前档位（续费发放积分）' : 'Current Tier (Renew)'
-                  : isZh ? `切换至 ${t.nameZh}` : `Select ${t.nameEn}`}
+                  : paymentUnavailable
+                    ? isZh ? '生产支付尚未开放 · 联系管理员' : 'Payments unavailable · Contact admin'
+                    : isZh ? `切换至 ${t.nameZh}` : `Select ${t.nameEn}`}
               </button>
             </div>
           );
@@ -1893,6 +1943,7 @@ const diagnosticPreviewSteps = [
 <script id="geo-studio-initial-json" type="application/json" set:html={safeJsonLd(initialPayload)} />
 
 <script>
+  import type { GeoHostedAsset } from '../../types';
   import {
     apiFetch,
     closeModal,
@@ -1906,13 +1957,24 @@ const diagnosticPreviewSteps = [
     showToast,
   } from '../../scripts/ui';
   import {
+    comparableAuditHistory,
     compareBaselineVsLatest,
     computeDimensionSparklines,
     computeMultiSeriesTrend,
     computeRadarPolygon,
+    forecastAsset,
+    forecastAssets,
+    GEO_SCORING_VERSION,
+    sameScoringVersion,
     simulateRankingLift,
   } from '../../lib/geo/engine';
-  import { generateGeoAssetBundle } from '../../lib/geo/assets';
+  import {
+    generateGeoAssetBundle,
+    hasActiveHostedAssetForDomain,
+    hostingLimitAfterGeneration,
+    type GeoAssetKey,
+    type GeneratedGeoAssetBundle,
+  } from '../../lib/geo/assets';
 
   const state = JSON.parse(document.getElementById('geo-studio-initial-json')?.textContent || '{}');
   const isZh = state.lang !== 'en';
@@ -1921,8 +1983,10 @@ const diagnosticPreviewSteps = [
   // Core UI State Machine
   let activeTab = 'evaluate';
   let activeIssueFilter = 'all';
-  let activeAssetFile: 'llms' | 'robots' | 'schema' | 'sitemap' = 'llms';
+  let activeAssetFile: GeoAssetKey | 'llmsFull' = 'llms';
   let activeProjectDomain = String(state.selectedDomain || '').toLowerCase();
+  let projectRevision = 0;
+  let publishingAssets = false;
   let activeAuditId: string | null = null;
   let compareBaselineAuditId: string | null = null;
   let isScanning = false;
@@ -1930,13 +1994,15 @@ const diagnosticPreviewSteps = [
   let selectedStep2Assets = new Set<'llms' | 'robots' | 'schema' | 'sitemap'>(['llms', 'robots', 'schema', 'sitemap']);
   let selectedPushChannels = new Set<'indexnow' | 'sitemap' | 'baidu'>(['indexnow', 'sitemap']);
   let assetBundle = null as any;
+  let draftVersion = 0;
+  let downloadable: { domain: string; bundle: GeneratedGeoAssetBundle; keys: GeoAssetKey[] } | null = null;
   let optNodes: Array<{
     id: string;
     title: string;
     subtitle: string;
-    kind: 'asset' | 'edge_publish' | 'export_bundle' | 'manual_html';
+    kind: 'asset' | 'edge_publish' | 'export_bundle';
     assetKey?: 'llms' | 'robots' | 'schema' | 'sitemap';
-    status: 'queued' | 'running' | 'completed' | 'manual' | 'failed';
+    status: 'queued' | 'running' | 'completed' | 'failed';
     progressPct: number;
     durationMs: number;
     summary: string;
@@ -1955,84 +2021,56 @@ const diagnosticPreviewSteps = [
     enDesc: string;
     zhTech: string;
     enTech: string;
-    estLift: number;
-    checkSignal: (sig: any) => boolean;
+    checkSignal: (sig: any, audit?: any) => boolean;
   }> = [
     {
       key: 'llms',
-      zhTitle: '生成 AI 专属「网站名片」',
-      enTitle: 'Create AI Site Summary Card',
-      zhDesc: '用 AI 最易懂的格式写清你的网站定位与内容，提升被 ChatGPT、DeepSeek、豆包直接推荐的几率。',
-      enDesc: 'Give ChatGPT, DeepSeek & Perplexity a clear factual digest of what your site offers.',
+      zhTitle: '生成机器导航文件（可选）',
+      enTitle: 'Generate Machine-Readable Navigation (Optional)',
+      zhDesc: '为支持 /llms.txt 的工具提供站点摘要和核心页面链接。不保证提高 AI 平台的引用率。',
+      enDesc: 'Give tools that read /llms.txt a site summary and links to key pages. This does not guarantee more AI citations.',
       zhTech: '对应文件：/llms.txt 与 /llms-full.txt',
       enTech: 'Generates /llms.txt & /llms-full.txt',
-      estLift: 14,
       checkSignal: (sig) => Boolean(sig?.hasLlmsTxt),
     },
     {
       key: 'robots',
-      zhTitle: '放行国内外主流 AI 搜索爬虫',
-      enTitle: 'Allow AI Search Crawlers',
-      zhDesc: '自动配置安全放行规则，防止站点被误屏蔽，同时可区分「搜索推荐」与「模型训练」权限。',
-      enDesc: 'Allow AI retrieval bots (OAI-SearchBot, PerplexityBot, Baiduspider) safely.',
+      zhTitle: '配置 AI 爬虫规则',
+      enTitle: 'Configure AI Crawler Rules',
+      zhDesc: '分别设置检索、用户请求和模型训练的抓取规则。是否抓取和引用由各平台决定。',
+      enDesc: 'Set rules for retrieval, user requests and model training. Each platform decides what to crawl and cite.',
       zhTech: '对应文件：/robots.txt 策略',
       enTech: 'Generates AI-friendly /robots.txt',
-      estLift: 12,
-      checkSignal: (sig) => Boolean(sig?.hasRobotsTxt && (!sig?.blockedAiBots || sig.blockedAiBots.length === 0)),
+      checkSignal: (sig, audit) =>
+        Boolean(sig?.hasRobotsTxt && !(audit?.engines || []).some((e: any) => !e.crawlerAllowed)),
     },
     {
       key: 'schema',
-      zhTitle: '补全品牌与实体身份认证',
-      enTitle: 'Add Brand Entity Verification',
-      zhDesc: '告诉搜索引擎你的品牌名称、官网主页与核心功能，增强权威可信度，减少 AI 张冠李戴。',
-      enDesc: 'Declare authoritative brand & website identity to increase AI citation accuracy.',
+      zhTitle: '生成品牌与网站结构化数据',
+      enTitle: 'Generate Brand and Website Markup',
+      zhDesc: '用 JSON-LD 标注站点名称、官网地址和简介，发布前请核对这些信息与页面内容是否一致。',
+      enDesc: 'Describe your site name, URL and summary in JSON-LD. Check that they match the page before publishing.',
       zhTech: '对应配置：Schema JSON-LD 结构化数据',
       enTech: 'Generates Schema JSON-LD',
-      estLift: 10,
-      checkSignal: (sig) => Boolean(sig?.hasJsonLd),
+      checkSignal: (sig) => Boolean(sig?.schemaTypes && sig.schemaTypes.length > 0),
     },
     {
       key: 'sitemap',
-      zhTitle: '生成全站收录导航地图',
-      enTitle: 'Generate Full-Site Map',
-      zhDesc: '列出网站核心页面路径，让百度、Google 与 AI 引擎按图索骥，大幅缩短新站收录等待时间。',
-      enDesc: 'Provide a clean XML roadmap so Google, Bing & Baidu discover pages faster.',
+      zhTitle: '生成 XML 站点地图',
+      enTitle: 'Generate an XML Sitemap',
+      zhDesc: '列出核心页面网址，帮助支持 Sitemap 的平台发现页面。是否收录及收录时间由各平台决定。',
+      enDesc: 'List key URLs for platforms that use sitemaps. Each platform decides whether and when to index them.',
       zhTech: '对应文件：/sitemap.xml',
       enTech: 'Generates /sitemap.xml',
-      estLift: 8,
       checkSignal: (sig) => Boolean(sig?.hasSitemapXml),
     },
   ];
-
-  const PUSH_CHANNEL_META: Record<
-    'indexnow' | 'sitemap' | 'baidu',
-    { zhName: string; enName: string; zhEngines: string; enEngines: string }
-  > = {
-    indexnow: {
-      zhName: '海外 AI 与搜索加速 (IndexNow)',
-      enName: 'Global AI & Search (IndexNow)',
-      zhEngines: 'Bing · ChatGPT 搜索源 · Perplexity · Yandex',
-      enEngines: 'Bing · ChatGPT Search · Perplexity · Yandex',
-    },
-    sitemap: {
-      zhName: '全站地图与 AI 语料唤醒',
-      enName: 'Sitemap & AI Corpus Wakeup',
-      zhEngines: '校验 /sitemap.xml 与 /llms.txt 并广播收录信号',
-      enEngines: 'Verify /sitemap.xml & /llms.txt and broadcast crawl wakeup',
-    },
-    baidu: {
-      zhName: '百度站长主动推送 (国内)',
-      enName: 'Baidu Webmaster Push (China)',
-      zhEngines: '百度搜索资源平台 · 文心一言国内生态',
-      enEngines: 'Baidu Webmaster API · China Domestic Index',
-    },
-  };
 
   const SCAN_STAGES = [
     { id: 'connect', num: '01', zh: '连通性与 TTFB 响应延迟', en: 'HTTPS & TTFB Latency' },
     { id: 'html', num: '02', zh: 'HTML 语义与标题元数据', en: 'HTML Semantics & Metadata' },
     { id: 'robots', num: '03', zh: 'robots.txt AI 爬虫策略', en: 'robots.txt AI Bot Policy' },
-    { id: 'llms', num: '04', zh: '/llms.txt AI 语料声明', en: '/llms.txt AI Corpus' },
+    { id: 'llms', num: '04', zh: '/llms.txt 可选导航', en: 'Optional /llms.txt navigation' },
     { id: 'schema', num: '05', zh: 'Schema JSON-LD 实体解析', en: 'Schema JSON-LD Entities' },
     { id: 'sitemap', num: '06', zh: 'Sitemap 与主动推送就绪度', en: 'Sitemap & Push Readiness' },
   ];
@@ -2046,14 +2084,14 @@ const diagnosticPreviewSteps = [
 
   function formatModeLabel(mode: string): string {
     if (mode === 'deepAudit') return isZh ? '深度诊断' : 'Deep';
-    if (mode === 'monitorRefresh') return isZh ? '复测验收' : 'Re-Audit';
+    if (mode === 'monitorRefresh') return isZh ? '技术复测' : 'Technical Recheck';
     return isZh ? '实时体检' : 'Lite';
   }
 
   function formatChannelName(channel: string): string {
     if (channel === 'baidu') return isZh ? '百度站长推送' : 'Baidu Push';
-    if (channel === 'sitemap') return isZh ? '全站地图唤醒' : 'Sitemap Wakeup';
-    return isZh ? 'IndexNow 海外加速' : 'IndexNow Global';
+    if (channel === 'sitemap') return isZh ? '站点地图检查' : 'Sitemap Check';
+    return 'IndexNow';
   }
 
   function getProjectAudits(domain: string): any[] {
@@ -2080,7 +2118,7 @@ const diagnosticPreviewSteps = [
 
   function getCompareBaselineAudit(active: any | null): any | null {
     if (!active) return null;
-    const list = getProjectAudits(activeProjectDomain);
+    const list = comparableAuditHistory(getProjectAudits(activeProjectDomain), active);
     if (list.length <= 1) return null;
     if (compareBaselineAuditId && compareBaselineAuditId !== active.id) {
       const found = list.find((a: any) => a.id === compareBaselineAuditId);
@@ -2089,6 +2127,22 @@ const diagnosticPreviewSteps = [
     const idx = list.findIndex((a: any) => a.id === active.id);
     if (idx > 0) return list[idx - 1];
     return list[0].id !== active.id ? list[0] : null;
+  }
+
+  function getMissingStep2Keys(audit: any) {
+    return STEP2_TASK_CATALOG
+      .filter((task) => task.key !== 'llms' && !task.checkSignal(audit?.signals, audit))
+      .map((task) => task.key);
+  }
+
+  function selectedForecastAssets() {
+    const active = getActiveAudit();
+    const keys = new Set<GeoAssetKey>();
+    for (const issue of active?.issues || []) {
+      const key = forecastAsset(active, issue);
+      if (key && selectedSimIds.has(issue.id)) keys.add(key);
+    }
+    return keys;
   }
 
   function syncSelectedIssuesToActiveAudit() {
@@ -2100,10 +2154,10 @@ const diagnosticPreviewSteps = [
     }
     selectedSimIds = new Set(
       (active.issues || [])
-        .filter((i: any) => i.severity !== 'passed' && i.impactPoints > 0)
+        .filter((issue: any) => forecastAsset(active, issue))
         .map((i: any) => i.id)
     );
-    const missing = STEP2_TASK_CATALOG.filter((t) => !t.checkSignal(active.signals)).map((t) => t.key);
+    const missing = getMissingStep2Keys(active);
     selectedStep2Assets = new Set(missing.length > 0 ? missing : ['llms', 'robots', 'schema', 'sitemap']);
   }
 
@@ -2121,7 +2175,11 @@ const diagnosticPreviewSteps = [
   function syncAuxiliaryInputs(domain: string) {
     const dom = domain || '';
     const assetDom = document.getElementById('asset-domain-input') as HTMLInputElement | null;
-    if (assetDom) assetDom.value = dom;
+    if (assetDom && assetDom.value !== dom) {
+      assetDom.value = dom;
+      document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('#asset-title-input, #asset-desc-input')
+        .forEach((field) => { field.value = ''; });
+    }
 
     const urlsTa = document.getElementById('push-target-urls') as HTMLTextAreaElement | null;
     if (urlsTa) {
@@ -2137,21 +2195,73 @@ const diagnosticPreviewSteps = [
           ? '请先在顶部选择网站项目'
           : 'Select a website project above';
     }
-    const hosted = (state.hostedAssets || []).find((h: any) => String(h.domain || '').toLowerCase() === dom.toLowerCase());
-    const keyInp = document.getElementById('push-indexnow-key') as HTMLInputElement | null;
-    if (keyInp && hosted?.indexNowKey) {
-      keyInp.value = hosted.indexNowKey;
+    const token = document.getElementById('push-baidu-token') as HTMLInputElement | null;
+    if (token) token.value = '';
+    const hosted = state.hostedAssets?.find((h: any) => h.isActive && h.domain.toLowerCase() === dom.toLowerCase());
+    const input = document.getElementById('push-indexnow-key') as HTMLInputElement | null;
+    if (input) input.value = hosted?.indexNowKey || '';
+  }
+
+  // Keep one key across a lost response and an immediate retry. The version
+  // travels with the original request so an old editor cannot replace newer files.
+  const pendingPublishes = new Map<string, string>();
+  async function publishAssets(payload: { domain: string; [key: string]: unknown }) {
+    const input = { ...payload, expectedVersion: draftVersion };
+    const fingerprint = JSON.stringify(input);
+    const operationId = pendingPublishes.get(fingerprint) ?? crypto.randomUUID();
+    pendingPublishes.set(fingerprint, operationId);
+    const body = JSON.stringify({ ...input, operationId });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await apiFetch('/api/geo/assets', { method: 'POST', body });
+        if (!result?.asset || !result?.wallet) throw new Error(isZh ? '发布结果未确认，请刷新核对。' : 'Unconfirmed publish. Refresh to verify.');
+        pendingPublishes.delete(fingerprint);
+        return result;
+      } catch (error: any) {
+        if (error?.status && error.status < 500) {
+          pendingPublishes.delete(fingerprint);
+          throw error;
+        }
+        if (attempt > 0) throw error;
+      }
     }
+  }
+
+  async function refreshPublishedAsset(asset: GeoHostedAsset) {
+    await refreshOverview();
+    // The overview can lag the write or fail. Keep the saved files separate from editable drafts.
+    const domain = asset.domain.toLowerCase();
+    const assets: GeoHostedAsset[] = state.hostedAssets;
+    const index = assets.findIndex((h) => h.domain.toLowerCase() === domain);
+    const current = index >= 0 && assets[index].version > asset.version ? assets[index] : asset;
+    if (index < 0) assets.unshift(asset);
+    else assets[index] = current;
+    if (state.wallet) {
+      state.wallet.hostedDomainsCount = Math.max(
+        state.wallet.hostedDomainsCount,
+        assets.filter((h) => h.isActive).length,
+      );
+    }
+    if (domain !== activeProjectDomain) return;
+    const input = document.getElementById('push-indexnow-key') as HTMLInputElement | null;
+    if (input) input.value = current.indexNowKey;
   }
 
   function initAssetBundle(domain: string) {
     const clean = (domain || activeProjectDomain || '').toLowerCase();
+    projectRevision++;
+    downloadable = null;
+    document.getElementById('geo-opt-pipeline-panel')?.classList.add('hidden');
     if (!clean) {
       assetBundle = null;
       return;
     }
     const active = getActiveAudit();
     const hosted = (state.hostedAssets || []).find((h: any) => h.domain.toLowerCase() === clean);
+    document.querySelectorAll<HTMLInputElement>('[data-crawler-bot]').forEach((cb) => {
+      cb.checked = hosted?.crawlerPolicy?.[cb.dataset.crawlerBot!] ?? cb.defaultChecked;
+    });
+    draftVersion = hosted?.version ?? 0;
     if (hosted) {
       assetBundle = {
         llmsTxt: hosted.llmsTxt,
@@ -2202,7 +2312,7 @@ const diagnosticPreviewSteps = [
       .map((p: any) => {
         const isSel = p.domain === activeProjectDomain;
         const deltaHtml =
-          p.auditCount >= 2
+          p.baselineScore != null
             ? `<div class="text-[10px] font-semibold ${p.scoreDelta > 0 ? 'text-success' : p.scoreDelta < 0 ? 'text-error' : 'text-text-muted'}">
                 ${p.scoreDelta > 0 ? `▲+${p.scoreDelta}` : p.scoreDelta < 0 ? `▼${p.scoreDelta}` : '0'}
               </div>`
@@ -2281,11 +2391,10 @@ const diagnosticPreviewSteps = [
           });
           state.projects = res.projects || [];
           if (activeProjectDomain === dom) {
-            activeProjectDomain = state.projects[0]?.domain || '';
-            activeAuditId = null;
-            compareBaselineAuditId = null;
+            selectProject(state.projects[0]?.domain || '');
+          } else {
+            renderAllForActiveProject();
           }
-          renderAllForActiveProject();
           showToast(isZh ? `已移除外部项目 ${dom}` : `Removed ${dom}`, 'info');
         } catch (err: any) {
           showToast(err?.message || '移除失败', 'error');
@@ -2294,9 +2403,23 @@ const diagnosticPreviewSteps = [
     });
   }
 
+  function syncProjectUrl(domain: string) {
+    const url = new URL(window.location.href);
+    if (domain) {
+      if (url.searchParams.get('domain') !== domain) {
+        url.searchParams.set('domain', domain);
+        window.history.replaceState(window.history.state, '', url.toString());
+      }
+    } else if (url.searchParams.has('domain')) {
+      url.searchParams.delete('domain');
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+  }
+
   function selectProject(domain: string) {
     const clean = (domain || '').trim().toLowerCase();
     activeProjectDomain = clean;
+    syncProjectUrl(clean);
     activeAuditId = null;
     compareBaselineAuditId = null;
     isScanning = false;
@@ -2408,9 +2531,10 @@ const diagnosticPreviewSteps = [
   // 3. RENDER HISTORICAL SCORE CURVE & CLICKABLE SNAPSHOTS TABLE
   // =========================================================================
   function renderHistoryCurveAndRuns() {
-    const list = getProjectAudits(activeProjectDomain);
+    const history = getProjectAudits(activeProjectDomain);
     const active = getActiveAudit();
-    if (!active || list.length === 0) return;
+    if (!active || history.length === 0) return;
+    const list = comparableAuditHistory(history, active);
 
     const baseline = getCompareBaselineAudit(active);
 
@@ -2455,7 +2579,7 @@ const diagnosticPreviewSteps = [
             p.channel === 'baidu'
               ? isZh ? '百度推送' : 'Baidu Push'
               : p.channel === 'sitemap'
-                ? isZh ? '地图唤醒' : 'Sitemap Ping'
+                ? isZh ? '站点地图检查' : 'Sitemap Check'
                 : 'IndexNow',
         })),
     ];
@@ -2467,12 +2591,17 @@ const diagnosticPreviewSteps = [
 
     if (hintEl) {
       if (list.length === 1) {
-        hintEl.textContent = isZh ? '当前为首次评测基线，优化后再次评测将自动绘制提分曲线' : 'First baseline recorded — re-audit after fixes to plot lift curve';
+        hintEl.textContent = isZh ? '已记录首次评测基线，复测后可查看评分变化。' : 'Baseline saved. Repeat the audit to compare scores.';
       } else {
         const net = list[list.length - 1].overallScore - list[0].overallScore;
         hintEl.textContent = isZh
           ? `首次 ${list[0].overallScore} → 最新 ${list[list.length - 1].overallScore}（累计 ${net >= 0 ? `+${net}` : net} 分）`
           : `First ${list[0].overallScore} → Latest ${list[list.length - 1].overallScore} (${net >= 0 ? `+${net}` : net})`;
+      }
+      if (history.length !== list.length) {
+        hintEl.textContent = active.scoringVersion == null
+          ? (isZh ? '旧报告未记录评分版本，无法比较。' : 'This older report has no scoring version and cannot be compared.')
+          : `${hintEl.textContent} · ${isZh ? '仅比较相同评分版本' : 'Same scoring version only'}`;
       }
     }
 
@@ -2555,16 +2684,16 @@ const diagnosticPreviewSteps = [
     // Render clickable historical runs table (newest first)
     const runsBody = document.getElementById('geo-history-runs-list');
     if (runsBody) {
-      const desc = [...list].reverse();
+      const desc = [...history].reverse();
       runsBody.innerHTML = desc
         .map((a: any, i: number) => {
           const prev = i < desc.length - 1 ? desc[i + 1] : null;
-          const delta = prev ? a.overallScore - prev.overallScore : null;
+          const delta = prev && sameScoringVersion(prev, a) ? a.overallScore - prev.overallScore : null;
           const isCur = a.id === active.id;
           const isBase = baseline && a.id === baseline.id;
           const deltaLabel =
             delta === null
-              ? `<span class="text-text-muted">${isZh ? '首次基线' : 'Baseline'}</span>`
+              ? `<span class="text-text-muted">${prev ? (isZh ? '版本不可比' : 'Not comparable') : (isZh ? '首次基线' : 'Baseline')}</span>`
               : delta > 0
                 ? `<span class="text-success font-semibold">▲ +${delta}</span>`
                 : delta < 0
@@ -2610,7 +2739,7 @@ const diagnosticPreviewSteps = [
     const list = getProjectAudits(activeProjectDomain);
     const baseline = getCompareBaselineAudit(active);
     const comparison = baseline ? compareBaselineVsLatest(baseline, active) : null;
-    const sim = simulateRankingLift(active, Array.from(selectedSimIds));
+    const sim = simulateRankingLift(active, Array.from(selectedSimIds), readCrawlerPolicy());
 
     // Score Gauge
     const arc = document.getElementById('geo-gauge-arc');
@@ -2644,7 +2773,7 @@ const diagnosticPreviewSteps = [
       }
     }
 
-    // 5D Radar (Baseline dashed + Active solid + Projected What-If outline)
+    // Radar overlays the baseline, current audit and estimated technical scores.
     const latestPoly = computeRadarPolygon(active.dimensionScores, 130, 120, 82);
     const basePoly = computeRadarPolygon((baseline || active).dimensionScores, 130, 120, 82);
     const projPoly = computeRadarPolygon(sim.dimensionAfter, 130, 120, 82);
@@ -2679,7 +2808,7 @@ const diagnosticPreviewSteps = [
     }
 
     if (diffGrid) {
-      const sparklines = computeDimensionSparklines(list, 140, 30);
+      const sparklines = computeDimensionSparklines(comparableAuditHistory(list, active), 140, 30);
       diffGrid.innerHTML = dims
         .map((d: any) => {
           const curr = active.dimensionScores?.[d.key] ?? 0;
@@ -2755,7 +2884,7 @@ const diagnosticPreviewSteps = [
   }
 
   // =========================================================================
-  // 5. RENDER 6-STAGE TELEMETRY, 10-ENGINE MATRIX, WHAT-IF & MULTI-SELECT LIST
+  // 5. DIAGNOSTICS, ENGINE READINESS, TECHNICAL SCORE ESTIMATES & ISSUE SELECTION
   // =========================================================================
   function renderStages() {
     const active = getActiveAudit();
@@ -2803,8 +2932,8 @@ const diagnosticPreviewSteps = [
 
     if (sumEl) {
       sumEl.textContent = isZh
-        ? `${readyCount} / ${engines.length} 引擎已就绪${flipCount > 0 ? ` · 较基准 +${flipCount} 转绿` : ''}`
-        : `${readyCount} / ${engines.length} Ready${flipCount > 0 ? ` · +${flipCount} Flipped` : ''}`;
+        ? `${readyCount} / ${engines.length} 个平台技术就绪${flipCount > 0 ? ` · ${flipCount} 个较基准改善` : ''}`
+        : `${readyCount} / ${engines.length} technically ready${flipCount > 0 ? ` · ${flipCount} improved since baseline` : ''}`;
     }
 
     const renderRow = (e: any) => {
@@ -2818,7 +2947,7 @@ const diagnosticPreviewSteps = [
             ? isZh ? '✕ 受阻' : '✕ Blocked'
             : isZh ? '▲ 待优化' : '▲ Partial';
       const flipNote = flipped
-        ? `<span class="text-[10px] font-semibold text-success">(${isZh ? '较基准转绿' : 'Improved'})</span>`
+        ? `<span class="text-[10px] font-semibold text-success">(${isZh ? '较基准改善' : 'Improved since baseline'})</span>`
         : '';
 
       return `<div class="rounded-lg border ${flipped ? 'border-success/50 bg-success/[0.04]' : 'border-border bg-background/60'} px-3.5 py-2.5 flex items-center justify-between gap-3">
@@ -2844,10 +2973,8 @@ const diagnosticPreviewSteps = [
   function renderLiftSimulatorAndSync() {
     const active = getActiveAudit();
     if (!active) return;
-    const actionable = (active.issues || []).filter(
-      (i: any) => i.severity !== 'passed' && i.impactPoints > 0
-    );
-    const sim = simulateRankingLift(active, Array.from(selectedSimIds));
+    const actionable = active.issues.filter((issue: any) => forecastAsset(active, issue));
+    const sim = simulateRankingLift(active, Array.from(selectedSimIds), readCrawlerPolicy());
 
     const setText = (id: string, val: string) => {
       const el = document.getElementById(id);
@@ -2855,15 +2982,19 @@ const diagnosticPreviewSteps = [
     };
     setText('sim-before-score', String(sim.currentScore));
     setText('sim-after-score', String(sim.projectedScore));
-    setText('sim-delta-badge', `(+${sim.scoreGain})`);
+    setText('sim-delta-badge', sim.scoreGain ? `(${sim.scoreGain > 0 ? '+' : ''}${sim.scoreGain})` : '');
+    const badge = document.getElementById('sim-delta-badge');
+    badge?.classList.toggle('text-success', sim.scoreGain > 0);
+    badge?.classList.toggle('text-error', sim.scoreGain < 0);
     setText('sim-engines-val', `${sim.currentReadyEngines}/${sim.totalEngines} → ${sim.projectedReadyEngines}/${sim.totalEngines}`);
-    setText('sim-citation-val', `+${sim.estimatedCitationLiftPct}%`);
-    setText('sim-speed-val', `+${sim.estimatedIndexingSpeedupPct}%`);
-
     const barBefore = document.getElementById('sim-bar-before');
     const barAfter = document.getElementById('sim-bar-after');
-    if (barBefore) barBefore.style.width = `${sim.currentScore}%`;
-    if (barAfter) barAfter.style.width = `${sim.projectedScore}%`;
+    if (barBefore) barBefore.style.width = `${Math.min(sim.currentScore, sim.projectedScore)}%`;
+    if (barAfter) {
+      barAfter.style.width = `${Math.max(sim.currentScore, sim.projectedScore)}%`;
+      barAfter.classList.toggle('bg-error/45', sim.scoreGain < 0);
+      barAfter.classList.toggle('bg-success/45', sim.scoreGain >= 0);
+    }
 
     // Sync projected polygon on radar
     const projPoly = computeRadarPolygon(sim.dimensionAfter, 130, 120, 82);
@@ -2872,8 +3003,10 @@ const diagnosticPreviewSteps = [
     const listEl = document.getElementById('geo-sim-checklist');
     if (listEl) {
       if (actionable.length === 0) {
-        listEl.innerHTML = `<div class="rounded-lg border border-success/30 bg-success/10 p-3 text-xs text-success font-medium">
-          ${isZh ? '当前站点 5 维核心指标均已达优！可随时执行主动推送或定期复测保持领先。' : 'All core checks passed!'}
+        listEl.innerHTML = `<div class="rounded-lg border border-border p-3 text-xs text-text-muted">
+          ${active.scoringVersion !== GEO_SCORING_VERSION
+            ? isZh ? '请用当前评分规则复测后再估分。' : 'Run a new audit with the current scoring rules to enable estimates.'
+            : isZh ? '本次体检没有可通过生成文件估分的待修复项。' : 'No pending file changes with a score estimate in this audit.'}
         </div>`;
       } else {
         listEl.innerHTML = actionable
@@ -2884,7 +3017,7 @@ const diagnosticPreviewSteps = [
                 <input type="checkbox" data-sim-issue="${escapeHtml(item.id)}" ${checked} class="h-3.5 w-3.5 accent-primary shrink-0" />
                 <span class="truncate text-text-main">${escapeHtml(isZh ? item.titleZh : item.titleEn)}</span>
               </span>
-              <span class="font-mono text-[11px] font-bold text-success tabular-nums shrink-0">+${item.impactPoints}</span>
+              <span class="font-mono text-[11px] text-text-muted shrink-0">${forecastAsset(active, item)}</span>
             </label>`;
           })
           .join('');
@@ -2897,7 +3030,7 @@ const diagnosticPreviewSteps = [
             else selectedSimIds.delete(id);
             renderLiftSimulatorAndSync();
             renderIssuesList();
-            renderBatchBar();
+            listEl.querySelector<HTMLInputElement>(`[data-sim-issue="${id}"]`)?.focus({ preventScroll: true });
           });
         });
       }
@@ -2923,7 +3056,8 @@ const diagnosticPreviewSteps = [
 
     listEl.innerHTML = items
       .map((item: any) => {
-        const isFixable = item.severity !== 'passed' && item.impactPoints > 0;
+        const key = forecastAsset(active, item);
+        const isFixable = Boolean(key);
         const checked = isFixable && selectedSimIds.has(item.id);
         const sevCls =
           item.severity === 'passed'
@@ -2937,16 +3071,16 @@ const diagnosticPreviewSteps = [
             : item.severity === 'critical'
               ? isZh ? '✕ 严重' : '✕ Critical'
               : isZh ? '▲ 警告' : '▲ Warn';
-        const fixTypeLabel = item.fixAssetKey
-          ? isZh ? `可自动生成 (${item.fixAssetKey})` : `Auto (${item.fixAssetKey})`
-          : isZh ? '源站代码补丁指引' : 'Origin HTML Guide';
+        const fixTypeLabel = key
+          ? isZh ? `可生成文件 (${key})` : `Generate file (${key})`
+          : isZh ? '处理建议' : 'Recommendation';
 
         return `<div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 transition ${checked ? 'bg-primary/[0.04]' : 'hover:bg-background/50'}">
           <div class="flex items-start gap-3 min-w-0 flex-1">
             ${
               isFixable
                 ? `<input type="checkbox" data-issue-check="${escapeHtml(item.id)}" ${checked ? 'checked' : ''} aria-label="${escapeHtml(isZh ? item.titleZh : item.titleEn)}" class="mt-0.5 h-4 w-4 accent-primary shrink-0 cursor-pointer" />`
-                : `<span class="mt-0.5 text-success text-xs font-bold shrink-0" aria-hidden="true">✓</span>`
+                : `<span class="mt-0.5 ${sevCls} text-xs font-bold shrink-0" aria-hidden="true">${item.severity === 'passed' ? '✓' : '•'}</span>`
             }
             <div class="space-y-1 min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -2955,11 +3089,10 @@ const diagnosticPreviewSteps = [
                 <span class="font-mono uppercase text-[11px] text-text-muted">${escapeHtml(item.category)}</span>
                 <span class="text-text-muted" aria-hidden="true">·</span>
                 <span class="font-semibold text-text-main">${escapeHtml(isZh ? item.titleZh : item.titleEn)}</span>
-                ${isFixable ? `<span class="font-mono text-[11px] font-bold text-success tabular-nums">+${item.impactPoints} ${isZh ? '分' : 'pts'}</span>` : ''}
               </div>
               <p class="text-xs text-text-muted">${escapeHtml(isZh ? item.detailZh : item.detailEn)}</p>
               ${
-                isFixable
+                item.severity !== 'passed'
                   ? `<div class="text-[11px] text-text-muted flex flex-wrap items-center gap-1.5">
                       <span class="text-primary font-medium">${escapeHtml(fixTypeLabel)}</span>
                       <span aria-hidden="true">·</span>
@@ -2981,6 +3114,7 @@ const diagnosticPreviewSteps = [
         else selectedSimIds.delete(id);
         renderLiftSimulatorAndSync();
         renderIssuesList();
+        listEl.querySelector<HTMLInputElement>(`[data-issue-check="${id}"]`)?.focus({ preventScroll: true });
       });
     });
   }
@@ -2997,12 +3131,12 @@ const diagnosticPreviewSteps = [
       return;
     }
 
-    const sim = simulateRankingLift(active, Array.from(selectedSimIds));
+    const sim = simulateRankingLift(active, Array.from(selectedSimIds), readCrawlerPolicy());
     bar.classList.remove('hidden');
     if (summaryEl) {
       summaryEl.textContent = isZh
-        ? `已选 ${selectedSimIds.size} 项优化 · 预计提分 +${sim.scoreGain}（${sim.currentScore} → ${sim.projectedScore}）`
-        : `${selectedSimIds.size} fixes selected · Est. +${sim.scoreGain} pts (${sim.currentScore} → ${sim.projectedScore})`;
+        ? `已选 ${selectedSimIds.size} 项 · 技术分预估 ${sim.currentScore} → ${sim.projectedScore}`
+        : `${selectedSimIds.size} selected · Estimated audit score: ${sim.currentScore} → ${sim.projectedScore}`;
     }
     if (runLabel) {
       runLabel.textContent = isZh
@@ -3074,7 +3208,7 @@ const diagnosticPreviewSteps = [
     if (!listEl) return;
 
     const total = optNodes.length;
-    const finished = optNodes.filter((n) => n.status === 'completed' || n.status === 'manual' || n.status === 'failed').length;
+    const finished = optNodes.filter((n) => n.status === 'completed' || n.status === 'failed').length;
     const pct = total > 0 ? Math.round((finished / total) * 100) : 0;
     if (progTxt) progTxt.textContent = `${finished} / ${total} ${isZh ? '节点' : 'nodes'} · ${pct}%`;
     if (progBar) progBar.style.width = `${pct}%`;
@@ -3085,9 +3219,7 @@ const diagnosticPreviewSteps = [
         const icon =
           n.status === 'completed'
             ? '<span class="material-symbols-outlined text-[18px] text-success" aria-hidden="true">check_circle</span>'
-            : n.status === 'manual'
-              ? '<span class="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">code</span>'
-              : n.status === 'failed'
+            : n.status === 'failed'
                 ? '<span class="material-symbols-outlined text-[18px] text-error" aria-hidden="true">error</span>'
                 : n.status === 'running'
                   ? '<span class="material-symbols-outlined text-[18px] text-primary animate-spin motion-reduce:animate-none" aria-hidden="true">progress_activity</span>'
@@ -3096,9 +3228,7 @@ const diagnosticPreviewSteps = [
         const stateText =
           n.status === 'completed'
             ? isZh ? '已完成' : 'Completed'
-            : n.status === 'manual'
-              ? isZh ? '已生成源站补丁' : 'Origin Patch Ready'
-              : n.status === 'failed'
+            : n.status === 'failed'
                 ? isZh ? '执行失败' : 'Failed'
                 : n.status === 'running'
                   ? isZh ? `执行中 ${n.progressPct}%` : `Running ${n.progressPct}%`
@@ -3188,28 +3318,6 @@ const diagnosticPreviewSteps = [
     });
   }
 
-  function buildOriginHtmlPatch(domain: string, active: any, manualIssues: any[]): string {
-    const title = active?.signals?.title || `${domain} — Official Platform`;
-    const desc =
-      active?.signals?.description ||
-      `Official site for ${domain}. Provide concise factual value proposition, key capabilities, and verified links for AI search engines.`;
-    const notes = manualIssues.map((i) => `<!-- Fix: ${isZh ? i.titleZh : i.titleEn} (+${i.impactPoints} pts) -->`).join('\n');
-    return `${notes}
-<head>
-  <meta charset="utf-8" />
-  <title>${title}</title>
-  <meta name="description" content="${desc}" />
-  <link rel="canonical" href="https://${domain}/" />
-  <link rel="alternate" type="text/plain" title="LLMs Context" href="https://${domain}/llms.txt" />
-</head>
-<main>
-  <article>
-    <h1>${title}</h1>
-    <p>${desc}</p>
-  </article>
-</main>`;
-  }
-
   async function runBatchOptimizationPipeline(fromStep2 = false) {
     if (!state.authenticated) {
       openAuthDialog();
@@ -3221,39 +3329,19 @@ const diagnosticPreviewSteps = [
       return;
     }
     const active = getActiveAudit();
-    const proj = getActiveProject();
+    const domain = getAssetTargetDomain();
+    if (!domain) return;
+    const revision = projectRevision;
+    const publish = canPublishAssets(state.geoConfig.actionCosts.assetGenerate);
+    const crawlerPolicy = readCrawlerPolicy();
 
-    const wantedAssets = new Set<'llms' | 'robots' | 'schema' | 'sitemap'>();
-    const manualIssues: any[] = [];
-    let selectedLabelCount = 0;
-
-    if (fromStep2) {
-      selectedStep2Assets.forEach((k) => wantedAssets.add(k));
-      selectedLabelCount = wantedAssets.size;
-      if (wantedAssets.size === 0) {
-        showToast(isZh ? '请先在上方勾选至少 1 项优化内容' : 'Select at least one optimization task first', 'warning');
-        return;
-      }
-    } else if (active) {
-      const selectedIssues = (active.issues || []).filter(
-        (i: any) => i.severity !== 'passed' && selectedSimIds.has(i.id)
-      );
-      if (selectedIssues.length === 0) {
-        showToast(isZh ? '请先勾选至少一项待优化诊断项' : 'Select at least one fix first', 'warning');
-        return;
-      }
-      selectedLabelCount = selectedIssues.length;
-      for (const iss of selectedIssues) {
-        if (iss.fixAssetKey && ['llms', 'robots', 'schema', 'sitemap'].includes(iss.fixAssetKey)) {
-          wantedAssets.add(iss.fixAssetKey);
-        } else {
-          manualIssues.push(iss);
-        }
-      }
-    } else {
-      selectedStep2Assets.forEach((k) => wantedAssets.add(k));
-      selectedLabelCount = wantedAssets.size;
+    const wantedAssets = fromStep2 ? new Set(selectedStep2Assets) : selectedForecastAssets();
+    if (!wantedAssets.size) {
+      showToast(isZh ? '请先勾选至少一项优化内容' : 'Select at least one task first', 'warning');
+      return;
     }
+    const selectedLabelCount = fromStep2 ? wantedAssets.size : selectedSimIds.size;
+    if (!fromStep2) selectedStep2Assets = new Set(wantedAssets);
 
     // Ensure Step 2 panel is active so the visual optimization pipeline is immediately visible
     if (activeTab !== 'assets') {
@@ -3264,20 +3352,20 @@ const diagnosticPreviewSteps = [
     optNodes = [];
     const assetMeta: Record<'robots' | 'llms' | 'schema' | 'sitemap', { title: string; sub: string }> = {
       robots: {
-        title: isZh ? '构建 AI 友好型 /robots.txt 爬虫放行策略' : 'Synthesize AI-Friendly /robots.txt',
-        sub: isZh ? '放行 OAI-SearchBot、PerplexityBot、Baiduspider、Bytespider 等检索爬虫' : 'Allow AI search retrieval bots explicitly',
+        title: isZh ? '生成 /robots.txt 爬虫规则' : 'Generate /robots.txt crawl rules',
+        sub: isZh ? '按所选设置声明各类爬虫的抓取规则' : 'Use your settings to declare rules for each crawler type',
       },
       llms: {
-        title: isZh ? '生成标准 /llms.txt 与 /llms-full.txt 权威语料' : 'Generate /llms.txt & /llms-full.txt Corpus',
-        sub: isZh ? '结构化提炼站点事实摘要、核心入口与问答语料' : 'Structured Markdown digest for LLM citation',
+        title: isZh ? '生成可选机器导航文件 /llms.txt 与 /llms-full.txt' : 'Generate optional /llms.txt & /llms-full.txt navigation files',
+        sub: isZh ? '整理站点摘要、核心页面链接和常见问答' : 'Organize the site summary, key page links and FAQs',
       },
       schema: {
         title: isZh ? '合成 Schema JSON-LD 实体结构化数据' : 'Build Schema JSON-LD Entity Markup',
-        sub: isZh ? '注入 Organization / WebSite / WebApplication 权威实体关系' : 'Machine-readable entity graph',
+        sub: isZh ? '用结构化数据描述组织、网站和应用之间的关系' : 'Describe relationships between the organization, site and application',
       },
       sitemap: {
         title: isZh ? '生成标准 /sitemap.xml 站点索引地图' : 'Generate Standard /sitemap.xml',
-        sub: isZh ? '输出规范 XML 索引加速国内外搜索引擎发现' : 'Standard XML sitemap for crawl discovery',
+        sub: isZh ? '列出供搜索引擎发现的页面地址' : 'List page URLs for search engines',
       },
     };
 
@@ -3298,11 +3386,11 @@ const diagnosticPreviewSteps = [
     });
 
     if (wantedAssets.size > 0) {
-      if (proj?.source === 'internal') {
+      if (publish) {
         optNodes.push({
           id: 'node_edge_publish',
           title: isZh ? `一键发布至站内边缘托管节点 (${activeProjectDomain})` : `Deploy to Edge Hosting (${activeProjectDomain})`,
-          subtitle: isZh ? '无需修改源站代码，边缘节点毫秒级对外提供 /llms.txt 与 /robots.txt' : 'Live edge serving immediately',
+          subtitle: isZh ? '将配置文件发布到边缘节点，发布后可复测公网访问情况' : 'Publish files to the edge and recheck public access after deployment',
           kind: 'edge_publish',
           status: 'queued',
           progressPct: 0,
@@ -3312,8 +3400,8 @@ const diagnosticPreviewSteps = [
       } else {
         optNodes.push({
           id: 'node_export_bundle',
-          title: isZh ? `打包外部站点优化配置文件 (${wantedAssets.size} 个文件)` : `Package External Site Bundle (${wantedAssets.size} files)`,
-          subtitle: isZh ? '汇总所选全部生成文件，支持一键下载上传至您的源站根目录' : 'Ready to download and deploy to your origin root',
+          title: isZh ? '导出所选配置' : 'Export selected files',
+          subtitle: isZh ? '下载 ZIP，按 README.txt 说明部署' : 'Download the ZIP and follow README.txt',
           kind: 'export_bundle',
           status: 'queued',
           progressPct: 0,
@@ -3321,19 +3409,6 @@ const diagnosticPreviewSteps = [
           summary: '',
         });
       }
-    }
-
-    if (manualIssues.length > 0) {
-      optNodes.push({
-        id: 'node_manual_html',
-        title: isZh ? `生成源站 HTML / 元数据修复代码补丁 (${manualIssues.length} 项)` : `Generate Origin HTML Patch Guide (${manualIssues.length} items)`,
-        subtitle: isZh ? '针对页面标题、摘要、语义标签等源站级问题输出可直接粘贴的代码片段' : 'Ready-to-paste HTML snippets for origin-level fixes',
-        kind: 'manual_html',
-        status: 'queued',
-        progressPct: 0,
-        durationMs: 0,
-        summary: '',
-      });
     }
 
     const panel = document.getElementById('geo-opt-pipeline-panel');
@@ -3348,6 +3423,7 @@ const diagnosticPreviewSteps = [
     }
     footerEl?.classList.add('hidden');
     dlBtn?.classList.add('hidden');
+    downloadable = null;
     panel?.classList.remove('hidden');
     panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
@@ -3368,7 +3444,7 @@ const diagnosticPreviewSteps = [
       active?.signals?.description ||
       '';
 
-    let generatedBundle: any = assetBundle;
+    let generatedBundle: GeneratedGeoAssetBundle | null = null;
     let hadError = false;
 
     try {
@@ -3384,17 +3460,20 @@ const diagnosticPreviewSteps = [
           method: 'POST',
           body: JSON.stringify({
             action: 'generate',
-            domain: activeProjectDomain,
+            domain,
+            selectedAssets: [...wantedAssets],
             siteTitle,
             description,
-            crawlerPolicy: readCrawlerPolicy(),
+            crawlerPolicy,
             language: state.lang,
           }),
         });
-        generatedBundle = res.bundle;
-        assetBundle = res.bundle;
         state.wallet = res.wallet;
         updateWalletUi();
+        if (revision !== projectRevision) return;
+        generatedBundle = res.bundle as GeneratedGeoAssetBundle;
+        assetBundle = generatedBundle;
+        downloadable = { domain, bundle: { ...generatedBundle }, keys: [...wantedAssets] };
 
         const perNodeMs = Math.max(80, Math.round((performance.now() - genStart) / assetNodes.length));
         for (let i = 0; i < assetNodes.length; i++) {
@@ -3408,13 +3487,13 @@ const diagnosticPreviewSteps = [
           node.durationMs = perNodeMs;
           if (node.assetKey === 'robots') {
             node.previewCode = generatedBundle.robotsTxt;
-            node.summary = isZh ? '已生成 AI 检索爬虫放行规则（点击「查看产出」预览）' : 'robots.txt synthesized';
+            node.summary = isZh ? '已按所选策略生成爬虫规则（点击「查看产出」预览）' : 'robots.txt synthesized';
           } else if (node.assetKey === 'llms') {
             node.previewCode = generatedBundle.llmsTxt;
-            node.summary = isZh ? '已生成标准 /llms.txt 与全量语料文档' : '/llms.txt corpus generated';
+            node.summary = isZh ? '已生成 /llms.txt 与 /llms-full.txt 导航文件' : 'Generated /llms.txt and /llms-full.txt navigation files';
           } else if (node.assetKey === 'schema') {
             node.previewCode = generatedBundle.schemaJsonLd;
-            node.summary = isZh ? '已合成校验通过的 Schema JSON-LD 实体块' : 'Schema JSON-LD generated';
+            node.summary = isZh ? '已生成 Schema JSON-LD 结构化数据' : 'Schema JSON-LD generated';
           } else if (node.assetKey === 'sitemap') {
             node.previewCode = generatedBundle.sitemapXml;
             node.summary = isZh ? '已生成标准 XML Sitemap 索引' : 'sitemap.xml generated';
@@ -3423,41 +3502,40 @@ const diagnosticPreviewSteps = [
         }
       }
 
-      // Step 2: Edge Publish (Internal) OR Export Package (External)
+      // Only publish the captured selection for this project.
+      if (revision !== projectRevision) return;
       const pubNode = optNodes.find((n) => n.kind === 'edge_publish');
       if (pubNode && generatedBundle) {
+        if (!canPublishAssets()) {
+          throw new Error(isZh ? '当前项目暂无托管名额，请下载配置文件。' : 'No hosting slot available. Download the files instead.');
+        }
         pubNode.status = 'running';
         pubNode.progressPct = 40;
         renderOptPipelineNodes((performance.now() - startTs) / 1000);
         const t0 = performance.now();
-        const pubRes = await apiFetch('/api/geo/assets', {
-          method: 'POST',
-          body: JSON.stringify({
-            action: 'publish',
-            domain: activeProjectDomain,
-            siteTitle,
-            description,
-            crawlerPolicy: readCrawlerPolicy(),
-            bundle: generatedBundle,
-            language: state.lang,
-          }),
+        const pubRes = await publishAssets({
+          action: 'publish',
+          domain,
+          selectedAssets: [...wantedAssets],
+          siteTitle,
+          description,
+          crawlerPolicy,
+          bundle: generatedBundle,
+          language: state.lang,
         });
         state.wallet = pubRes.wallet;
         updateWalletUi();
-        await refreshOverview();
-        const urls = pubRes.previewUrls || {};
+        await refreshPublishedAsset(pubRes.asset);
+        if (revision !== projectRevision) return;
+        draftVersion = pubRes.asset.version;
+        assetBundle = { ...pubRes.asset };
         pubNode.status = 'completed';
         pubNode.progressPct = 100;
         pubNode.durationMs = Math.max(60, Math.round(performance.now() - t0));
         pubNode.summary = isZh
-          ? `边缘托管 v${pubRes.asset.version} 已生效，国内外 AI 爬虫可立即抓取`
-          : `Edge hosting v${pubRes.asset.version} is live`;
-        pubNode.links = [
-          { label: '/llms.txt', href: urls.llmsTxt || '#' },
-          { label: '/robots.txt', href: urls.robotsTxt || '#' },
-          { label: '/sitemap.xml', href: urls.sitemapXml || '#' },
-          { label: 'Schema JSON-LD', href: urls.schemaJson || '#' },
-        ];
+          ? `已发布边缘托管版本 v${pubRes.asset.version}，请复测公网访问情况`
+          : `Edge version v${pubRes.asset.version} published. Recheck public access.`;
+        pubNode.links = hostedPreviewLinks(pubRes.asset, pubRes.previewUrls);
         pubNode.expanded = true;
         renderOptPipelineNodes((performance.now() - startTs) / 1000);
       }
@@ -3472,29 +3550,12 @@ const diagnosticPreviewSteps = [
         expNode.progressPct = 100;
         expNode.durationMs = 180;
         expNode.summary = isZh
-          ? `已打包 ${wantedAssets.size} 项外部站点配置文件，可点击下方按钮下载部署`
-          : `Packaged ${wantedAssets.size} files ready for deployment`;
+          ? '已生成所选配置。请下载 ZIP 并按 README.txt 说明部署。'
+          : 'Selected files ready. Download the ZIP and follow README.txt.';
         dlBtn?.classList.remove('hidden');
         renderOptPipelineNodes((performance.now() - startTs) / 1000);
       }
 
-      // Step 3: Manual Origin HTML Patch Guide
-      const htmlNode = optNodes.find((n) => n.kind === 'manual_html');
-      if (htmlNode) {
-        htmlNode.status = 'running';
-        htmlNode.progressPct = 50;
-        renderOptPipelineNodes((performance.now() - startTs) / 1000);
-        await sleep(150);
-        htmlNode.status = 'manual';
-        htmlNode.progressPct = 100;
-        htmlNode.durationMs = 150;
-        htmlNode.previewCode = buildOriginHtmlPatch(activeProjectDomain, active, manualIssues);
-        htmlNode.summary = isZh
-          ? `已生成 ${manualIssues.length} 项源站 HTML 修复代码，展开即可一键复制`
-          : `Generated origin HTML patch for ${manualIssues.length} items`;
-        htmlNode.expanded = wantedAssets.size === 0;
-        renderOptPipelineNodes((performance.now() - startTs) / 1000);
-      }
     } catch (err: any) {
       hadError = true;
       const running = optNodes.find((n) => n.status === 'running') || optNodes.find((n) => n.status === 'queued');
@@ -3514,16 +3575,21 @@ const diagnosticPreviewSteps = [
       renderProjectStrip();
       renderWizardStepperStatus();
       renderStep2TasksAndValueCard();
-      if (!hadError) {
+      if (hadError && downloadable?.domain === activeProjectDomain) {
+        dlBtn?.classList.remove('hidden');
+        footerEl?.classList.remove('hidden');
+        if (footerSummary) footerSummary.textContent = isZh
+          ? '发布未完成，仍可下载已生成的文件。' : 'Publication failed. Your generated files are available to download.';
+      } else if (!hadError && revision === projectRevision) {
         if (footerSummary) {
           footerSummary.textContent =
-            proj?.source === 'internal'
+            publish
               ? isZh
-                ? '✓ 所选优化已全部生效！建议立刻去「第 3 步 · 推送收录」通知搜索引擎抓取，或点击复测验收真实提分。'
-                : '✓ Optimization is live on edge! Proceed to Step 3 Push or click Re-Audit to verify score lift.'
+                ? '✓ 处理完成。请查看各项结果，确认部署后复测，或前往第 3 步提交更新。'
+                : '✓ Review the results, then repeat the audit after deployment or submit updates in Step 3.'
               : isZh
-                ? '✓ 所选优化配置包已全部生成！下载上传至源站根目录后，再执行复测或推送收录。'
-                : '✓ Optimization bundle is ready! Upload to your origin root, then Re-Audit or Push.';
+                ? '✓ 请查看生成的文件和部署说明，部署后可复测或提交更新。'
+                : '✓ Review the deployment instructions and repeat the audit after deployment.';
         }
         footerEl?.classList.remove('hidden');
         showToast(isZh ? '一键优化执行完成！' : 'One-click optimization completed!', 'success');
@@ -3561,10 +3627,10 @@ const diagnosticPreviewSteps = [
 
     if (s2) {
       if (hosted) {
-        s2.textContent = isZh ? `已生效 v${hosted.version}` : `Live v${hosted.version}`;
+        s2.textContent = isZh ? `已发布 v${hosted.version}` : `Published v${hosted.version}`;
         s2.className = 'font-mono text-[11px] font-semibold text-success tabular-nums whitespace-nowrap shrink-0';
       } else if (active) {
-        const missingCount = STEP2_TASK_CATALOG.filter((t) => !t.checkSignal(active.signals)).length;
+        const missingCount = getMissingStep2Keys(active).length;
         s2.textContent =
           missingCount > 0
             ? isZh ? `${missingCount} 项待补全` : `${missingCount} to fix`
@@ -3580,10 +3646,10 @@ const diagnosticPreviewSteps = [
 
     if (s3) {
       if (domainPushes.length > 0) {
-        s3.textContent = isZh ? `已推送 ${domainPushes.length} 次` : `${domainPushes.length} sent`;
+        s3.textContent = isZh ? `${domainPushes.length} 条记录` : `${domainPushes.length} records`;
         s3.className = 'font-mono text-[11px] font-semibold text-success tabular-nums whitespace-nowrap shrink-0';
       } else {
-        s3.textContent = isZh ? '推荐加速' : 'Recommended';
+        s3.textContent = isZh ? '暂无记录' : 'No records';
         s3.className = 'font-mono text-[11px] text-primary tabular-nums whitespace-nowrap shrink-0';
       }
     }
@@ -3623,19 +3689,19 @@ const diagnosticPreviewSteps = [
     if (outEl) {
       if (mode === 'deepAudit') {
         outEl.textContent = isZh
-          ? '完整 6 阶段深度探测 + 10 大 AI/搜索平台逐项评分 + 高权重提分诊断清单 + 自动写入历史成长曲线。'
+          ? '6 阶段深度探测 · 10 个平台的技术就绪状态 · 按优先级列出修复建议 · 保存评分历史。'
           : 'Full 6-stage deep probe + 10 AI/search engine readiness breakdown + prioritized fixes + saved to history curve.';
       } else if (mode === 'monitorRefresh') {
         outEl.textContent = isZh
-          ? '花极少积分重新体检，立即把优化后的最新分数写入历史曲线，并用柱状图和雷达图直观对比提分成果。'
-          : 'Low-cost re-audit to plot your post-optimization score on the curve and verify exact dimension lift.';
+          ? '保存本次评分，通过历史曲线和雷达图对比各项技术分的变化。'
+          : 'Save the new score and compare technical changes using the history and radar charts.';
       } else if (mode === 'demoSelfCheck') {
         outEl.textContent = isZh
           ? '体验官方标准示例站的完整 6 项体检报告、5 维对比可视化与一键优化流程，快速了解工具效果。'
           : 'Probe the official demo site to preview a full 6-stage report, score curve, and fix checklist.';
       } else {
         outEl.textContent = isZh
-          ? '6 项真实在线体检 · 查清 ChatGPT/DeepSeek/豆包/百度 等 10 大平台收录阻碍 · 生成提分方案并写入曲线。'
+          ? '6 阶段在线探测 · 10 个平台的技术就绪状态 · 修复清单 · 历史评分曲线。'
           : '6 live checks · 10 AI & search engine readiness matrix · actionable fix checklist · saved to score history curve.';
       }
     }
@@ -3653,37 +3719,27 @@ const diagnosticPreviewSteps = [
 
     const engines = active.engines || [];
     const readyCount = engines.filter((e: any) => e.status === 'ready').length;
-    const unreadyCount = Math.max(0, engines.length - readyCount);
-    const fixableIssues = (active.issues || []).filter((i: any) => i.severity !== 'passed' && i.impactPoints > 0);
-    const sim = simulateRankingLift(
-      active,
-      fixableIssues.map((i: any) => i.id)
-    );
-    const proj = getActiveProject();
+    headEl.textContent = isZh
+      ? `技术检查 ${active.overallScore}/100 分 · ${readyCount}/${engines.length} 个平台技术就绪`
+      : `Audit score: ${active.overallScore}/100 · ${readyCount}/${engines.length} engines technically ready`;
+    subEl.textContent = isZh
+      ? '可在第 2 步查看配置，部署后复测技术分。要核对 AI 回答是否引用官网，请用相同问题进行联网盲测。'
+      : 'Review the settings in Step 2 and repeat the audit after deployment. Run a live blind test with the same questions to check citations of your site.';
+    if (btnLabel) btnLabel.textContent = isZh ? '查看第 2 步优化配置' : 'Review Step 2 Assets';
+  }
 
-    if (fixableIssues.length === 0 || active.overallScore >= 90) {
-      headEl.textContent = isZh
-        ? `体检表现优秀（${active.overallScore} 分）！${readyCount}/${engines.length} 个 AI 与搜索平台已就绪`
-        : `Great health (${active.overallScore}/100)! ${readyCount}/${engines.length} engines ready`;
-      subEl.textContent = isZh
-        ? '你的网站已经非常适合被 AI 引擎和搜索引擎推荐。建议直接前往「第 3 步 · 多选推送加速收录」，主动通知引擎抓取最新内容。'
-        : 'Your site is well-optimized for AI citation. Head to Step 3 to notify search & AI engines immediately.';
-      if (btnLabel) btnLabel.textContent = isZh ? '查看第 2 步优化配置' : 'Review Step 2 Assets';
-    } else {
-      headEl.textContent = isZh
-        ? `当前体检 ${active.overallScore} 分：发现 ${fixableIssues.length} 项可提分问题，还有 ${unreadyCount} 个 AI/搜索平台未完全就绪`
-        : `Score ${active.overallScore}/100: ${fixableIssues.length} fixable issues found (${unreadyCount} engines not fully ready)`;
-      subEl.textContent = isZh
-        ? `按照「第 2 步」一键补齐后，综合分预计可升至 ${sim.projectedScore} 分（+${sim.scoreGain} 分），AI 引用机会预计提升 +${sim.estimatedCitationLiftPct}%。${
-            proj?.source === 'internal' ? '本站为站内解析域名，无需改代码即可一键生效。' : '外部网站支持一键打包全部修复文件。'
-          }`
-        : `Completing Step 2 can raise your score to ${sim.projectedScore} (+${sim.scoreGain} pts) with est. +${sim.estimatedCitationLiftPct}% AI citation lift.`;
-      if (btnLabel) {
-        btnLabel.textContent = isZh
-          ? `去第 2 步一键修复（预计 +${sim.scoreGain} 分）`
-          : `Step 2 · Fix Now (Est. +${sim.scoreGain} pts)`;
-      }
-    }
+  function getAssetTargetDomain() {
+    const input = document.getElementById('asset-domain-input') as HTMLInputElement | null;
+    const domain = input?.value.trim().toLowerCase();
+    return domain && domain === activeProjectDomain ? domain : '';
+  }
+
+  function canPublishAssets(generationCost = 0) {
+    const domain = getAssetTargetDomain();
+    if (!domain || getActiveProject()?.source !== 'internal' || !state.wallet) return false;
+    if (hasActiveHostedAssetForDomain(state.hostedAssets, domain)) return true;
+    const limit = hostingLimitAfterGeneration(state.wallet, generationCost);
+    return limit === -1 || state.wallet.hostedDomainsCount < limit;
   }
 
   function renderStep2TasksAndValueCard() {
@@ -3700,6 +3756,11 @@ const diagnosticPreviewSteps = [
     const active = getActiveAudit();
     const proj = getActiveProject();
     const isInternal = proj?.source === 'internal';
+    const { assetGenerate: genCost, edgePublish: pubCost } = state.geoConfig.actionCosts;
+    const targetMismatch = Boolean(activeProjectDomain && !getAssetTargetDomain());
+    const publish = canPublishAssets(genCost);
+    const publishBtn = document.getElementById('geo-publish-edge-btn') as HTMLButtonElement | null;
+    if (publishBtn) publishBtn.disabled = publishingAssets || !canPublishAssets();
     const hosted = (state.hostedAssets || []).find(
       (h: any) => String(h.domain || '').toLowerCase() === activeProjectDomain && h.isActive
     );
@@ -3709,28 +3770,48 @@ const diagnosticPreviewSteps = [
         hintEl.textContent = isZh
           ? '请先在顶部选择或添加一个网站项目，再勾选下方优化内容。'
           : 'Select or add a website project above before running one-click optimization.';
-      } else if (isInternal) {
+      } else if (targetMismatch) {
+        hintEl.textContent = isZh ? '目标域名与当前项目不一致，请重新选择项目。' : 'Target domain mismatch. Select the project again.';
+      } else if (publish) {
         hintEl.textContent = isZh
-          ? `当前站点 ${activeProjectDomain} 是站内解析域名：勾选下方想要的效果后，系统自动生成并托管到边缘节点，免改源站代码、3 分钟生效${
+          ? `${activeProjectDomain} 为站内解析域名，支持自动生成配置并发布至边缘节点${
               hosted ? `（当前托管版本 v${hosted.version}）` : ''
             }。`
-          : `${activeProjectDomain} is an internal DNS domain: checked fixes publish live to edge hosting automatically without editing your site code.`;
+          : `${activeProjectDomain} supports automatic file generation and publication to edge hosting.`;
+      } else if (isInternal) {
+        hintEl.textContent = isZh
+          ? '当前没有可用托管名额，仅生成所选文件并导出 ZIP，不收取发布积分。'
+          : 'No hosting slot available. Generate and export the selected files as a ZIP without a publication charge.';
       } else {
         hintEl.textContent = isZh
-          ? `当前站点 ${activeProjectDomain} 是外部网站：勾选下方想要的效果后，系统一键生成并打包好全部标准文件，你只需下载放到网站根目录即可。`
-          : `${activeProjectDomain} is an external site: checked fixes generate a complete downloadable bundle ready to upload to your root directory.`;
+          ? `${activeProjectDomain} 为外部网站。导出所选文件后，请按 ZIP 内的 README.txt 部署。`
+          : `Export the selected files for ${activeProjectDomain} and follow README.txt in the ZIP.`;
       }
     }
+
+    const policy = readCrawlerPolicy();
+    const forecast = (keys: GeoAssetKey[]) => active?.scoringVersion === GEO_SCORING_VERSION
+      ? forecastAssets(active, keys, policy)
+      : null;
 
     if (grid) {
       grid.innerHTML = STEP2_TASK_CATALOG.map((task) => {
         const checked = selectedStep2Assets.has(task.key);
-        const alreadyOk = active ? task.checkSignal(active.signals) : false;
-        const statusTag = active
-          ? alreadyOk
-            ? `<span class="font-mono text-[11px] font-semibold text-success">${isZh ? '✓ 当前已具备' : '✓ Present'}</span>`
-            : `<span class="font-mono text-[11px] font-semibold text-warning">${isZh ? `待补全 · 约 +${task.estLift} 分` : `Missing · +${task.estLift} pts`}</span>`
-          : `<span class="font-mono text-[11px] font-semibold text-primary">${isZh ? `推荐补齐 · 约 +${task.estLift} 分` : `Recommended · +${task.estLift} pts`}</span>`;
+        const alreadyOk = active ? task.checkSignal(active.signals, active) : false;
+        const gain = forecast([task.key])?.scoreGain;
+        let statusTag: string;
+        if (gain) {
+          const delta = gain > 0 ? `+${gain}` : String(gain);
+          statusTag = `<span class="font-mono text-[11px] font-semibold ${gain < 0 ? 'text-error' : 'text-success'}">${isZh ? `单独部署约 ${delta} 分` : `On its own: ${delta} pts`}</span>`;
+        } else if (alreadyOk) {
+          statusTag = `<span class="font-mono text-[11px] font-semibold text-success">${isZh ? '✓ 当前已具备' : '✓ Present'}</span>`;
+        } else if (task.key === 'llms') {
+          statusTag = `<span class="font-mono text-[11px] font-semibold text-text-muted">${isZh ? '不计入预计提分' : 'Excluded from score estimates'}</span>`;
+        } else if (active) {
+          statusTag = `<span class="font-mono text-[11px] font-semibold text-warning">${isZh ? '待核对' : 'Review'}</span>`;
+        } else {
+          statusTag = `<span class="font-mono text-[11px] font-semibold text-primary">${isZh ? '待体检' : 'Audit pending'}</span>`;
+        }
 
         return `<label class="rounded-xl border ${
           checked ? 'border-primary bg-primary/[0.04]' : 'border-border bg-background/60 hover:border-primary/40'
@@ -3759,39 +3840,18 @@ const diagnosticPreviewSteps = [
           if (input.checked) selectedStep2Assets.add(key);
           else selectedStep2Assets.delete(key);
           renderStep2TasksAndValueCard();
+          grid.querySelector<HTMLInputElement>(`[data-step2-task="${key}"]`)?.focus({ preventScroll: true });
         });
       });
     }
 
     // Dynamic Cost & Expected Outcomes
-    const costs = state.geoConfig?.actionCosts || {};
-    const genCost = Number(costs.assetGenerate || 3);
-    const pubCost = Number(costs.edgePublish || 4);
     const count = selectedStep2Assets.size;
-    const totalCost =
-      count === 0 ? 0 : state.adminDiagnostic ? 0 : isInternal ? genCost + pubCost : genCost;
+    const totalCost = count === 0 ? 0 : publish ? genCost + pubCost : genCost;
     const balance = state.wallet ? Number(state.wallet.totalPoints || 0) : null;
     const insufficient = state.authenticated && balance !== null && totalCost > 0 && balance < totalCost;
 
-    // Projected lift calculation
-    let estLift = 0;
-    if (active) {
-      const matchingIssueIds = (active.issues || [])
-        .filter((i: any) => i.severity !== 'passed' && i.fixAssetKey && selectedStep2Assets.has(i.fixAssetKey))
-        .map((i: any) => i.id);
-      if (matchingIssueIds.length > 0) {
-        estLift = simulateRankingLift(active, matchingIssueIds).scoreGain;
-      } else {
-        STEP2_TASK_CATALOG.forEach((t) => {
-          if (selectedStep2Assets.has(t.key) && !t.checkSignal(active.signals)) estLift += t.estLift;
-        });
-      }
-    } else {
-      STEP2_TASK_CATALOG.forEach((t) => {
-        if (selectedStep2Assets.has(t.key)) estLift += t.estLift;
-      });
-    }
-    estLift = Math.min(44, estLift);
+    const projection = forecast([...selectedStep2Assets]);
 
     if (costValEl) {
       costValEl.textContent = isZh ? `${totalCost} 积分` : `${totalCost} pts`;
@@ -3799,15 +3859,13 @@ const diagnosticPreviewSteps = [
     if (costBreakEl) {
       if (count === 0) {
         costBreakEl.textContent = isZh ? '请先在上方勾选至少 1 项优化内容' : 'Select at least 1 task above';
-      } else if (state.adminDiagnostic) {
-        costBreakEl.textContent = isZh ? `管理员诊断免扣费 · 已选 ${count} 项` : `Admin zero-cost · ${count} selected`;
       } else {
-        const parts = isInternal
+        const parts = publish
           ? isZh
-            ? `自动生成 (${genCost}) + 一键边缘托管生效 (${pubCost})`
+            ? `自动生成 (${genCost}) + 发布至边缘节点 (${pubCost})`
             : `Generate (${genCost}) + Edge Publish (${pubCost})`
           : isZh
-            ? `全套规范生成与打包 (${genCost})`
+            ? `生成所选文件并打包 (${genCost})`
             : `Generate & Bundle (${genCost})`;
         const balPart = balance !== null ? (isZh ? ` · 剩余 ${balance} 积分` : ` · Bal ${balance}`) : '';
         costBreakEl.textContent = `${parts}${balPart}`;
@@ -3819,28 +3877,26 @@ const diagnosticPreviewSteps = [
 
     if (outList) {
       if (count === 0) {
-        outList.innerHTML = `<div class="text-text-muted">${isZh ? '勾选上方任意项目后，这里会立刻显示预计提分与覆盖收益。' : 'Check items above to preview projected score lift.'}</div>`;
+        outList.innerHTML = `<div class="text-text-muted">${isZh ? '勾选上方任务，查看预计结果。' : 'Select tasks above to preview the results.'}</div>`;
       } else {
-        const curScore = active ? Number(active.overallScore || 0) : null;
-        const projScore = curScore !== null ? Math.min(99, curScore + estLift) : null;
         const bullets = [
-          projScore !== null && estLift > 0
+          projection
             ? isZh
-              ? `• 网站 GEO/SEO 综合分预计提升至 ${projScore} 分（约 +${estLift} 分）`
-              : `• Projected overall score lift to ${projScore}/100 (+${estLift} pts)`
+              ? `• 部署生效后预计技术分 ${projection.currentScore} → ${projection.projectedScore}，就绪平台 ${projection.currentReadyEngines} → ${projection.projectedReadyEngines}`
+              : `• After deployment: estimated score ${projection.currentScore} → ${projection.projectedScore}, ready platforms ${projection.currentReadyEngines} → ${projection.projectedReadyEngines}`
             : isZh
-              ? `• 一次性补全所选 ${count} 项 AI 抓取与搜索引擎收录核心规范`
-              : `• Generates all ${count} selected AI & search compliance files in one run`,
-          isInternal
+              ? `• 生成所选 ${count} 项任务的配置文件`
+              : `• Generate files for the selected tasks (${count})`,
+          publish
             ? isZh
-              ? '• 站内边缘节点自动上线，无需改代码、无需配置服务器，ChatGPT / DeepSeek / 豆包即可读取'
-              : '• Published live to NIUX edge automatically — zero server config needed'
+              ? '• 发布到 NiuX 边缘节点后，请复测公网能否访问这些文件'
+              : '• After publishing to NiuX Edge, recheck public access to the files'
             : isZh
-              ? '• 一键打包生成标准部署包，上传至网站根目录后立刻被各大 AI 引擎识别'
-              : '• Downloads a clean deployment bundle ready for your origin root directory',
+              ? '• 按 ZIP 内的 README.txt 部署；Schema 需要嵌入页面 HTML'
+              : '• Follow README.txt in the ZIP. Schema must be embedded in the page HTML.',
           isZh
-            ? '• 全程可视化节点进度展示，随时可展开复制源码并在第 1 步复测验收提分曲线'
-            : '• Live node-by-node progress with inspectable output and verifiable curve lift',
+            ? '• 可展开查看生成的文件，部署后回到第 1 步复测'
+            : '• Inspect generated files and repeat the audit in Step 1 after deployment',
         ];
         outList.innerHTML = bullets.map((b) => `<div class="leading-relaxed">${escapeHtml(b)}</div>`).join('');
       }
@@ -3850,21 +3906,21 @@ const diagnosticPreviewSteps = [
       ctaLabel.textContent =
         count === 0
           ? isZh ? '请先勾选优化项' : 'Select Tasks First'
-          : isInternal
+          : publish
             ? isZh
-              ? `一键优化并托管生效 (${totalCost} 积分)`
+              ? `生成并发布配置 (${totalCost} 积分)`
               : `Optimize & Publish (${totalCost} pts)`
             : isZh
               ? `一键生成优化配置包 (${totalCost} 积分)`
               : `Generate Fix Bundle (${totalCost} pts)`;
     }
     if (ctaBtn) {
-      ctaBtn.disabled = count === 0 || optRunning;
+      ctaBtn.disabled = count === 0 || optRunning || targetMismatch;
       ctaBtn.classList.toggle('opacity-50', count === 0);
     }
     if (ctaSub) {
-      ctaSub.textContent = isInternal
-        ? isZh ? '站内域名自动托管 · 支持第 3 步立刻推送' : 'Auto-hosted on edge · Ready for Step 3 push'
+      ctaSub.textContent = publish
+        ? isZh ? '边缘发布后请先复测公网访问，再到第 3 步提交更新' : 'Recheck public access after publishing, then submit updates in Step 3'
         : isZh ? '生成后可一键下载或复制代码' : 'Download bundle or inspect code immediately';
     }
   }
@@ -3888,7 +3944,7 @@ const diagnosticPreviewSteps = [
       baiduWrap.classList.toggle('hidden', !selectedPushChannels.has('baidu'));
     }
 
-    const perCost = Number(state.geoConfig?.actionCosts?.pushSubmit || 2);
+    const perCost = Number(state.geoConfig?.actionCosts?.pushSubmit ?? 2);
     const selectedCount = selectedPushChannels.size;
     const totalCost = state.adminDiagnostic ? 0 : selectedCount * perCost;
     const balance = state.wallet ? Number(state.wallet.totalPoints || 0) : null;
@@ -3922,28 +3978,28 @@ const diagnosticPreviewSteps = [
 
     if (outList) {
       if (selectedCount === 0) {
-        outList.innerHTML = `<div class="text-text-muted">${isZh ? '勾选上方推送渠道后，这里会清晰列出覆盖的搜索引擎与预计加速效果。' : 'Select push channels above to preview covered search & AI engines.'}</div>`;
+        outList.innerHTML = `<div class="text-text-muted">${isZh ? '选择渠道以查看将执行的操作。' : 'Select channels to preview the actions.'}</div>`;
       } else {
         const lines: string[] = [];
         if (selectedPushChannels.has('indexnow')) {
           lines.push(
             isZh
-              ? '• 立即通知 Bing、ChatGPT 搜索源、Perplexity 与 Yandex 触发抓取，告别 1~2 周被动等待'
-              : '• Immediately notifies Bing, ChatGPT Search, Perplexity & Yandex to crawl now'
+              ? '• 通过 IndexNow 提交页面更新，是否抓取和收录由各平台决定'
+              : '• Sends URL update notifications to IndexNow participants; crawling and indexing are not guaranteed'
           );
         }
         if (selectedPushChannels.has('sitemap')) {
           lines.push(
             isZh
-              ? '• 自动校验 /sitemap.xml 与 /llms.txt 并向搜索引擎广播全站页面更新信号'
-              : '• Verifies /sitemap.xml & /llms.txt and broadcasts full-site discovery signals'
+              ? '• 检查 /sitemap.xml 及 /robots.txt 中的站点地图声明'
+              : '• Check /sitemap.xml and the Sitemap declaration in /robots.txt'
           );
         }
         if (selectedPushChannels.has('baidu')) {
           lines.push(
             isZh
-              ? '• 通过百度搜索资源平台 API 直连提交，加快国内百度与文心一言生态收录'
-              : '• Direct pass-through to Baidu Webmaster API for faster China indexing'
+              ? '• 向百度搜索资源平台提交所选网址'
+              : '• Submit the selected URLs to Baidu Webmaster'
           );
         }
         outList.innerHTML = lines.map((l) => `<div class="leading-relaxed">${escapeHtml(l)}</div>`).join('');
@@ -3984,7 +4040,7 @@ const diagnosticPreviewSteps = [
     }
 
     const baiduToken = (document.getElementById('push-baidu-token') as HTMLInputElement)?.value?.trim() || '';
-    if (orderedChannels.includes('baidu') && !baiduToken) {
+    if (orderedChannels.includes('baidu') && baiduToken.length < 6) {
       const tokenInp = document.getElementById('push-baidu-token') as HTMLInputElement | null;
       tokenInp?.focus();
       showToast(
@@ -4010,6 +4066,15 @@ const diagnosticPreviewSteps = [
     }
     const indexNowKey = (document.getElementById('push-indexnow-key') as HTMLInputElement)?.value?.trim() || '';
 
+    if (orderedChannels.includes('indexnow') && !/^[a-zA-Z0-9-]{8,128}$/.test(indexNowKey)) {
+      const input = document.getElementById('push-indexnow-key') as HTMLInputElement | null;
+      const details = input?.closest('details');
+      if (details) details.open = true;
+      input?.focus();
+      showToast(isZh ? '请填写当前域名已部署的 IndexNow 密钥，或取消该渠道。' : 'Enter the key deployed on this site or deselect IndexNow.', 'warning');
+      return;
+    }
+    const pushDomain = activeProjectDomain;
     const nodes = orderedChannels.map((ch) => ({
       channel: ch,
       status: 'queued' as 'queued' | 'running' | 'success' | 'warning' | 'failed',
@@ -4032,7 +4097,6 @@ const diagnosticPreviewSteps = [
       if (!nodesList) return;
       nodesList.innerHTML = nodes
         .map((n, idx) => {
-          const meta = PUSH_CHANNEL_META[n.channel];
           const icon =
             n.status === 'success'
               ? '<span class="material-symbols-outlined text-[18px] text-success" aria-hidden="true">check_circle</span>'
@@ -4045,13 +4109,13 @@ const diagnosticPreviewSteps = [
                     : '<span class="material-symbols-outlined text-[18px] text-text-muted/50" aria-hidden="true">radio_button_unchecked</span>';
           const badge =
             n.status === 'success'
-              ? isZh ? '已送达' : 'Delivered'
+              ? isZh ? '已完成' : 'Completed'
               : n.status === 'warning'
-                ? isZh ? '已提交(需校验)' : 'Accepted'
+                ? isZh ? '待核对' : 'Needs review'
                 : n.status === 'failed'
                   ? isZh ? '未成功' : 'Failed'
                   : n.status === 'running'
-                    ? isZh ? '发送中...' : 'Sending...'
+                    ? isZh ? '执行中...' : 'Running...'
                     : isZh ? '排队中' : 'Queued';
           const badgeCls =
             n.status === 'success'
@@ -4074,7 +4138,7 @@ const diagnosticPreviewSteps = [
               ${icon}
               <span class="font-mono text-[11px] text-text-muted tabular-nums">0${idx + 1}</span>
               <div class="min-w-0 flex-1">
-                <div class="font-semibold text-text-main truncate">${escapeHtml(isZh ? meta.zhName : meta.enName)}</div>
+                <div class="font-semibold text-text-main truncate">${escapeHtml(formatChannelName(n.channel))}</div>
                 <div class="text-[11px] text-text-muted truncate">${escapeHtml(n.summary)}</div>
               </div>
             </div>
@@ -4101,15 +4165,15 @@ const diagnosticPreviewSteps = [
       for (let i = 0; i < nodes.length; i++) {
         const node = nodes[i];
         node.status = 'running';
-        node.summary = isZh
-          ? `正在向 ${PUSH_CHANNEL_META[node.channel].zhEngines} 提交 ${urls.length} 个页面...`
-          : `Submitting ${urls.length} URLs...`;
+        node.summary = node.channel === 'sitemap'
+          ? isZh ? '正在检查站点地图和抓取规则…' : 'Checking the sitemap and crawl rules…'
+          : isZh ? `正在提交 ${urls.length} 个网址…` : `Submitting ${urls.length} URLs…`;
         renderNodes();
 
         try {
           const payload: any = {
             channel: node.channel,
-            domain: activeProjectDomain,
+            domain: pushDomain,
             urls,
           };
           if (node.channel === 'indexnow' && indexNowKey) payload.indexNowKey = indexNowKey;
@@ -4124,15 +4188,15 @@ const diagnosticPreviewSteps = [
             updateWalletUi();
           }
           const log = res.log || {};
-          node.httpStatus = Number(log.httpStatus || 200);
+          node.httpStatus = Number(log.httpStatus || 0);
           node.latencyMs = Number(log.latencyMs || 0);
-          if (log.status === 'failed') {
-            node.status = 'warning';
-            node.summary = log.responseSnippet || (isZh ? '引擎返回校验提示，请查看下方历史回执' : 'Returned verification notice');
+          if (log.status !== 'delivered') {
+            node.status = log.status === 'failed' ? 'failed' : 'warning';
+            node.summary = log.responseSnippet || (isZh ? '请核对下方回执' : 'Review the response below');
           } else {
             node.status = 'success';
             successCount += 1;
-            node.summary = log.responseSnippet || (isZh ? `已成功送达 ${urls.length} 条链接` : `Delivered ${urls.length} URLs`);
+            node.summary = log.responseSnippet || (isZh ? '操作已完成' : 'Action complete');
           }
         } catch (err: any) {
           node.status = 'failed';
@@ -4151,15 +4215,15 @@ const diagnosticPreviewSteps = [
       if (successCount === nodes.length) {
         showToast(
           isZh
-            ? `已成功完成 ${successCount} 个渠道批量推送，回执已记入历史记录！`
-            : `All ${successCount} push channels delivered!`,
+            ? `已完成 ${successCount} 项操作，结果已记入历史记录。`
+            : `All ${successCount} actions completed. See history for results.`,
           'success'
         );
       } else if (successCount > 0) {
         showToast(
           isZh
-            ? `批量推送完成：${successCount}/${nodes.length} 个渠道送达，其余渠道可查看回执说明。`
-            : `Batch push finished: ${successCount}/${nodes.length} succeeded.`,
+            ? `已完成 ${successCount}/${nodes.length} 项操作，请核对其余回执。`
+            : `${successCount}/${nodes.length} actions succeeded. Review the remaining results.`,
           'info'
         );
       } else {
@@ -4172,27 +4236,55 @@ const diagnosticPreviewSteps = [
     }
   }
 
+  const previewFiles = [
+    ['llmsTxt', 'llmsTxt', 'llms.txt'],
+    ['llmsFullTxt', 'llmsFullTxt', 'llms-full.txt'],
+    ['robotsTxt', 'robotsTxt', 'robots.txt'],
+    ['sitemapXml', 'sitemapXml', 'sitemap.xml'],
+    ['schemaJsonLd', 'schemaJson', 'schema.json'],
+    ['indexNowKey', 'indexNowKeyFile', 'IndexNow'],
+  ] as const;
+
+  function hostedPreviewLinks(
+    asset: GeoHostedAsset,
+    urls?: Partial<Record<typeof previewFiles[number][1], string>>,
+  ) {
+    if (!asset.isActive) return [];
+    return previewFiles.flatMap(([field, urlKey, label]) => {
+      const content = asset[field]?.trim();
+      if (!content || (field === 'indexNowKey' && content.length < 8)) return [];
+      const file = field === 'indexNowKey' ? `${encodeURIComponent(content)}.txt` : label;
+      const href = urls?.[urlKey]?.trim() || `/edge-assets/${encodeURIComponent(asset.domain)}/${file}`;
+      return [{ label, href }];
+    });
+  }
+
   function renderAssetEditor() {
     const editor = document.getElementById('asset-code-editor') as HTMLTextAreaElement | null;
     if (editor && assetBundle) {
       if (activeAssetFile === 'llms') editor.value = assetBundle.llmsTxt || '';
+      else if (activeAssetFile === 'llmsFull') editor.value = assetBundle.llmsFullTxt || '';
       else if (activeAssetFile === 'robots') editor.value = assetBundle.robotsTxt || '';
       else if (activeAssetFile === 'schema') editor.value = assetBundle.schemaJsonLd || '';
       else editor.value = assetBundle.sitemapXml || '';
     }
+    if (editor && !assetBundle) editor.value = '';
+    renderHostedStatus();
+  }
+
+  function renderHostedStatus() {
     const statusBar = document.getElementById('asset-hosted-status-bar');
-    const domInput = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim().toLowerCase() || '';
-    const hosted = (state.hostedAssets || []).find((h: any) => h.domain.toLowerCase() === domInput);
+    const domain = getAssetTargetDomain();
+    const hosted = state.hostedAssets?.find((h: GeoHostedAsset) => h.isActive && h.domain.toLowerCase() === domain);
     if (statusBar) {
-      if (hosted && hosted.isActive) {
-        statusBar.innerHTML = `<span class="text-success font-semibold">${isZh ? `站内边缘托管生效中 (v${hosted.version})` : `Live Edge Hosted (v${hosted.version})`}</span>
-          <div class="flex flex-wrap gap-2 font-mono text-[11px]">
-            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/llms.txt">llms.txt ↗</a>
-            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/robots.txt">robots.txt ↗</a>
-            <a class="text-primary hover:underline" target="_blank" rel="noopener" href="/edge-assets/${encodeURIComponent(hosted.domain)}/sitemap.xml">sitemap.xml ↗</a>
-          </div>`;
+      if (hosted) {
+        const links = hostedPreviewLinks(hosted).map(({ label, href }) =>
+          `<a class="text-primary hover:underline" target="_blank" rel="noopener" href="${escapeHtml(href)}">${label} ↗</a>`
+        );
+        statusBar.innerHTML = `<span class="text-success font-semibold">${isZh ? `已发布至边缘托管 (v${hosted.version})` : `Published to edge hosting (v${hosted.version})`}</span>
+          <div class="flex flex-wrap gap-2 font-mono text-[11px]">${links.join('')}</div>`;
       } else {
-        statusBar.innerHTML = `<span>${isZh ? '当前为草稿预览：站内解析域名可 1 键发布至边缘节点，外部网站可直接复制/下载部署。' : 'Draft preview: internal domains deploy to edge in 1 click; external sites can copy/download.'}</span>`;
+        statusBar.textContent = isZh ? '草稿预览，可复制或下载。' : 'Draft preview. Copy or download the file.';
       }
     }
   }
@@ -4219,23 +4311,25 @@ const diagnosticPreviewSteps = [
         ? `<div class="p-6 text-center text-xs text-text-muted">${isZh ? '还没有推送记录：在上方勾选推荐渠道并点一下「一键批量推送」，即可在这里查看每次推送回执。' : 'No push records yet. Select channels above and run your first batch push.'}</div>`
         : displayLogs
             .map((l: any) => {
-              const ok = l.status !== 'failed';
+              const ok = l.status === 'delivered';
               const statusText = ok
-                ? isZh ? '✓ 引擎已接收' : '✓ Accepted'
-                : isZh ? '▲ 返回提示' : '▲ Notice';
+                ? isZh ? '✓ 已完成' : '✓ Completed'
+                : l.status === 'failed'
+                  ? isZh ? '✕ 失败' : '✕ Failed'
+                  : isZh ? '▲ 待核对' : '▲ Needs review';
               return `<div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 text-xs">
                 <div class="space-y-1 min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-semibold text-primary">${escapeHtml(formatChannelName(l.channel))}</span>
                     <span class="text-text-muted" aria-hidden="true">·</span>
                     <span class="font-mono text-text-main">${escapeHtml(l.domain)}</span>
-                    <span class="text-text-muted tabular-nums">${isZh ? `提交 ${l.urlsCount} 条网址` : `${l.urlsCount} URLs`}</span>
+                    ${l.channel === 'sitemap' ? '' : `<span class="text-text-muted tabular-nums">${isZh ? `${l.urlsCount} 条网址` : `${l.urlsCount} URLs`}</span>`}
                     <span class="text-text-muted font-mono text-[11px] tabular-nums">${escapeHtml(formatDateTime(l.createdAt))}</span>
                   </div>
-                  <p class="text-[11px] text-text-muted leading-relaxed">${escapeHtml(l.responseSnippet || (ok ? (isZh ? '已成功提交至目标引擎队列' : 'Submitted successfully') : ''))}</p>
+                  <p class="text-[11px] text-text-muted leading-relaxed">${escapeHtml(l.responseSnippet || '')}</p>
                 </div>
                 <div class="sm:text-right shrink-0 font-mono text-[11px] tabular-nums flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5">
-                  <div class="${ok ? 'text-success' : 'text-warning'} font-semibold">${statusText} (HTTP ${l.httpStatus})</div>
+                  <div class="${ok ? 'text-success' : 'text-warning'} font-semibold">${statusText}${l.httpStatus > 0 ? ` (HTTP ${l.httpStatus})` : ''}</div>
                   <div class="text-text-muted">${l.latencyMs}ms</div>
                 </div>
               </div>`;
@@ -4247,7 +4341,11 @@ const diagnosticPreviewSteps = [
     renderProjectToolbarAndStates();
     renderWizardStepperStatus();
     renderAuditValueCard();
-    if (!getActiveAudit() || isScanning) return;
+    const activeForSubcomponents = isScanning ? null : getActiveAudit();
+    const subcomponentState = { domain: activeProjectDomain, audit: activeForSubcomponents };
+    (window as any).__NIUX_GEO_ACTIVE_STATE__ = subcomponentState;
+    window.dispatchEvent(new CustomEvent('niux:geo-active-audit', { detail: subcomponentState }));
+    if (!activeForSubcomponents) return;
     renderStep1GuidanceBanner();
     renderHistoryCurveAndRuns();
     renderScoreRadarAndDimensionDiffs();
@@ -4278,7 +4376,7 @@ const diagnosticPreviewSteps = [
       const badge = b.querySelector('[data-step-num]');
       if (badge) {
         badge.className = sel
-          ? 'mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums bg-primary text-white'
+          ? 'mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums bg-primary text-primary-foreground'
           : 'mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums border border-border bg-surface text-text-muted';
       }
     });
@@ -4296,10 +4394,11 @@ const diagnosticPreviewSteps = [
     }
   }
 
-  function switchAssetFile(fileKey: 'llms' | 'robots' | 'schema' | 'sitemap') {
+  function switchAssetFile(fileKey: GeoAssetKey | 'llmsFull') {
     const editor = document.getElementById('asset-code-editor') as HTMLTextAreaElement | null;
     if (editor && assetBundle) {
       if (activeAssetFile === 'llms') assetBundle.llmsTxt = editor.value;
+      else if (activeAssetFile === 'llmsFull') assetBundle.llmsFullTxt = editor.value;
       else if (activeAssetFile === 'robots') assetBundle.robotsTxt = editor.value;
       else if (activeAssetFile === 'schema') assetBundle.schemaJsonLd = editor.value;
       else assetBundle.sitemapXml = editor.value;
@@ -4361,6 +4460,7 @@ const diagnosticPreviewSteps = [
     }
 
     hideInlineAlert('geo-global-error');
+    const revision = projectRevision;
     const previousActiveId = getActiveAudit()?.id || null;
 
     // Enter Scanning Visual Pipeline Mode
@@ -4411,7 +4511,7 @@ const diagnosticPreviewSteps = [
       });
       window.clearInterval(progressTimer);
 
-      // Hydrate real 6-stage results onto scanning pipeline briefly so user sees 100% completion
+      // Display the stages reported by the audit.
       const realStages = res.audit?.stages || [];
       for (let i = 0; i < SCAN_STAGES.length; i++) {
         const rs = realStages[i];
@@ -4430,19 +4530,22 @@ const diagnosticPreviewSteps = [
       updateWalletUi();
 
       const nextDomain = String(res.audit.domain || '').toLowerCase();
+      await refreshOverview();
+      // Keep the returned stage results visible briefly before showing the report.
+      await new Promise((r) => setTimeout(r, 320));
+
+      if (revision !== projectRevision) return;
+      const previousDomain = activeProjectDomain;
+      isScanning = false;
       activeProjectDomain = nextDomain;
+      syncProjectUrl(nextDomain);
       activeAuditId = res.audit.id;
-      if (previousActiveId && previousActiveId !== res.audit.id && res.audit.domain.toLowerCase() === activeProjectDomain) {
+      if (previousActiveId && previousActiveId !== res.audit.id && nextDomain === previousDomain) {
         compareBaselineAuditId = previousActiveId;
       } else {
         compareBaselineAuditId = null;
       }
 
-      await refreshOverview();
-      // Brief pause so user clearly sees 6/6 100% green before report canvas reveals
-      await new Promise((r) => setTimeout(r, 320));
-
-      isScanning = false;
       syncAuxiliaryInputs(nextDomain);
       initAssetBundle(nextDomain);
       syncSelectedIssuesToActiveAudit();
@@ -4455,8 +4558,8 @@ const diagnosticPreviewSteps = [
       const msg =
         mode === 'monitorRefresh' && delta > 0
           ? isZh
-            ? `复测验收完成！${res.audit.domain} 得分 ${res.audit.overallScore}（较优化前 +${delta} 分，已写入曲线）`
-            : `Verified! ${res.audit.domain} scored ${res.audit.overallScore} (+${delta} vs baseline)`
+            ? `复测完成：${res.audit.domain} 技术评分 ${res.audit.overallScore}（较基准 +${delta} 分，已写入曲线）`
+            : `Recheck complete: ${res.audit.domain} scored ${res.audit.overallScore} on the technical audit (+${delta} vs baseline)`
           : isZh
             ? `探测完成：${res.audit.domain} 得分 ${res.audit.overallScore}/100，已写入历史记录`
             : `Audit complete: ${res.audit.domain} scored ${res.audit.overallScore}/100`;
@@ -4472,6 +4575,7 @@ const diagnosticPreviewSteps = [
       }
     } finally {
       setButtonLoading(btn || null, false);
+      renderProjectToolbarAndStates();
     }
   }
 
@@ -4602,7 +4706,7 @@ const diagnosticPreviewSteps = [
     if (!active) return;
     selectedSimIds = new Set(
       (active.issues || [])
-        .filter((i: any) => i.severity !== 'passed' && i.impactPoints > 0 && predicate(i))
+        .filter((i: any) => forecastAsset(active, i) && predicate(i))
         .map((i: any) => i.id)
     );
     renderLiftSimulatorAndSync();
@@ -4613,20 +4717,26 @@ const diagnosticPreviewSteps = [
   document.getElementById('geo-select-critical')?.addEventListener('click', () => applyQuickSelection((i) => i.severity === 'critical'));
   document.getElementById('geo-select-geo')?.addEventListener('click', () => applyQuickSelection((i) => i.category === 'geo'));
   document.getElementById('geo-select-none')?.addEventListener('click', () => applyQuickSelection(() => false));
+  document.getElementById('geo-sim-open-visibility')?.addEventListener('click', () => {
+    document.getElementById('geo-visibility-check-panel')?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'start',
+    });
+  });
 
   // Step 2 quick-select & One-Click Optimize CTA
+  document.querySelectorAll('[data-crawler-bot]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      renderLiftSimulatorAndSync();
+      renderStep2TasksAndValueCard();
+    });
+  });
   document.getElementById('geo-step2-select-recommended')?.addEventListener('click', () => {
     selectedStep2Assets = new Set(['llms', 'robots', 'schema', 'sitemap']);
     renderStep2TasksAndValueCard();
   });
   document.getElementById('geo-step2-select-missing')?.addEventListener('click', () => {
-    const active = getActiveAudit();
-    if (!active) {
-      selectedStep2Assets = new Set(['llms', 'robots', 'schema', 'sitemap']);
-    } else {
-      const missing = STEP2_TASK_CATALOG.filter((t) => !t.checkSignal(active.signals)).map((t) => t.key);
-      selectedStep2Assets = new Set(missing);
-    }
+    selectedStep2Assets = new Set(getMissingStep2Keys(getActiveAudit()));
     renderStep2TasksAndValueCard();
   });
   document.getElementById('geo-step2-select-clear')?.addEventListener('click', () => {
@@ -4642,6 +4752,7 @@ const diagnosticPreviewSteps = [
     void runBatchOptimizationPipeline(false);
   });
   document.getElementById('geo-batch-to-assets-btn')?.addEventListener('click', () => {
+    selectedStep2Assets = selectedForecastAssets();
     switchTab('assets');
   });
   document.getElementById('geo-opt-close-btn')?.addEventListener('click', () => {
@@ -4655,25 +4766,32 @@ const diagnosticPreviewSteps = [
     const proj = getActiveProject();
     void triggerAudit(proj?.targetUrl || activeProjectDomain, 'monitorRefresh', e.currentTarget as HTMLButtonElement);
   });
-  document.getElementById('geo-opt-download-bundle-btn')?.addEventListener('click', () => {
-    if (!assetBundle) return;
-    const sections = [
-      `# NIUX GEO/SEO Optimization Bundle for ${activeProjectDomain}`,
-      `\n==================== /llms.txt ====================\n${assetBundle.llmsTxt || ''}`,
-      `\n==================== /robots.txt ====================\n${assetBundle.robotsTxt || ''}`,
-      `\n==================== Schema JSON-LD ====================\n${assetBundle.schemaJsonLd || ''}`,
-      `\n==================== /sitemap.xml ====================\n${assetBundle.sitemapXml || ''}`,
-    ].join('\n');
-    const blob = new Blob([sections], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${activeProjectDomain || 'site'}-geo-bundle.txt`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 500);
-    showToast(isZh ? '已下载合并优化配置包' : 'Downloaded optimization bundle', 'success');
+  document.getElementById('geo-opt-download-bundle-btn')?.addEventListener('click', async () => {
+    if (!downloadable || downloadable.domain !== activeProjectDomain) return;
+    const { domain, keys, bundle } = downloadable;
+    try {
+      const { exportGeoZip } = await import('../../lib/geo/export');
+      const blob = new Blob([exportGeoZip(bundle, keys, isZh)], { type: 'application/zip' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${domain}-geo-bundle.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 500);
+    } catch (err) {
+      console.error('GEO export failed', err);
+      showToast(isZh ? '导出失败，请重试。' : 'Export failed. Please retry.', 'error');
+    }
   });
 
   // Asset studio listeners
+  const assetDomainInput = document.getElementById('asset-domain-input');
+  function refreshAssetTarget() {
+    renderStep2TasksAndValueCard();
+    renderHostedStatus();
+  }
+  assetDomainInput?.addEventListener('input', refreshAssetTarget);
+  assetDomainInput?.addEventListener('change', refreshAssetTarget);
+
   document.querySelectorAll('[data-asset-file]').forEach((b) => {
     b.addEventListener('click', () => switchAssetFile((b.getAttribute('data-asset-file') || 'llms') as any));
   });
@@ -4684,7 +4802,10 @@ const diagnosticPreviewSteps = [
       return;
     }
     const btn = e.currentTarget as HTMLButtonElement;
-    const domain = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim() || '';
+    if (!activeProjectDomain) return openAddProjectModal();
+    const domain = getAssetTargetDomain();
+    if (!domain) return;
+    const revision = projectRevision;
     const siteTitle = (document.getElementById('asset-title-input') as HTMLInputElement)?.value?.trim() || '';
     const description = (document.getElementById('asset-desc-input') as HTMLTextAreaElement)?.value?.trim() || '';
     setButtonLoading(btn, true, isZh ? '生成中...' : 'Generating...');
@@ -4700,9 +4821,10 @@ const diagnosticPreviewSteps = [
           language: state.lang,
         }),
       });
-      assetBundle = res.bundle;
       state.wallet = res.wallet;
       updateWalletUi();
+      if (revision !== projectRevision) return;
+      assetBundle = res.bundle;
       renderAssetEditor();
       showToast(isZh ? '已生成全套 4 项 GEO/SEO 优化资产！' : 'Generated full GEO/SEO asset bundle!', 'success');
     } catch (err: any) {
@@ -4717,33 +4839,38 @@ const diagnosticPreviewSteps = [
       openAuthDialog();
       return;
     }
+    const domain = getAssetTargetDomain();
+    if (publishingAssets || !assetBundle || !domain || !canPublishAssets()) return;
     switchAssetFile(activeAssetFile);
     const btn = e.currentTarget as HTMLButtonElement;
-    const domain = (document.getElementById('asset-domain-input') as HTMLInputElement)?.value?.trim() || '';
+    const revision = projectRevision;
+    publishingAssets = true;
     const siteTitle = (document.getElementById('asset-title-input') as HTMLInputElement)?.value?.trim() || '';
     const description = (document.getElementById('asset-desc-input') as HTMLTextAreaElement)?.value?.trim() || '';
     setButtonLoading(btn, true, isZh ? '边缘部署中...' : 'Publishing...');
     try {
-      const res = await apiFetch('/api/geo/assets', {
-        method: 'POST',
-        body: JSON.stringify({
-          action: 'publish',
-          domain,
-          siteTitle,
-          description,
-          crawlerPolicy: readCrawlerPolicy(),
-          bundle: assetBundle,
-          language: state.lang,
-        }),
+      const res = await publishAssets({
+        action: 'publish',
+        domain,
+        siteTitle,
+        description,
+        crawlerPolicy: readCrawlerPolicy(),
+        bundle: assetBundle,
+        language: state.lang,
       });
       state.wallet = res.wallet;
-      await refreshOverview();
+      await refreshPublishedAsset(res.asset);
+      if (revision !== projectRevision) return;
+      draftVersion = res.asset.version;
+      assetBundle = { ...res.asset };
       renderAllForActiveProject();
-      showToast(isZh ? `站内边缘托管 v${res.asset.version} 已生效！` : `Edge hosting v${res.asset.version} is live!`, 'success');
+      showToast(isZh ? `已发布边缘托管版本 v${res.asset.version}` : `Edge hosting v${res.asset.version} published`, 'success');
     } catch (err: any) {
       showToast(err?.message || '发布失败', 'error');
     } finally {
+      publishingAssets = false;
       setButtonLoading(btn, false);
+      btn.disabled = !canPublishAssets();
     }
   });
 
@@ -4761,6 +4888,7 @@ const diagnosticPreviewSteps = [
     const val = (document.getElementById('asset-code-editor') as HTMLTextAreaElement)?.value || '';
     const fileMap = {
       llms: 'llms.txt',
+      llmsFull: 'llms-full.txt',
       robots: 'robots.txt',
       schema: 'schema-json-ld.json',
       sitemap: 'sitemap.xml',
@@ -4866,6 +4994,14 @@ const diagnosticPreviewSteps = [
         setButtonLoading(btn as HTMLButtonElement, false);
       }
     });
+  });
+
+  window.addEventListener('niux:geo-wallet-updated', (e: Event) => {
+    const custom = e as CustomEvent<{ wallet?: any }>;
+    if (custom.detail?.wallet) {
+      state.wallet = custom.detail.wallet;
+      updateWalletUi();
+    }
   });
 
   // Initial client hydration

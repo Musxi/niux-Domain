@@ -71,6 +71,8 @@ interface CloudflareEnv {
   SESSION_SECRET?: string;
   CRON_SECRET?: string;
   SITE_URL?: string;
+  // 用户自有的 GitHub token，用于开源项目库每日增量采集。
+  GITHUB_TOKEN?: string;
 }
 
 declare namespace App {

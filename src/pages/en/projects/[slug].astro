@@ -1,0 +1,30 @@
+---
+import TerminalLayout from '../../../layouts/TerminalLayout.astro';
+import ProjectDetailView from '../../../components/terminal/ProjectDetailView.astro';
+import { ServerStore } from '../../../lib/server/store';
+import { getOssHomeData, getOssProject } from '../../../lib/server/ossStore';
+
+const lang = 'en';
+const { slug } = Astro.params;
+const [config, oss, project] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
+  getOssProject(Astro.locals.env, slug || ''),
+]);
+if (!project) return Astro.redirect('/en');
+const relatedNews = oss.news.filter((n) => n.relatedSlug === project.slug);
+const sourceNote = `Data snapshot · ${project.snapshotDate}${project.source === 'seed' ? ' · seed snapshot' : ''}`;
+---
+
+<TerminalLayout
+  title={`${project.name}: ${project.desc}`}
+  description={project.lead}
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  activeNav="home"
+  sourceNote={sourceNote}
+  ogType="article"
+>
+  <ProjectDetailView project={project} relatedNews={relatedNews} lang={lang} />
+</TerminalLayout>

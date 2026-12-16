@@ -1,0 +1,143 @@
+---
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import Button from '../../components/ui/Button.astro';
+import { ServerStore } from '../../lib/server/store';
+
+const { user, env } = Astro.locals;
+if (user?.role !== 'admin') Astro.response.status = user ? 403 : 401;
+const config = await ServerStore.getConfig(env);
+
+const queues = [
+  { status: 'all', count: 'total', label: '全部投递', icon: 'apps' },
+  { status: 'pending', count: 'pending', label: '新闻待处理', icon: 'schedule' },
+  { status: 'ignored', count: 'ignored', label: '新闻已忽略', icon: 'visibility_off' },
+];
+const breakdown = [
+  { count: 'withdrawn', label: '已撤回' },
+  { count: 'geoCandidates', label: 'GEO 候选' },
+  { count: 'geoApproved', label: 'GEO 已批准' },
+];
+const acknowledgements = [
+  { key: 'pending', label: '待发送' },
+  { key: 'sending', label: '发送中' },
+  { key: 'failed', label: '发送失败' },
+  { key: 'dead', label: '需人工重试' },
+  { key: 'sent', label: '已发送' },
+];
+---
+
+<AdminLayout title="开源情报" activeNav="intelligence" config={config} user={user}>
+  <div id="intelligence-overview" class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 sm:pb-0">
+      <nav aria-label="开源情报" class="flex gap-4 text-sm font-medium sm:gap-6">
+        <a href="/admin/intelligence" aria-current="page" class="border-b-2 border-primary py-3 text-primary">情报总览</a>
+        <a href="/admin/intelligence/inbox" class="py-3 text-text-muted hover:text-text-main">Feed 收件箱</a>
+      </nav>
+      <div class="flex flex-wrap gap-2">
+        <Button id="refresh-overview" data-refresh variant="secondary" size="sm" icon="refresh" title="刷新本地统计和投递预览" disabled>刷新</Button>
+        <Button id="sync-feed" size="sm" icon="sync" disabled>同步 Feed</Button>
+        <Button id="reset-feed-cursor" data-reset-cursor variant="secondary" size="sm" class="[&[hidden]]:hidden" hidden disabled>重置游标并同步</Button>
+      </div>
+    </div>
+    <p data-sync-result role="status" aria-atomic="true" hidden class="rounded-lg border border-border bg-surface px-4 py-3 text-sm tabular-nums [overflow-wrap:anywhere]"></p>
+
+    <section aria-labelledby="queue-heading" data-overview>
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="queue-heading" class="text-base font-semibold">收件箱概况</h2>
+        <span data-overview-message role="status" class="text-xs text-text-muted">接口尚未连接</span>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-3">
+        {queues.map(({ status, count, label, icon }) => (
+          <a
+            href={`/admin/intelligence/inbox?status=${status}`}
+            class="group flex items-center gap-3 rounded-xl border border-border bg-surface p-4 hover:border-primary/60 focus-visible:outline-primary sm:block sm:p-5"
+          >
+            <div class="flex items-center gap-2 text-sm font-medium">
+              <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">{icon}</span>
+              {label}
+              <span class="material-symbols-outlined ml-auto hidden text-[16px] text-text-muted group-hover:text-primary sm:block" aria-hidden="true">arrow_forward</span>
+            </div>
+            <div class="ml-auto flex flex-wrap items-baseline justify-end gap-x-3 gap-y-1 sm:mt-4 sm:justify-start">
+              <span data-count={count} class="font-mono text-xl font-semibold tabular-nums sm:text-3xl">—</span>
+              <span class="text-xs text-text-muted">条</span>
+            </div>
+          </a>
+        ))}
+      </div>
+      <dl class="mt-3 grid grid-cols-3 divide-x divide-border rounded-xl border border-border bg-surface py-3">
+        {breakdown.map(({ count, label }) => (
+          <div class="flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1 px-2">
+            <dt class="text-xs text-text-muted">{label}</dt>
+            <dd data-count={count} class="font-mono text-sm font-semibold tabular-nums">—</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+
+    <section aria-labelledby="sync-heading" class="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5">
+      <div class="flex flex-wrap items-center gap-3">
+        <h2 id="sync-heading" class="text-sm font-semibold">Feed 同步</h2>
+        <span data-sync-status role="status" class="rounded-md bg-background px-2 py-1 text-xs font-medium">—</span>
+        <span class="ml-auto text-xs text-text-muted">北京时间</span>
+      </div>
+      <dl class="grid gap-3 text-sm tabular-nums sm:grid-cols-3">
+        <div class="flex justify-between gap-2 sm:block">
+          <dt class="text-text-muted">最近尝试</dt>
+          <dd data-last-attempt class="sm:mt-1">—</dd>
+        </div>
+        <div class="flex justify-between gap-2 sm:block">
+          <dt class="text-text-muted">最近成功</dt>
+          <dd data-last-success class="sm:mt-1">—</dd>
+        </div>
+        <div class="flex justify-between gap-2 sm:block">
+          <dt class="text-text-muted">同步游标</dt>
+          <dd data-sync-cursor class="sm:mt-1">—</dd>
+        </div>
+        <div class="flex justify-between gap-2 sm:block">
+          <dt class="text-text-muted">上次同步进度</dt>
+          <dd data-sync-backlog class="sm:mt-1">—</dd>
+        </div>
+        <div class="flex justify-between gap-2 sm:block sm:col-span-2">
+          <dt class="shrink-0 text-text-muted">状态说明</dt>
+          <dd data-sync-reason class="sm:mt-1 [overflow-wrap:anywhere]">—</dd>
+        </div>
+      </dl>
+      <p data-sync-error hidden class="text-sm text-error [overflow-wrap:anywhere]"></p>
+      <p class="text-xs leading-5 text-text-muted">手动同步默认处理最多 4 页，每页最多 10 条变更。维护任务最多连续调用 10 次，达到上限仍有积压会报警。游标过期时可保留历史并重置后重拉。</p>
+    </section>
+
+    <section aria-labelledby="ack-heading" class="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="ack-heading" class="text-sm font-semibold">Feed 回执（ACK）</h2>
+        <Button id="retry-acks" variant="secondary" size="sm" icon="refresh" disabled>重试失败回执</Button>
+      </div>
+      <dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        {acknowledgements.map(({ key, label }) => (
+          <div class="flex justify-between gap-2 sm:block">
+            <dt class="text-text-muted">{label}</dt>
+            <dd data-ack={key} class="font-mono font-semibold tabular-nums sm:mt-1">—</dd>
+          </div>
+        ))}
+      </dl>
+      <p data-ack-hint class="text-xs leading-5 text-text-muted">失败或需人工处理的回执可手动重新排队；已发送的回执不会重复发送。</p>
+      <p data-ack-result hidden role="status" aria-atomic="true" class="rounded-lg border border-border bg-background px-3 py-2 text-sm tabular-nums [overflow-wrap:anywhere]"></p>
+    </section>
+
+    <section class="overflow-hidden rounded-xl border border-border bg-surface" aria-labelledby="preview-heading">
+      <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
+        <h2 id="preview-heading" class="text-sm font-semibold">投递预览</h2>
+        <a href="/admin/intelligence/inbox" class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+          打开收件箱 <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span>
+        </a>
+      </div>
+      <p data-message role="status" class="px-5 py-12 text-center text-sm text-text-muted">接口尚未连接</p>
+      <ul data-deliveries class="divide-y divide-border"></ul>
+    </section>
+  </div>
+</AdminLayout>
+
+<script>
+  import { initOverview } from '../../scripts/adminIntelligence';
+  const root = document.getElementById('intelligence-overview');
+  if (root) initOverview(root);
+</script>

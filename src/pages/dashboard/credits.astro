@@ -6,10 +6,13 @@ import EmptyState from '../../components/ui/EmptyState.astro';
 import { GEO_ACTION_META, GEO_TIER_ORDER } from '../../lib/geo/registry';
 import { resolveLocalizedPrice } from '../../lib/i18n';
 import { ServerStore } from '../../lib/server/store';
+import { isSimulatedPaymentAllowed } from '../../lib/server/security';
+import { formatBeijingDateTime } from '../../lib/time';
 
 const user = Astro.locals.user;
 const config = await ServerStore.getConfig(Astro.locals.env);
 const geoCfg = config.geoConfig;
+const simulatedPaymentsAllowed = isSimulatedPaymentAllowed(Astro.locals.env);
 
 const [geoWallet, ledger, myDomains] = user
   ? await Promise.all([
@@ -19,11 +22,15 @@ const [geoWallet, ledger, myDomains] = user
     ])
   : [null, [], []];
 
-const totalSpent = ledger
+const totalRefunded = ledger
+  .filter((l) => l.action === 'credit_refund' && l.delta > 0)
+  .reduce((acc, l) => acc + l.delta, 0);
+const rawSpent = ledger
   .filter((l) => l.delta < 0)
   .reduce((acc, l) => acc + Math.abs(l.delta), 0);
+const totalSpent = Math.max(0, rawSpent - totalRefunded);
 const totalGranted = ledger
-  .filter((l) => l.delta > 0)
+  .filter((l) => l.delta > 0 && l.action !== 'credit_refund')
   .reduce((acc, l) => acc + l.delta, 0);
 
 const tiers = GEO_TIER_ORDER.map((id) => ({
@@ -38,6 +45,7 @@ const actionLabelMap: Record<string, string> = {
   tier_upgrade: '套餐订阅发放',
   pack_purchase: '永久积分包充值',
   admin_adjust: '管理员人工调账',
+  credit_refund: '异常自动退分',
 };
 ---
 
@@ -119,7 +127,7 @@ const actionLabelMap: Record<string, string> = {
           去 GEO 工作台使用积分
         </Button>
       </div>
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
         {Object.values(GEO_ACTION_META).map((item) => (
           <div class="rounded-lg border border-border bg-background/60 p-3.5 space-y-1">
             <div class="text-xs font-medium text-text-main truncate">{item.labelZh}</div>
@@ -199,7 +207,7 @@ const actionLabelMap: Record<string, string> = {
                   class="hover:bg-background/40 transition-colors"
                 >
                   <td class="px-5 py-3 font-mono text-text-muted tabular-nums whitespace-nowrap">
-                    {entry.createdAt.slice(0, 16).replace('T', ' ')}
+                    {formatBeijingDateTime(entry.createdAt)}
                   </td>
                   <td class="px-5 py-3 font-semibold text-text-main whitespace-nowrap">
                     {actionLabelMap[entry.action] || entry.action}
@@ -240,6 +248,7 @@ const actionLabelMap: Record<string, string> = {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           {tiers.map(({ tier, plan, price }) => {
             const isCurrent = geoWallet?.tier === tier.id;
+            const paymentUnavailable = price.amount > 0 && !simulatedPaymentsAllowed;
             return (
               <div class={`rounded-xl border p-4 flex flex-col justify-between space-y-3 ${isCurrent ? 'border-primary bg-primary/[0.04]' : 'border-border bg-background/50'}`}>
                 <div class="space-y-1.5">
@@ -258,14 +267,14 @@ const actionLabelMap: Record<string, string> = {
                 <button
                   type="button"
                   data-upgrade-tier={tier.id}
-                  disabled={isCurrent}
+                  disabled={isCurrent || paymentUnavailable}
                   class={`h-9 w-full rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                     isCurrent
                       ? 'border border-border bg-surface text-text-muted cursor-not-allowed'
-                      : 'bg-primary text-white hover:opacity-95'
+                      : 'bg-primary text-primary-foreground hover:opacity-95'
                   }`}
                 >
-                  {isCurrent ? '当前所在等级' : `切换 / 开通 ${tier.nameZh}`}
+                  {isCurrent ? '当前所在等级' : paymentUnavailable ? '生产支付尚未开放 · 联系管理员' : `切换 / 开通 ${tier.nameZh}`}
                 </button>
               </div>
             );
@@ -282,6 +291,7 @@ const actionLabelMap: Record<string, string> = {
         <div class="space-y-3">
           {geoCfg.creditPacks.map((pack) => {
             const packPrice = resolveLocalizedPrice(pack, 'zh');
+            const paymentUnavailable = packPrice.amount > 0 && !simulatedPaymentsAllowed;
             return (
               <div class="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/50 p-4">
                 <div class="min-w-0">
@@ -293,9 +303,10 @@ const actionLabelMap: Record<string, string> = {
                 <button
                   type="button"
                   data-buy-pack={pack.id}
-                  class="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-3.5 font-mono text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                  disabled={paymentUnavailable}
+                  class="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-3.5 font-mono text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap"
                 >
-                  {packPrice.formatted} 购入
+                  {paymentUnavailable ? '生产支付尚未开放' : `${packPrice.formatted} 购入`}
                 </button>
               </div>
             );

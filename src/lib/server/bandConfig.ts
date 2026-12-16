@@ -4,6 +4,7 @@ import type {
   BandAuthTransportMode,
   BandFeedPublicConfig,
 } from '../../types';
+import { DEFAULT_FEED_SITE_ID, InvalidFeedSiteId, isFeedSiteId } from '../bandFeedSite';
 import { decryptSecret, encryptSecret } from './crypto';
 import { isPreviewAuthAllowed, ServerValidators } from './security';
 
@@ -27,6 +28,8 @@ export interface StoredBandFeedSettings {
 
 const KEY_BAND_AUTH = 'band_auth_config';
 const KEY_BAND_FEED = 'band_feed_config';
+/** Last-resort public origin when neither request origin nor SITE_URL is available. */
+const FALLBACK_SITE_ORIGIN = 'https://niux.com';
 
 function getMemoryKv(): Map<string, string> {
   const g = globalThis as unknown as { __NIUX_BAND_SETTINGS__?: Map<string, string> };
@@ -185,7 +188,7 @@ async function safeDecryptStoredSecret(stored: string | undefined, env: Cloudfla
 
 export async function getBandAuthSettings(
   env: CloudflareEnv,
-  fallbackOrigin = 'https://niux.com'
+  fallbackOrigin?: string
 ): Promise<StoredBandAuthSettings> {
   const saved = await readSettingJson<StoredBandAuthSettings>(env, KEY_BAND_AUTH);
   const issuer = normalizeOriginUrl(saved?.issuer || env.BAND_AUTH_ISSUER || '', env);
@@ -193,7 +196,7 @@ export async function getBandAuthSettings(
   const decryptedSavedSecret = await safeDecryptStoredSecret(saved?.clientSecret?.trim(), env);
   const clientSecret = (decryptedSavedSecret || env.BAND_AUTH_CLIENT_SECRET || '').trim();
   const canonicalOrigin = normalizeOriginUrl(
-    saved?.canonicalOrigin || env.BAND_AUTH_CANONICAL_ORIGIN || env.SITE_URL || fallbackOrigin,
+    saved?.canonicalOrigin || env.BAND_AUTH_CANONICAL_ORIGIN || env.SITE_URL || fallbackOrigin || FALLBACK_SITE_ORIGIN,
     env
   );
   const adminSubs = (saved?.adminSubs ?? env.BAND_AUTH_ADMIN_SUBS ?? '').trim();
@@ -215,7 +218,7 @@ export async function getBandAuthSettings(
 export async function saveBandAuthSettings(
   env: CloudflareEnv,
   patch: Partial<StoredBandAuthSettings>,
-  fallbackOrigin = 'https://niux.com'
+  fallbackOrigin?: string
 ): Promise<StoredBandAuthSettings> {
   const rawSaved = await readSettingJson<StoredBandAuthSettings>(env, KEY_BAND_AUTH);
   const current = await getBandAuthSettings(env, fallbackOrigin);
@@ -271,7 +274,7 @@ export async function saveBandAuthSettings(
 }
 
 export function toPublicBandAuthConfig(s: StoredBandAuthSettings): BandAuthPublicConfig {
-  const base = s.canonicalOrigin || 'https://niux.com';
+  const base = s.canonicalOrigin || FALLBACK_SITE_ORIGIN;
   const adminSubsList = s.adminSubs
     .split(',')
     .map((v) => v.trim())
@@ -302,10 +305,31 @@ export function toPublicBandAuthConfig(s: StoredBandAuthSettings): BandAuthPubli
   };
 }
 
+function feedSiteId(env: CloudflareEnv, saved: Partial<StoredBandFeedSettings> | null) {
+  // Keep an explicitly configured legacy ID visible for correction. Never silently
+  // move its inbox or cursor into a different site.
+  const hasSavedSiteId = saved !== null && Object.prototype.hasOwnProperty.call(saved, 'siteId');
+  return hasSavedSiteId
+    ? (typeof saved.siteId === 'string' ? saved.siteId.trim() : '')
+    : env.BAND_FEED_SITE_ID?.trim() || DEFAULT_FEED_SITE_ID;
+}
+
+// Reading approved references needs only the site, never the upstream secrets.
+// Do not fall back to a different site's inbox on a failed D1 read.
+export async function readFeedReferenceSite(env: CloudflareEnv) {
+  if (!env.DB) throw new Error('Feed database unavailable');
+  const row = await env.DB.prepare(`SELECT json_extract(value, '$.siteId') AS siteId
+    FROM system_settings WHERE key = ? AND json_type(value, '$.siteId') IS NOT NULL`)
+    .bind(KEY_BAND_FEED).first<{ siteId: string }>();
+  const siteId = feedSiteId(env, row);
+  if (!isFeedSiteId(siteId)) throw new InvalidFeedSiteId();
+  return siteId;
+}
+
 export async function getBandFeedSettings(env: CloudflareEnv): Promise<StoredBandFeedSettings> {
   const saved = await readSettingJson<StoredBandFeedSettings>(env, KEY_BAND_FEED);
   const baseUrl = normalizeOriginUrl(saved?.baseUrl || env.BAND_FEED_BASE_URL || 'https://feed.api.band', env);
-  const siteId = (saved?.siteId || env.BAND_FEED_SITE_ID || 'niux.com').trim();
+  const siteId = feedSiteId(env, saved);
   const decryptedToken = await safeDecryptStoredSecret(saved?.token?.trim(), env);
   const decryptedWebhook = await safeDecryptStoredSecret(saved?.webhookSecret?.trim(), env);
   const token = (decryptedToken || env.BAND_FEED_TOKEN || '').trim();
@@ -327,6 +351,8 @@ export async function saveBandFeedSettings(
 ): Promise<StoredBandFeedSettings> {
   const rawSaved = await readSettingJson<StoredBandFeedSettings>(env, KEY_BAND_FEED);
   const current = await getBandFeedSettings(env);
+  const siteId = patch.siteId === undefined ? current.siteId : patch.siteId.trim();
+  if (!isFeedSiteId(siteId)) throw new InvalidFeedSiteId();
 
   let nextBaseUrl = rawSaved?.baseUrl !== undefined ? normalizeOriginUrl(rawSaved.baseUrl, env) : current.baseUrl;
   if (patch.baseUrl !== undefined) {
@@ -353,7 +379,7 @@ export async function saveBandFeedSettings(
 
   const nextToStore: StoredBandFeedSettings = {
     baseUrl: nextBaseUrl,
-    siteId: patch.siteId !== undefined ? patch.siteId.trim() : current.siteId,
+    siteId,
     token: nextToken,
     webhookSecret: nextWebhookSecret,
     aiEnabled: typeof patch.aiEnabled === 'boolean' ? patch.aiEnabled : current.aiEnabled,
@@ -365,11 +391,11 @@ export async function saveBandFeedSettings(
 export function toPublicBandFeedConfig(
   s: StoredBandFeedSettings,
   env: CloudflareEnv,
-  origin = 'https://niux.com'
+  origin = env.SITE_URL || FALLBACK_SITE_ORIGIN
 ): BandFeedPublicConfig {
   const hasServiceBinding = Boolean(env.BAND_FEED);
   return {
-    configured: Boolean((hasServiceBinding || s.baseUrl) && s.token),
+    configured: Boolean(isFeedSiteId(s.siteId) && (hasServiceBinding || s.baseUrl) && s.token),
     hasServiceBinding,
     baseUrl: s.baseUrl,
     siteId: s.siteId,

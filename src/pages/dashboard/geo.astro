@@ -1,4 +1,5 @@
 ---
+import type { Language } from '../../types';
 import UserLayout from '../../layouts/UserLayout.astro';
 import GeoStudioView from '../../components/views/GeoStudioView.astro';
 import { ServerStore } from '../../lib/server/store';
@@ -12,13 +13,20 @@ const [geoWallet, myDomains] = user
     ])
   : [null, []];
 
+const langParam = Astro.url.searchParams.get('lang');
+const lang: Language = langParam === 'en' ? 'en' : 'zh';
+const isZh = lang === 'zh';
 const initialDomain = Astro.url.searchParams.get('domain') || '';
 const adminDiag = Astro.url.searchParams.get('adminDiag') === '1' && user?.role === 'admin';
 ---
 
 <UserLayout
-  title="GEO / SEO 工作台"
-  subtitle="10 大国内外搜索引擎与大模型实时诊断、提排模拟、边缘托管与主动推送"
+  title={isZh ? 'GEO / SEO 工作台' : 'GEO / SEO Workbench'}
+  subtitle={
+    isZh
+      ? '10 个搜索与 AI 平台的技术就绪检查、技术评分预估、边缘托管与更新通知'
+      : 'Technical readiness checks for 10 AI and search platforms, score estimates, edge hosting and update notices'
+  }
   activeNav="geo"
   config={config}
   user={user}
@@ -26,9 +34,11 @@ const adminDiag = Astro.url.searchParams.get('adminDiag') === '1' && user?.role 
   domainCount={myDomains.length}
 >
   <GeoStudioView
-    lang="zh"
+    lang={lang}
     config={config}
     user={user}
+    wallet={geoWallet}
+    domains={myDomains}
     initialDomain={initialDomain}
     embedded={true}
     adminDiagnostic={adminDiag}

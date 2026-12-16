@@ -1,0 +1,181 @@
+---
+import type { Language } from '../../types';
+
+interface Props {
+  lang: Language;
+  authenticated?: boolean;
+}
+
+const { lang, authenticated = Boolean(Astro.locals.user) } = Astro.props;
+const zh = lang === 'zh';
+---
+
+{authenticated && (
+  <geo-facts-panel data-lang={lang} class="block min-w-0 rounded-xl border border-border bg-surface">
+    <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <div class="min-w-0 space-y-1">
+        <h3 class="text-base font-semibold text-text-main">
+          {zh ? '品牌事实库' : 'Brand facts'}
+          <span data-domain class="ml-1 break-all font-mono text-xs font-normal text-text-muted"></span>
+        </h3>
+        <p class="text-xs text-text-muted">
+          {zh ? '仅复核已有记录 · 不发送给模型 · 不扣积分' : 'Review saved records only · No model calls or credits'}
+        </p>
+      </div>
+      <button type="button" disabled class="rounded-lg border border-border px-3 py-2 text-sm font-medium text-primary hover:bg-background disabled:opacity-50">
+        {zh ? '查看资料' : 'Review facts'}
+      </button>
+    </div>
+    <p role="status" class="px-5 pb-4 text-xs text-text-muted empty:hidden"></p>
+    <div data-results class="space-y-4 border-t border-border p-5 text-sm text-text-main [overflow-wrap:anywhere] empty:hidden"></div>
+  </geo-facts-panel>
+)}
+
+<script>
+  import type { GeoBrandFact, GeoFactsReport } from '../../lib/geo/facts';
+  import { apiFetch } from '../../scripts/ui';
+
+  function text(tag: string, value: string, className = '') {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = value;
+    return node;
+  }
+
+  function render({ facts, review, windowDays }: GeoFactsReport, zh: boolean) {
+    const kinds: Record<GeoBrandFact['kind'], string> = {
+      name: zh ? '名称' : 'Name',
+      alias: zh ? '别名' : 'Alias',
+      product: zh ? '产品' : 'Product',
+      title: zh ? '标题' : 'Title',
+      description: zh ? '简介' : 'Description',
+      search_title: zh ? '搜索结果标题' : 'Search result title',
+    };
+    const groups: Record<GeoBrandFact['trust'], string> = {
+      observed: zh ? '诊断时抓取的网页' : 'Pages observed during audits',
+      declared: zh ? '托管资产声明 · 可能含自动生成内容' : 'Hosted claims · May include generated text',
+      unverified: zh ? '搜索线索 · 待核实' : 'Search leads · Unverified',
+    };
+    const dates = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' });
+    const fragment = document.createDocumentFragment();
+    const muted = 'text-xs leading-relaxed text-text-muted';
+    fragment.append(text('p', zh
+      ? `近 ${windowDays} 天 · ${facts.length} 条资料 · 暂无逐条用户确认记录`
+      : `Last ${windowDays} days · ${facts.length} entries · No individual user confirmations recorded`, muted));
+    if (review.blindQuestions) {
+      const { blindQuestions, possibleHints, excerptsReviewed, possibleMentions } = review;
+      const hints = zh ? `${blindQuestions} 道历史盲测题中，${possibleHints} 道可能含品牌提示。`
+        : `${possibleHints} of ${blindQuestions} past blind questions may contain brand hints.`;
+      const mentions = !excerptsReviewed ? '' : zh
+        ? `其余可复核的 ${excerptsReviewed} 条回答摘录中，${possibleMentions} 条可能提到品牌。`
+        : ` Of the remaining ${excerptsReviewed} available excerpts, ${possibleMentions} may mention the brand.`;
+      fragment.append(text('p', hints + mentions, 'rounded-lg bg-background p-3 leading-relaxed'));
+    }
+    if (!facts.length) {
+      fragment.append(text('p', zh ? '暂无可核对的同域资料。完成网站诊断后可重新查看。'
+        : 'No matching site records. Check again after a site audit.', muted));
+    }
+    for (const [trust, label] of Object.entries(groups)) {
+      const rows = facts.filter(fact => fact.trust === trust);
+      if (!rows.length) continue;
+      const section = document.createElement('details');
+      section.open = !fragment.querySelector('details');
+      section.append(text('summary', `${label} (${rows.length})`, 'cursor-pointer font-medium'));
+      const list = text('ul', '', 'mt-2 divide-y divide-border');
+      for (const fact of rows) {
+        const row = text('li', '', 'space-y-1 py-3');
+        const meta = text('div', '', `flex flex-wrap items-baseline gap-x-3 gap-y-1 ${muted}`);
+        const lang = fact.language === 'und' ? '' : ` · ${fact.language}`;
+        meta.append(text('span', kinds[fact.kind] + lang));
+        const link = document.createElement('a');
+        link.href = fact.sourceUrl;
+        link.textContent = (fact.source === 'schema' ? 'JSON-LD · ' : '') + fact.sourceUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.className = 'min-w-0 text-primary underline underline-offset-2';
+        const when = fact.fetchedAt ? (zh ? '抓取' : 'Fetched')
+          : fact.source === 'search' ? (zh ? '实测' : 'Checked') : (zh ? '资产更新' : 'Asset updated');
+        const at = fact.fetchedAt ?? fact.recordedAt;
+        const time = document.createElement('time');
+        time.dateTime = at;
+        time.textContent = `${when} ${dates.format(new Date(at))}`;
+        meta.append(link, time);
+        const value = text('p', fact.value, 'leading-relaxed');
+        value.dir = 'auto';
+        value.lang = fact.language;
+        row.append(value, meta);
+        list.append(row);
+      }
+      section.append(list);
+      fragment.append(section);
+    }
+    return fragment;
+  }
+
+  type Selection = { domain?: string; audit?: { id?: string } | null };
+
+  class GeoFactsPanel extends HTMLElement {
+    private listeners?: AbortController;
+    private pending?: AbortController;
+
+    connectedCallback() {
+      const zh = this.dataset.lang === 'zh';
+      const button = this.querySelector('button')!;
+      const status = this.querySelector('[role="status"]')!;
+      const results = this.querySelector('[data-results]')!;
+      const badge = this.querySelector('[data-domain]')!;
+      const listeners = this.listeners = new AbortController();
+      let domain = '';
+      let auditId = '';
+
+      const select = (selection?: Selection) => {
+        const next = selection?.domain?.trim().toLowerCase() || '';
+        const id = selection?.audit?.id || '';
+        if (next && next === domain && id === auditId) return;
+        this.pending?.abort();
+        domain = next;
+        auditId = id;
+        badge.textContent = domain;
+        results.replaceChildren();
+        status.textContent = domain ? '' : (zh ? '请先选择网站项目。' : 'Select a site first.');
+        button.disabled = !domain;
+        button.textContent = zh ? '查看资料' : 'Review facts';
+      };
+      window.addEventListener('niux:geo-active-audit', event => {
+        select((event as CustomEvent<Selection>).detail);
+      }, { signal: listeners.signal });
+      select((window as Window & { __NIUX_GEO_ACTIVE_STATE__?: Selection }).__NIUX_GEO_ACTIVE_STATE__);
+
+      button.addEventListener('click', async () => {
+        if (!domain || button.disabled) return;
+        const request = this.pending = new AbortController();
+        button.disabled = true;
+        results.replaceChildren();
+        status.textContent = zh ? '正在读取资料…' : 'Reading records…';
+        try {
+          const report = await apiFetch<GeoFactsReport & { ok: boolean }>(
+            `/api/geo/facts?domain=${encodeURIComponent(domain)}`, { signal: request.signal }
+          );
+          if (request.signal.aborted) return;
+          if (!report.ok || report.domain !== domain) throw new Error('Unexpected GEO facts');
+          results.replaceChildren(render(report, zh));
+          status.textContent = '';
+          button.textContent = zh ? '刷新资料' : 'Refresh facts';
+        } catch {
+          if (request.signal.aborted) return;
+          status.textContent = zh ? '无法读取资料，请重试。' : 'Could not read records. Please try again.';
+          button.textContent = zh ? '重试' : 'Retry';
+        } finally {
+          if (!request.signal.aborted) button.disabled = false;
+        }
+      }, { signal: listeners.signal });
+    }
+
+    disconnectedCallback() {
+      this.pending?.abort();
+      this.listeners?.abort();
+    }
+  }
+
+  if (!customElements.get('geo-facts-panel')) customElements.define('geo-facts-panel', GeoFactsPanel);
+</script>

@@ -1,11 +1,14 @@
 import type { APIRoute } from 'astro';
 import { validateAndNormalizeTargetUrl } from '../../../lib/geo/engine';
 import { safeProbeFetch } from '../../../lib/geo/probe';
+import { checkRateLimit } from '../../../lib/server/apiKeys';
 import { assertCsrf, errorJson, json, readJsonBody } from '../../../lib/server/http';
+import { isPreviewAuthAllowed } from '../../../lib/server/security';
 import { ServerStore } from '../../../lib/server/store';
 
-// Strictly zero-cost sliding-window per-IP rate limiter for unauthenticated guest checks
-const GUEST_WINDOW_MS = 10 * 60 * 1000;
+// Strictly zero-cost sliding-window per-IP rate limiter helper (retained for unit tests)
+const GUEST_WINDOW_SECONDS = 10 * 60;
+const GUEST_WINDOW_MS = GUEST_WINDOW_SECONDS * 1000;
 const GUEST_MAX_REQUESTS = 8;
 const guestRateBuckets = new Map<string, number[]>();
 
@@ -68,7 +71,6 @@ function extractGuestSignals(html: string, robotsBody: string, llmsBody: string)
   if (hasOpenGraph) basicScore += 8;
   if (hasJsonLd) basicScore += 10;
   if (hasRobotsTxt) basicScore += 8;
-  if (hasLlmsTxt) basicScore += 10;
   basicScore = Math.min(100, Math.max(0, basicScore));
 
   const grade: 'A' | 'B' | 'C' | 'D' =
@@ -90,25 +92,118 @@ function extractGuestSignals(html: string, robotsBody: string, llmsBody: string)
   };
 }
 
+function normalizeClientIpForRateLimit(rawIp: string): string {
+  let cleaned = (rawIp || '').trim();
+  if (!cleaned) return 'guest';
+
+  // Strip IPv6 bracket notation [addr]:port or zone id (%eth0)
+  if (cleaned.startsWith('[')) {
+    const closeIdx = cleaned.indexOf(']');
+    if (closeIdx > 1) {
+      cleaned = cleaned.slice(1, closeIdx);
+    }
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(cleaned)) {
+    cleaned = cleaned.slice(0, cleaned.lastIndexOf(':'));
+  }
+
+  const zoneIdx = cleaned.indexOf('%');
+  if (zoneIdx > 0) {
+    cleaned = cleaned.slice(0, zoneIdx);
+  }
+
+  // IPv4-mapped IPv6 (e.g. ::ffff:203.0.113.5) -> extract IPv4 so different IPv4 users don't share one /64 bucket
+  const v4Mapped = cleaned.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+  if (v4Mapped) {
+    return v4Mapped[1];
+  }
+
+  // Pure IPv4
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(cleaned)) {
+    return cleaned;
+  }
+
+  // IPv6 -> aggregate to /64 prefix to prevent single-host rotation bypass
+  if (cleaned.includes(':')) {
+    const halves = cleaned.split('::');
+    if (halves.length <= 2) {
+      const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+      const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+      let expanded: string[] | null = null;
+      if (halves.length === 1 && left.length === 8) {
+        expanded = left;
+      } else if (halves.length === 2 && left.length + right.length <= 8) {
+        const missing = 8 - (left.length + right.length);
+        expanded = [...left, ...Array(missing).fill('0'), ...right];
+      }
+      if (expanded && expanded.length === 8 && expanded.every((seg) => /^[0-9a-f]{1,4}$/i.test(seg))) {
+        const prefix64 = expanded
+          .slice(0, 4)
+          .map((seg) => seg.padStart(4, '0').toLowerCase())
+          .join(':');
+        return `${prefix64}/64`;
+      }
+    }
+  }
+
+  return cleaned.replace(/[^a-z0-9.:/_-]/gi, '').slice(0, 50) || 'guest';
+}
+
+function isLocalLoopbackOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 export const POST: APIRoute = async (ctx) => {
   const csrf = assertCsrf(ctx);
   if (csrf) return csrf;
 
-  const clientIp =
+  const env = ctx.locals.env;
+  const config = await ServerStore.getConfig(env);
+  if (!config.geoConfig.enabled) {
+    return errorJson('GEO / SEO 服务当前已暂停维护。', 503);
+  }
+
+  const rawClientIp =
     ctx.request.headers.get('cf-connecting-ip') ||
-    ctx.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    (isPreviewAuthAllowed(env)
+      ? ctx.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+      : '') ||
     ctx.clientAddress ||
     'guest';
+  const normalizedIp = normalizeClientIpForRateLimit(rawClientIp);
+  const bucketKey = `geo_guest:${normalizedIp}`.slice(0, 64);
 
-  const rate = checkGuestRateLimit(clientIp);
+  const rate = await checkRateLimit(env, {
+    bucketKey,
+    limit: GUEST_MAX_REQUESTS,
+    windowSeconds: GUEST_WINDOW_SECONDS,
+    globalDailyBudget: 5000,
+    globalBudgetBucketKey: 'global:geo_guest_daily',
+  });
   if (!rate.allowed) {
+    if (rate.status === 503 || rate.reason === 'global_budget_exceeded') {
+      return json(
+        {
+          error: '今日访客免费基础检测配额已达平台全局预算上限，请明日再试或登录后使用积分检测。',
+          code: 'GUEST_GLOBAL_BUDGET_EXCEEDED',
+          retryAfterSec: rate.retryAfterSeconds,
+        },
+        503,
+        { 'Retry-After': String(rate.retryAfterSeconds) }
+      );
+    }
     return json(
       {
         error: `访客免费基础检测已达当前窗口上限（${GUEST_MAX_REQUESTS} 次 / 10 分钟）。请登录领取免费积分，解锁不限频深度检测与完整 10 引擎报告。`,
         code: 'GUEST_RATE_LIMITED',
-        retryAfterSec: rate.retryAfterSec,
+        retryAfterSec: rate.retryAfterSeconds,
       },
-      429
+      429,
+      { 'Retry-After': String(rate.retryAfterSeconds) }
     );
   }
 
@@ -118,8 +213,15 @@ export const POST: APIRoute = async (ctx) => {
   let allowOrigin: string | undefined;
 
   if (isSelfCheck) {
-    rawTarget = ctx.locals.origin || new URL(ctx.request.url).origin;
-    allowOrigin = new URL(rawTarget).origin;
+    // NEVER derive SSRF allowOrigin from client-controlled ctx.locals.origin (X-Forwarded-Host).
+    const reqUrlOrigin = new URL(ctx.request.url).origin;
+    if (isPreviewAuthAllowed(env) && isLocalLoopbackOrigin(reqUrlOrigin)) {
+      rawTarget = reqUrlOrigin;
+      allowOrigin = reqUrlOrigin;
+    } else {
+      rawTarget = ctx.locals.origin || reqUrlOrigin;
+      allowOrigin = undefined;
+    }
   }
 
   const validated = validateAndNormalizeTargetUrl(rawTarget, { allowOrigin });
@@ -137,39 +239,15 @@ export const POST: APIRoute = async (ctx) => {
     maxRedirects: 2,
   };
 
-  // Check if this domain already has active platform edge-hosted assets (free local lookup)
-  const hosted = await ServerStore.getHostedGeoAssetByDomain(ctx.locals.env, domain);
-  const activeHosted = hosted && hosted.isActive ? hosted : null;
-
+  // Always perform genuine public network probes (no local DB short-circuit or synthetic JSON-LD injection)
   const [htmlRes, robotsRes, llmsRes] = await Promise.all([
     safeProbeFetch(validated.normalizedUrl, guestLimits, { allowOrigin }),
-    activeHosted
-      ? Promise.resolve({
-          ok: true,
-          status: 200,
-          body: activeHosted.robotsTxt,
-          latencyMs: 6,
-          finalUrl: `${origin}/robots.txt`,
-        })
-      : safeProbeFetch(`${origin}/robots.txt`, guestLimits, { allowOrigin }),
-    activeHosted
-      ? Promise.resolve({
-          ok: true,
-          status: 200,
-          body: activeHosted.llmsTxt,
-          latencyMs: 6,
-          finalUrl: `${origin}/llms.txt`,
-        })
-      : safeProbeFetch(`${origin}/llms.txt`, guestLimits, { allowOrigin }),
+    safeProbeFetch(`${origin}/robots.txt`, guestLimits, { allowOrigin }),
+    safeProbeFetch(`${origin}/llms.txt`, guestLimits, { allowOrigin }),
   ]);
 
-  const effectiveHtml =
-    htmlRes.ok && activeHosted?.schemaJsonLd && !/application\/ld\+json/i.test(htmlRes.body)
-      ? `${htmlRes.body}\n<script type="application/ld+json">${activeHosted.schemaJsonLd}</script>`
-      : htmlRes.body;
-
   const signals = extractGuestSignals(
-    htmlRes.ok ? effectiveHtml : '',
+    htmlRes.ok ? htmlRes.body : '',
     robotsRes.ok ? robotsRes.body : '',
     llmsRes.ok ? llmsRes.body : ''
   );
@@ -225,15 +303,11 @@ export const POST: APIRoute = async (ctx) => {
       labelEn: 'AI Corpus Index (/llms.txt)',
       passed: signals.hasLlmsTxt,
       detailZh: signals.hasLlmsTxt
-        ? activeHosted
-          ? `已启用平台边缘托管 v${activeHosted.version}`
-          : '已检测到 /llms.txt，登录后查看语料质量评分'
-        : '缺失 /llms.txt（AI 搜索引用核心信号）',
+        ? '公网已检测到 /llms.txt，登录后查看语料规范与质量评分'
+        : '缺失 /llms.txt（可选 AI 语料索引信号）',
       detailEn: signals.hasLlmsTxt
-        ? activeHosted
-          ? `Edge-hosted v${activeHosted.version}`
-          : 'Found /llms.txt; sign in for quality score'
-        : 'Missing /llms.txt (key AI citation signal)',
+        ? 'Found live /llms.txt; sign in for corpus quality score'
+        : 'Missing /llms.txt (optional AI corpus signal)',
     },
   ];
 

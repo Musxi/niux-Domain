@@ -1,0 +1,55 @@
+---
+/**
+ * 终端壳层顶栏：公共页提供搜索（⌘K）与收藏入口；控制台页提供上下文标题与积分。
+ */
+interface Props {
+  area?: 'public' | 'dashboard' | 'admin';
+  title?: string;
+  subtitle?: string;
+  lang?: 'zh' | 'en';
+  walletPoints?: number;
+  isAdmin?: boolean;
+}
+
+const { area = 'public', title = '', subtitle = '', lang = 'zh', walletPoints, isAdmin = false } = Astro.props;
+const isEn = lang === 'en';
+---
+
+<header class="contentTop nx-topbar" data-nx-topbar>
+  {area === 'public' ? (
+    <>
+      <button type="button" class="finder" data-nx-search aria-label={isEn ? 'Search projects and news' : '搜索项目和头条'}>
+        <svg aria-hidden="true"><use href="#nx-search"></use></svg>
+        <span>{isEn ? 'Search projects & news' : '搜索项目和头条'}</span><kbd>⌘ K</kbd>
+      </button>
+      <div class="topbarActions">
+        {isEn ? <a class="topbarLink" href="/">中文</a> : <a class="topbarLink" href="/en">EN</a>}
+        <button type="button" class="library" data-nx-saved aria-label={isEn ? 'My saved items' : '我的收藏'}>
+          <svg aria-hidden="true"><use href="#nx-save"></use></svg>
+          <span hidden></span>
+        </button>
+      </div>
+    </>
+  ) : (
+    <>
+      <div class="topbarContext">
+        <span class="topbarArea">{area === 'admin' ? (isEn ? 'Admin Console' : '管理后台') : (isEn ? 'User Console' : '用户控制台')}</span>
+        <span class="topbarSep" aria-hidden="true">/</span>
+        <span class="topbarTitle">{title}</span>
+        {subtitle && <small>{subtitle}</small>}
+      </div>
+      <div class="topbarActions">
+        {typeof walletPoints === 'number' && (
+          <a class="topbarChip" href="/dashboard/credits">
+            <svg aria-hidden="true"><use href="#nx-wallet"></use></svg>
+            <b data-user-layout-points>{walletPoints}</b>
+            <span>{isEn ? 'credits' : '积分'}</span>
+          </a>
+        )}
+        {isAdmin && area === 'dashboard' && (
+          <a class="topbarChip accent" href="/admin">{isEn ? 'Admin' : '管理后台'}</a>
+        )}
+      </div>
+    </>
+  )}
+</header>

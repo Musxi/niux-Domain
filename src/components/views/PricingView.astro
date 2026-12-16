@@ -3,6 +3,7 @@ import type { GeoTierId, Language, SystemConfig, User } from '../../types';
 import { GEO_ACTION_META, GEO_TIER_ORDER, normalizeGeoTierId } from '../../lib/geo/registry';
 import { PLATFORM_FAQS } from '../../lib/guides';
 import { getLocaleCurrency, localizedPath, resolveLocalizedPrice } from '../../lib/i18n';
+import { isSimulatedPaymentAllowed } from '../../lib/server/security';
 
 interface Props {
   lang: Language;
@@ -17,7 +18,8 @@ const geoCfg = config.geoConfig;
 const faqs = PLATFORM_FAQS[lang].slice(0, 6);
 const localeCurrency = getLocaleCurrency(lang);
 const currentTier: GeoTierId = user ? normalizeGeoTierId(user.geoTier || user.plan) : 'free';
-const geoActionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit'] as const;
+const simulatedPaymentsAllowed = isSimulatedPaymentAllowed(Astro.locals.env);
+const geoActionKeys = ['liteAudit', 'deepAudit', 'monitorRefresh', 'assetGenerate', 'edgePublish', 'pushSubmit', 'citationCheck'] as const;
 
 const unifiedTiers = GEO_TIER_ORDER.map((id) => {
   const plan = config.plans[id];
@@ -147,6 +149,7 @@ const comparisonRows = [
     {unifiedTiers.map((item) => {
       const isHighlight = item.id === 'pro';
       const isCurrent = Boolean(user) && currentTier === item.id;
+      const paymentUnavailable = item.price.amount > 0 && !simulatedPaymentsAllowed;
       const periodText =
         item.price.amount === 0
           ? isZh ? '/ 永久免费' : '/ forever'
@@ -268,13 +271,16 @@ const comparisonRows = [
               data-tier-label={item.name}
               data-tier-price-text={`${item.price.formatted}${periodText}`}
               data-is-logged-in={user ? 'true' : 'false'}
+              disabled={paymentUnavailable}
               class={`inline-flex h-10 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold transition whitespace-nowrap ${
                 isHighlight
-                  ? 'bg-primary text-white hover:opacity-95'
+                  ? 'bg-primary text-primary-foreground hover:opacity-95'
                   : 'border border-border bg-background text-text-main hover:border-primary hover:text-primary'
               }`}
             >
-              {isZh ? `立即开通 ${item.name}` : `Subscribe to ${item.name}`}
+              {paymentUnavailable
+                ? isZh ? '生产支付尚未开放 · 联系管理员' : 'Payments unavailable · Contact admin'
+                : isZh ? `立即开通 ${item.name}` : `Subscribe to ${item.name}`}
             </button>
           )}
         </div>
@@ -348,6 +354,7 @@ const comparisonRows = [
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
       {geoCfg.creditPacks.map((pack) => {
         const packPrice = resolveLocalizedPrice(pack, lang);
+          const paymentUnavailable = packPrice.amount > 0 && !simulatedPaymentsAllowed;
         const per100 = ((packPrice.amount / Math.max(1, pack.points)) * 100).toFixed(2);
         return (
           <div class="rounded-xl border border-border bg-surface p-6 flex flex-col justify-between space-y-4">
@@ -380,9 +387,12 @@ const comparisonRows = [
               data-pack-label={isZh ? pack.nameZh : pack.nameEn}
               data-pack-price-text={`${packPrice.formatted} ${packPrice.currency}`}
               data-is-logged-in={user ? 'true' : 'false'}
-              class="inline-flex h-9 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-4 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+              disabled={paymentUnavailable}
+              class="inline-flex h-9 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-4 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap"
             >
-              {isZh ? `购入加油包 (${packPrice.formatted})` : `Buy Pack (${packPrice.formatted})`}
+              {paymentUnavailable
+                ? isZh ? '生产支付尚未开放' : 'Payments unavailable'
+                : isZh ? `购入加油包 (${packPrice.formatted})` : `Buy Pack (${packPrice.formatted})`}
             </button>
           </div>
         );

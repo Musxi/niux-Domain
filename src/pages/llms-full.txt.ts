@@ -1,18 +1,17 @@
 import type { APIRoute } from 'astro';
-import { resolveEffectiveApprovalPolicy, zoneToSlug } from '../lib/defaults';
+import { zoneToSlug } from '../lib/defaults';
 import { GUIDES_DATA, PLATFORM_FAQS } from '../lib/guides';
+import { getGeoPublicIndex, suffixApproval } from '../lib/server/geoPublicIndex';
 import { ServerStore } from '../lib/server/store';
 
 export const GET: APIRoute = async ({ locals }) => {
   const origin = locals.origin.replace(/\/+$/, '');
-  const [config, zones, domains] = await Promise.all([
+  const [config, { zones, domains }] = await Promise.all([
     ServerStore.getConfig(locals.env),
-    ServerStore.getZones(locals.env),
-    ServerStore.getDomains(locals.env, { marketplaceOnly: true }),
+    getGeoPublicIndex(locals.env, 'full'),
   ]);
 
-  const activeZones = zones.filter((z) => z.allowRegistration);
-  const siteName = config.branding.siteName || 'NIUX';
+  const siteName = config.branding.siteName || 'NiuX';
 
   const sections: string[] = [
     `# ${siteName} — Full Machine-Readable Reference (/llms-full.txt)`,
@@ -30,17 +29,15 @@ export const GET: APIRoute = async ({ locals }) => {
     }),
     '',
     '## 2. Registrable Suffixes & Approval Policies',
-    ...activeZones.map((z) => {
-      const { effectiveMode } = resolveEffectiveApprovalPolicy(z.fullAddress, config, zones);
+    ...zones.map((z) => {
+      const effectiveMode = suffixApproval(z, config);
       return `### .${z.fullAddress}\n- Landing Page (ZH): ${origin}/suffix/${zoneToSlug(z.fullAddress)}\n- Landing Page (EN): ${origin}/en/suffix/${zoneToSlug(z.fullAddress)}\n- Approval Policy: ${effectiveMode}\n- Zone Capacity: ${z.registrationQuota || 'Open'}\n- Description: ${z.description}\n`;
     }),
     '## 3. Curated Marketplace Inventory',
-    ...domains
-      .filter((d) => d.status === 'available')
-      .map(
-        (d) =>
-          `- **${d.fullAddress}** (${d.listingType === 'negotiate' ? 'Make Offer' : `$${d.salePrice} ${d.currency}`}): ${d.description} — ${origin}/domain/${encodeURIComponent(d.fullAddress)}`
-      ),
+    ...domains.map(
+      (d) =>
+        `- **${d.fullAddress}** (${d.listingType === 'negotiate' ? 'Make Offer' : `$${d.salePrice} ${d.currency}`}): ${d.description} — ${origin}/domain/${encodeURIComponent(d.fullAddress)}`
+    ),
     '',
     '## 4. Help Center Guides — GEO, SEO & DNS (Complete Steps)',
     ...GUIDES_DATA.en.map((g) => {

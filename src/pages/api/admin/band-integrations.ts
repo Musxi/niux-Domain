@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { FEED_SITE_ID_HINT, InvalidFeedSiteId } from '../../../lib/bandFeedSite';
 import { runBandAuthSelfCheck } from '../../../lib/server/bandAuth';
 import {
   getBandAuthSettings,
@@ -65,13 +66,22 @@ export const POST: APIRoute = async (ctx) => {
   }
 
   if (action === 'save_feed') {
-    const saved = await saveBandFeedSettings(ctx.locals.env, {
-      baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
-      siteId: typeof body.siteId === 'string' ? body.siteId : undefined,
-      token: typeof body.token === 'string' ? body.token : undefined,
-      webhookSecret: typeof body.webhookSecret === 'string' ? body.webhookSecret : undefined,
-      aiEnabled: typeof body.aiEnabled === 'boolean' ? body.aiEnabled : undefined,
-    });
+    if (body.siteId !== undefined && typeof body.siteId !== 'string') {
+      return errorJson(FEED_SITE_ID_HINT, 400);
+    }
+    let saved;
+    try {
+      saved = await saveBandFeedSettings(ctx.locals.env, {
+        baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+        siteId: body.siteId,
+        token: typeof body.token === 'string' ? body.token : undefined,
+        webhookSecret: typeof body.webhookSecret === 'string' ? body.webhookSecret : undefined,
+        aiEnabled: typeof body.aiEnabled === 'boolean' ? body.aiEnabled : undefined,
+      });
+    } catch (err) {
+      if (err instanceof InvalidFeedSiteId) return errorJson(err.message, 400);
+      throw err;
+    }
     await ServerStore.logAudit(
       ctx.locals.env,
       'Update Band Feed Config',
@@ -98,7 +108,7 @@ export const POST: APIRoute = async (ctx) => {
         modelGroup: 'text.fast',
         messages: [
           { role: 'system', content: 'You are a concise assistant. Reply with one short JSON object: {"status":"ok","reply":"..."}' },
-          { role: 'user', content: 'Say hello to NIUX platform in Chinese.' },
+          { role: 'user', content: 'Say hello to NiuX platform in Chinese.' },
         ],
         maxTokens: 120,
         jsonMode: true,

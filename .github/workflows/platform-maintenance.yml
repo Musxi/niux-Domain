@@ -1,4 +1,4 @@
-name: Platform Maintenance (Safety Scan & Expiry Reconcile)
+name: Platform Maintenance (Safety Scan, Feed Sync & OSS Snapshots)
 
 on:
   schedule:
@@ -15,27 +15,45 @@ on:
         required: false
         default: '5'
         type: string
+      feed_sync_batches:
+        description: 'Number of Feed change pages to pull (max 10 changes per page)'
+        required: false
+        default: '10'
+        type: string
+
+# Shared with d1-init.yml: do not run batches during remote D1 file imports.
+concurrency:
+  group: niux-d1-operations
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   maintain:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Run scheduled safety scan & expiry reconciliation batches
         env:
           NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           SCAN_BATCHES: ${{ inputs.scan_batches || '25' }}
           RECONCILE_BATCHES: ${{ inputs.reconcile_batches || '5' }}
+          FEED_SYNC_BATCHES: ${{ inputs.feed_sync_batches || '10' }}
         run: |
-          if [ -z "$NIUX_SITE_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "NIUX_SITE_URL or CRON_SECRET is not configured. Skipping maintenance run safely."
-            exit 0
+          if [ -z "${NIUX_SITE_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::Missing required secrets.NIUX_SITE_URL or secrets.CRON_SECRET for platform maintenance."
+            exit 1
           fi
 
           BASE_URL="${NIUX_SITE_URL%/}"
           SCAN_COUNT="${SCAN_BATCHES:-25}"
           RECONCILE_COUNT="${RECONCILE_BATCHES:-5}"
+          FEED_COUNT="${FEED_SYNC_BATCHES:-10}"
           FAILED=0
 
           echo "Starting safety scan batches: $SCAN_COUNT"
@@ -68,6 +86,82 @@ jobs:
             fi
             sleep 2
           done
+
+          if ! [[ "$FEED_COUNT" =~ ^[0-9]{1,2}$ ]] || [ "$FEED_COUNT" -lt 1 ] || [ "$FEED_COUNT" -gt 10 ]; then
+            echo "::error::FEED_SYNC_BATCHES must be an integer from 1 to 10."
+            FAILED=1
+            FEED_COUNT=10
+          fi
+
+          echo "Starting Feed sync calls: $FEED_COUNT"
+          FEED_CAUGHT_UP=0
+          for i in $(seq 1 "$FEED_COUNT"); do
+            echo "Feed sync call $i/$FEED_COUNT"
+            STATUS=$(curl -sS --connect-timeout 10 --max-time 120 -o /tmp/feed_sync_resp.json -w "%{http_code}" \
+              -X POST "${BASE_URL}/api/admin/intelligence/sync" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{}' || true)
+            STATUS="${STATUS:-000}"
+            echo "HTTP $STATUS: $(cat /tmp/feed_sync_resp.json 2>/dev/null || true)"
+            FEED_CODE=$(node -e '
+              const fs = require("fs");
+              try {
+                const data = JSON.parse(fs.readFileSync("/tmp/feed_sync_resp.json", "utf8"));
+                process.stdout.write(typeof data?.code === "string" ? data.code : "");
+              } catch (error) {
+                process.stdout.write("");
+              }
+            ')
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              echo "Feed sync page failed with HTTP $STATUS"
+              if [ "$FEED_CODE" = "FEED_CHANGE_FEED_UNSUPPORTED" ]; then
+                echo "::error::Band Feed does not support /v1/delivery-changes. Upgrade the upstream before retrying."
+              elif [ "$FEED_CODE" = "FEED_CURSOR_EXPIRED" ]; then
+                echo "::error::Band Feed cursor expired. Run the admin cursor reset endpoint, then resume maintenance."
+              fi
+              FAILED=1
+              break
+            fi
+            SHOULD_STOP=$(node -e '
+              const fs = require("fs");
+              try {
+                const data = JSON.parse(fs.readFileSync("/tmp/feed_sync_resp.json", "utf8"));
+                if (typeof data?.hasMore !== "boolean") process.exit(2);
+                process.stdout.write(data.hasMore ? "0" : "1");
+              } catch (error) {
+                process.exit(2);
+              }
+            ') || SHOULD_STOP="invalid"
+            if [ "$SHOULD_STOP" = "invalid" ]; then
+              echo "::error::Feed sync returned an invalid response."
+              FAILED=1
+              break
+            fi
+            if [ "$SHOULD_STOP" = "1" ]; then
+              echo "Feed change stream is caught up. Stopping sync loop."
+              FEED_CAUGHT_UP=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$FEED_CAUGHT_UP" -ne 1 ] && [ "$FAILED" -eq 0 ]; then
+            echo "::error::Feed sync reached its configured call limit while changes remain."
+            FAILED=1
+          fi
+
+          echo "Starting OSS snapshot sync"
+          STATUS=$(curl -sS --connect-timeout 10 --max-time 240 -o /tmp/oss_sync_resp.json -w "%{http_code}" \
+            -X POST "${BASE_URL}/api/admin/oss/sync" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{}' || true)
+          STATUS="${STATUS:-000}"
+          echo "HTTP $STATUS: $(cat /tmp/oss_sync_resp.json 2>/dev/null || true)"
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            echo "::error::OSS snapshot sync failed with HTTP $STATUS. Check GITHUB_TOKEN and D1 binding."
+            FAILED=1
+          fi
 
           echo "Starting expiry reconciliation batches: $RECONCILE_COUNT"
           for i in $(seq 1 "$RECONCILE_COUNT"); do

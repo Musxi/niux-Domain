@@ -1,0 +1,156 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+import Button from '../../../components/ui/Button.astro';
+import { ServerStore } from '../../../lib/server/store';
+
+const { user, env } = Astro.locals;
+if (user?.role !== 'admin') Astro.response.status = user ? 403 : 401;
+const config = await ServerStore.getConfig(env);
+const filters = [
+  { status: 'all', label: '全部' },
+  { status: 'pending', label: '待处理' },
+  { status: 'ignored', label: '已忽略' },
+];
+const current = filters.find(({ status }) => status === Astro.url.searchParams.get('status')) ?? filters[0];
+---
+
+<AdminLayout title="开源情报 · 收件箱" activeNav="intelligence" config={config} user={user}>
+  <div id="intelligence-inbox" data-status={current.status} class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 sm:pb-0">
+      <nav aria-label="开源情报" class="flex gap-4 text-sm font-medium sm:gap-6">
+        <a href="/admin/intelligence" class="py-3 text-text-muted hover:text-text-main">情报总览</a>
+        <a href="/admin/intelligence/inbox" aria-current="page" class="border-b-2 border-primary py-3 text-primary">Feed 收件箱</a>
+      </nav>
+      <div class="flex flex-wrap gap-2">
+        <Button id="refresh-inbox" data-refresh variant="secondary" size="sm" icon="refresh" title="仅刷新本地收件箱" disabled>刷新</Button>
+        <Button id="sync-feed" size="sm" icon="sync" disabled>同步 Feed</Button>
+      </div>
+    </div>
+
+    <p data-sync-result role="status" aria-atomic="true" hidden class="rounded-lg border border-border bg-surface px-4 py-3 text-sm tabular-nums [overflow-wrap:anywhere]"></p>
+    <p data-message role="status" hidden class="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-muted"></p>
+    <div class="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(20rem,42%)]">
+      <section data-list aria-label="投递列表" class="min-w-0 rounded-xl border border-border bg-surface">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3 sm:px-4">
+          <nav class="inline-flex rounded-lg border border-border bg-background p-1" aria-label="投递筛选">
+            {filters.map(({ status, label }) => (
+              <a
+                href={`/admin/intelligence/inbox?status=${status}`}
+                aria-current={status === current.status ? 'page' : undefined}
+                class:list={[
+                  'rounded-md px-3 py-2 text-xs font-medium focus-visible:outline-primary',
+                  status === current.status ? 'bg-surface text-primary shadow-sm ring-1 ring-border' : 'text-text-muted hover:text-text-main',
+                ]}
+              >{label}</a>
+            ))}
+          </nav>
+          <span data-loaded class="text-xs tabular-nums text-text-muted"></span>
+        </div>
+        <ul data-deliveries class="divide-y divide-border"></ul>
+        <div data-empty class="px-4 py-12 text-center text-sm text-text-muted">
+          <span class="material-symbols-outlined mb-3 text-[28px]" aria-hidden="true">cloud_off</span>
+          <p role="status">接口尚未连接</p>
+        </div>
+        <div data-pagination hidden class="border-t border-border p-3 text-center">
+          <Button id="load-more" variant="secondary" size="sm">加载更多</Button>
+        </div>
+      </section>
+
+      <aside
+        id="delivery-detail"
+        aria-label="投递详情"
+        class="min-w-0 scroll-mt-20 rounded-xl border border-border bg-surface md:sticky md:top-20 md:max-h-[calc(100vh-6rem)] md:overflow-y-auto"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-border px-4 py-4 sm:px-5">
+          <h2 class="text-sm font-semibold">投递详情</h2>
+          <a href="#list" class="inline-flex items-center gap-1 text-sm text-primary md:hidden">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_back</span>返回列表
+          </a>
+        </div>
+        <p data-placeholder class="px-4 py-12 text-center text-sm text-text-muted">选择一条投递查看正文、来源与处理状态。</p>
+        <article hidden class="space-y-5 p-4 [overflow-wrap:anywhere] sm:p-5">
+          <div>
+            <h3 data-field="title" tabindex="-1" class="text-base font-semibold leading-relaxed"></h3>
+            <p data-field="publishedAt" class="mt-1 text-xs tabular-nums text-text-muted"></p>
+          </div>
+          <div class="space-y-2">
+            <h4 class="text-xs font-medium text-text-muted">Feed 摘要</h4>
+            <p data-field="summary" class="whitespace-pre-wrap text-sm leading-6"></p>
+            <details data-body>
+              <summary class="cursor-pointer py-1 text-sm font-medium text-primary">Feed 原文</summary>
+              <p data-field="body" class="mt-2 whitespace-pre-wrap text-sm leading-6"></p>
+            </details>
+          </div>
+          <dl class="divide-y divide-border border-y border-border text-sm">
+            {[
+              ['sourceNames', '来源'],
+              ['lifecycle', '生命周期'],
+              ['revision', '修订版本'],
+              ['changeSeq', '变更序号'],
+              ['conflict', '内容冲突'],
+              ['syncStatus', '同步状态'],
+              ['newsStatus', '新闻状态'],
+              ['geoStatus', 'GEO 状态'],
+              ['deliveryId', '投递 ID'],
+            ].map(([field, label]) => (
+              <div class="flex items-baseline justify-between gap-4 py-2.5">
+                <dt class="shrink-0 text-text-muted">{label}</dt>
+                <dd data-field={field} class:list={['text-right', field === 'deliveryId' && 'font-mono text-xs']}></dd>
+              </div>
+            ))}
+          </dl>
+          <div class="space-y-3">
+            <h4 class="text-sm font-semibold">NiuX 本地审核</h4>
+            <p class="text-xs leading-5 text-text-muted">新闻状态与 GEO 状态分别记录。审核操作只改 NiuX 本地状态；并发变更会要求刷新后重新审核。</p>
+            <p data-readonly hidden class="text-sm text-text-muted"></p>
+            <div data-review-controls>
+              <p data-candidate-hint hidden class="mb-2 text-xs text-text-muted">先标为 GEO 候选，再批准使用。</p>
+              <div class="flex flex-wrap gap-2">
+                <Button data-review="ignore" variant="secondary" size="sm" disabled>忽略新闻</Button>
+                <Button data-review="geo_candidate" variant="secondary" size="sm" disabled>标为 GEO 候选</Button>
+                <Button data-review="geo_approve" size="sm" disabled>批准 GEO</Button>
+                <Button data-review="geo_reject" variant="secondary" size="sm" disabled>GEO 不采用</Button>
+              </div>
+            </div>
+          </div>
+          <div class="space-y-2 border-t border-border pt-4">
+            <h4 class="text-sm font-semibold">公开选题参考</h4>
+            <div data-geo-source hidden class="space-y-1 text-sm">
+              <p data-field="geoTitle"></p>
+              <p data-field="geoDate" class="text-xs tabular-nums text-text-muted"></p>
+              <a data-geo-link target="_blank" rel="noopener noreferrer" class="text-xs text-primary underline"></a>
+            </div>
+            <p data-geo-state class="text-xs leading-5 text-text-muted"></p>
+            <div data-geo-controls hidden>
+              <Button data-geo-share variant="secondary" size="sm" disabled>展示为选题参考</Button>
+            </div>
+          </div>
+          <div class="space-y-2 border-t border-border pt-4">
+            <h4 class="text-sm font-semibold">Feed 终态回执</h4>
+            <p data-ack-state class="text-xs leading-5 text-text-muted"></p>
+            <div data-ack-controls hidden>
+              <Button data-outcome="adopted" variant="secondary" size="sm" disabled>确认 GEO 已实际采用</Button>
+              <Button data-outcome="rejected" variant="secondary" size="sm" disabled>确认新闻和 GEO 均不采用</Button>
+            </div>
+          </div>
+          <p data-review-result role="status" aria-atomic="true" hidden class="rounded-lg border border-border bg-background px-3 py-2 text-sm"></p>
+        </article>
+      </aside>
+    </div>
+  </div>
+</AdminLayout>
+
+<style>
+  @media (max-width: 767px) {
+    #intelligence-inbox[data-detail-open] [data-list],
+    #intelligence-inbox:not([data-detail-open]) #delivery-detail {
+      display: none;
+    }
+  }
+</style>
+
+<script>
+  import { initInbox } from '../../../scripts/adminIntelligence';
+  const root = document.getElementById('intelligence-inbox');
+  if (root) initInbox(root);
+</script>

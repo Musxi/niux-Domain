@@ -1,0 +1,226 @@
+---
+/**
+ * 全站唯一终端壳层：左侧栏 + 顶栏 + 内容区 + 页脚 + 全局抽屉/弹层/通知。
+ * BaseLayout / UserLayout / AdminLayout 均委托到此布局；主题由 ThemeStyle 注入
+ * ThemeSpec v1（唯一 hex 源 design/niux-terminal.theme.json）。
+ */
+import '../index.css';
+import '../styles/nx-terminal.css';
+import type { DomainListing, Language, SystemConfig } from '../types';
+import { buildCanonicalAndAlternates, safeJsonLd } from '../lib/seo';
+import ThemeStyle from '../components/astro/ThemeStyle.astro';
+import AuthModalRoot from '../components/astro/AuthModalRoot.astro';
+import DomainSearchModal from '../components/astro/DomainSearchModal.astro';
+import ConfirmModal from '../components/ui/ConfirmModal.astro';
+import TerminalIcons from '../components/terminal/TerminalIcons.astro';
+import Sidebar from '../components/terminal/Sidebar.astro';
+import TerminalTopBar from '../components/terminal/TerminalTopBar.astro';
+import SiteFooter from '../components/terminal/SiteFooter.astro';
+
+interface NavItem {
+  id: string;
+  href: string;
+  label: string;
+  symbol?: string;
+  icon?: string;
+  badge?: string | number;
+  tone?: 'warning' | 'error' | 'info';
+}
+
+interface Props {
+  title: string;
+  description: string;
+  lang?: Language;
+  config: SystemConfig;
+  user: { id?: string; name?: string; email?: string; role?: string; plan?: string } | null;
+  zones?: DomainListing[];
+  area?: 'public' | 'dashboard' | 'admin';
+  activeNav?: string;
+  navItems?: NavItem[];
+  shellTitle?: string;
+  shellSubtitle?: string;
+  walletPoints?: number;
+  domainCount?: number;
+  sourceNote?: string;
+  ogType?: 'website' | 'article' | 'product';
+  ogImage?: string;
+  noindex?: boolean;
+  includeHreflang?: boolean;
+  canonicalPath?: string;
+  jsonLd?: Record<string, unknown>[];
+}
+
+const {
+  title,
+  description,
+  lang = 'zh',
+  config,
+  user,
+  zones = [],
+  area = 'public',
+  activeNav,
+  navItems,
+  shellTitle,
+  shellSubtitle,
+  walletPoints,
+  domainCount,
+  sourceNote = '',
+  ogType = 'website',
+  ogImage = '/images/showcase-studio.jpg',
+  noindex = false,
+  includeHreflang = true,
+  canonicalPath,
+  jsonLd = [],
+} = Astro.props;
+
+const isEn = lang === 'en';
+const origin = Astro.locals.origin.replace(/\/+$/, '');
+const pathname = canonicalPath || Astro.url.pathname;
+const siteName = config.branding.siteName || 'NiuX';
+const suffix = area === 'admin' ? (isEn ? 'Admin' : '管理后台') : area === 'dashboard' ? (isEn ? 'Console' : '控制台') : '';
+const fullTitle = title.includes(siteName) ? title : `${title} | ${siteName}${suffix ? ` ${suffix}` : ''}`;
+const { canonical, zhUrl, enUrl } = buildCanonicalAndAlternates(origin, pathname);
+const resolvedOgImage = ogImage.startsWith('http') ? ogImage : `${origin}${ogImage}`;
+const resolvedShellTitle = shellTitle || title;
+const isAdmin = user?.role === 'admin';
+---
+
+<!doctype html>
+<html lang={isEn ? 'en' : 'zh-CN'} data-theme="terminal">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <ThemeStyle branding={config.branding} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="robots" content={noindex ? 'noindex, nofollow' : 'index, follow'} />
+    <link rel="canonical" href={canonical} />
+    {includeHreflang && !noindex && (
+      <>
+        <link rel="alternate" hreflang="zh-CN" href={zhUrl} />
+        <link rel="alternate" hreflang="en" href={enUrl} />
+        <link rel="alternate" hreflang="x-default" href={zhUrl} />
+      </>
+    )}
+    <meta property="og:site_name" content={siteName} />
+    <meta property="og:type" content={ogType} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={resolvedOgImage} />
+    <meta property="og:locale" content={isEn ? 'en_US' : 'zh_CN'} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={resolvedOgImage} />
+
+    <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/material-symbols-outlined.v2.woff2" as="font" type="font/woff2" crossorigin />
+    <script is:inline>
+      (function () {
+        var done = false;
+        var mark = function () {
+          if (done) return;
+          done = true;
+          document.documentElement.classList.add('icons-ready');
+        };
+        setTimeout(mark, 3000);
+        if (document.fonts && document.fonts.load) {
+          document.fonts.load('24px "Material Symbols Outlined"').then(mark, mark);
+        } else {
+          mark();
+        }
+      })();
+    </script>
+    <script is:inline>
+      (function () {
+        document.documentElement.setAttribute('data-theme', 'terminal');
+        var applyRail = function () {
+          try {
+            if (localStorage.getItem('niux:terminal:rail') === 'collapsed') {
+              document.body.classList.add('rail-collapsed');
+            }
+          } catch (error) {
+            console.warn('[niux] rail preference unavailable', error);
+          }
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyRail);
+        else applyRail();
+      })();
+    </script>
+    {jsonLd.map((schema) => <script type="application/ld+json" set:html={safeJsonLd(schema)} />)}
+  </head>
+
+  <body
+    class:list={['nx-shell', `nx-area-${area}`]}
+    data-nx-area={area}
+    data-auth-user={user?.id || ''}
+  >
+    <TerminalIcons />
+    <Sidebar
+      area={area}
+      active={activeNav}
+      user={user}
+      lang={lang}
+      navItems={navItems}
+      walletPoints={walletPoints}
+      domainCount={domainCount}
+    />
+    <div class="shell">
+      <TerminalTopBar
+        area={area}
+        title={resolvedShellTitle}
+        subtitle={shellSubtitle}
+        lang={lang}
+        walletPoints={walletPoints}
+        isAdmin={isAdmin}
+      />
+      <main class={area === 'public' ? 'content' : 'consoleContent'} data-nx-main>
+        <slot />
+      </main>
+      <SiteFooter lang={lang} sourceNote={sourceNote} config={config} />
+    </div>
+
+    <!-- 全局详情/搜索抽屉（基于 div，不使用原生 dialog 元素） -->
+    <div class="nx-overlay" data-nx-overlay hidden></div>
+    <aside
+      class="nx-drawer"
+      data-nx-drawer
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Details' : '内容详情'}
+      aria-hidden="true"
+      tabindex="-1"
+      hidden
+    >
+      <div class="modalTop">
+        <button type="button" data-nx-back hidden>← {isEn ? 'Back' : '上一步'}</button>
+        <span>NiuX / <span data-nx-context>{isEn ? 'Home' : '首页'}</span></span>
+        <button type="button" data-nx-close aria-label={isEn ? 'Close' : '关闭'}>×</button>
+      </div>
+      <div class="drawerBody" data-nx-drawer-body></div>
+    </aside>
+
+    <div id="nx-search-host"></div>
+
+    <div
+      id="niux-toast-stack"
+      aria-label={isEn ? 'Notifications' : '系统通知'}
+      class="nx-toastStack"
+    ></div>
+
+    <ConfirmModal lang={lang} />
+    <DomainSearchModal lang={lang} zones={zones} />
+    <AuthModalRoot lang={lang} branding={config.branding} />
+
+    <script>
+      import { initGlobalUi } from '../scripts/ui';
+      initGlobalUi();
+    </script>
+    <script>
+      import '../scripts/terminalShell';
+    </script>
+  </body>
+</html>

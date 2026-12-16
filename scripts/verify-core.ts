@@ -34,17 +34,42 @@ import { getBetterAuthCapabilities } from '../src/lib/server/auth.ts';
 import { safeJsonLd } from '../src/lib/seo.ts';
 import { formatLocalizedPrice, getLocaleCurrency, resolveLocalizedPrice } from '../src/lib/i18n.ts';
 import { DEFAULT_GEO_CONFIG, GEO_TIER_ORDER, normalizeGeoTierId } from '../src/lib/geo/registry.ts';
+import { analyzeCitationGaps } from '../src/lib/geo/gaps.ts';
+import { classifyOwnedSource, hasDirectOwnedSource, summarizeBlindChecks } from '../src/lib/geo/visibility.ts';
+import { readBoundedText } from '../src/lib/server/boundedText.ts';
+import { DEFAULT_NIUX_THEME_SPEC } from '../src/lib/theme-spec.ts';
+import { dispatchBaiduPush, dispatchIndexNowPush } from '../src/lib/geo/probe.ts';
 import { GUIDES_DATA } from '../src/lib/guides.ts';
 import { canUseDirectSameSiteAuth, toPublicBandAuthConfig } from '../src/lib/server/bandConfig.ts';
+import { resolveLoginEntryLocation } from '../src/lib/server/authEntry.ts';
 import {
   buildEdgeCacheKey,
   EDGE_CACHE_FRESH_MS,
   EDGE_CACHE_STALE_MS,
   isEdgeCacheableRequest,
+  prefersMarkdownAccept,
   readEdgeCache,
   writeEdgeCache,
 } from '../src/lib/server/edgeCache.ts';
+import { createRequire } from 'node:module';
 import { resetConfigMemo, ServerStore } from '../src/lib/server/store.ts';
+import { BandFeedError, bandFeedChatCompletion, extractUpstreamErrorCode, runBandFeedSelfCheck } from '../src/lib/server/bandFeed.ts';
+import { POST as geoAssetsPost, validateAndRebuildSitemapXml } from '../src/pages/api/geo/assets.ts';
+import { POST as geoCreditsPost } from '../src/pages/api/geo/credits.ts';
+import { POST as geoGuestCheckPost, resetGuestRateLimiterForTests } from '../src/pages/api/geo/guest-check.ts';
+import { POST as geoAuditPost } from '../src/pages/api/geo/audit.ts';
+import { GET as geoFactsGet } from '../src/pages/api/geo/facts.ts';
+import { GET as geoGapsGet } from '../src/pages/api/geo/gaps.ts';
+import { POST as geoPushPost } from '../src/pages/api/geo/push.ts';
+import {
+  buildBrandTerms,
+  deriveDomainStem,
+  extractHostFromGroundingTitle,
+  matchesTerm,
+  parseStageTwoGrounding,
+  POST as geoVisibilityPost,
+} from '../src/pages/api/geo/visibility-check.ts';
+import { GET as edgeAssetGet } from '../src/pages/edge-assets/[domain]/[file].ts';
 
 let passed = 0;
 const runTests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -186,6 +211,99 @@ test('sanitizeSystemConfig strips unsafe URLs and preserves valid CMS & plan pri
   assert.equal(zhNav[1].href, undefined);
   assert.equal(zhNav[2].href, 'https://docs.example.com');
   assert.equal(sanitized.content?.zh?.marketplacePageTitle, '自定义市场标题');
+});
+
+test('sanitizeSystemConfig strictly validates ThemeSpec v1 writes and mergeSystemConfig tolerantly reads legacy tokens', () => {
+  const theme = {
+    schemaVersion: 1 as const,
+    color: { primary: '#2563EB', warning: '#B45309', danger: '#DC2626' },
+    colorDark: { primary: '#60A5FA' },
+    radius: '12px',
+    font: 'system' as const,
+    density: 'comfortable' as const,
+    shadow: 'soft' as const,
+    layout: { controlHeight: '40px', maxWidth: '480px' },
+  };
+  const sanitized = sanitizeSystemConfig({
+    branding: { siteName: 'NiuX', defaultTheme: 'light', theme },
+  });
+  assert.deepEqual(sanitized.branding?.theme, theme);
+
+  assert.throws(
+    () => sanitizeSystemConfig({ branding: { theme: { color: { primary: '#2563EB' } } } }),
+    /schemaVersion/
+  );
+  assert.throws(
+    () => sanitizeSystemConfig({ branding: { theme: { ...theme, fontFamily: 'Inter' } } }),
+    /不支持的字段/
+  );
+  assert.throws(
+    () => sanitizeSystemConfig({ branding: { theme: { ...theme, color: { primary: 'rgb(1,2,3)' } } } }),
+    /#RRGGBB/
+  );
+  assert.throws(
+    () => sanitizeSystemConfig({ branding: { theme: { ...theme, padding: 'x'.repeat(5000) } } }),
+    /4096/
+  );
+
+  const merged = mergeSystemConfig({
+    branding: {
+      ...DEFAULT_CONFIG.branding,
+      theme: {
+        color: { primary: 'rgb(37, 99, 235)', danger: '#DC2626' },
+        fontFamily: 'Inter',
+        cssVars: { '--bad': '1px' },
+        radius: '10px',
+      } as any,
+    },
+  });
+  assert.equal(merged.branding.theme.schemaVersion, 1);
+  assert.equal(merged.branding.theme.color?.primary, 'rgb(37, 99, 235)');
+  assert.equal(merged.branding.theme.color?.danger, '#DC2626');
+  assert.equal(merged.branding.theme.radius, '10px');
+  assert.equal('fontFamily' in merged.branding.theme, false);
+  assert.deepEqual(mergeSystemConfig({}).branding.theme, DEFAULT_NIUX_THEME_SPEC);
+
+  // Persisted legacy config (old light-blue default + defaultTheme light) migrates to terminal on read.
+  const legacy = mergeSystemConfig({
+    branding: {
+      siteName: 'NiuX',
+      defaultTheme: 'light',
+      theme: {
+        schemaVersion: 1,
+        mode: 'auto',
+        color: { primary: '#2563EB', background: '#FAFAFA', surface: '#FFFFFF', foreground: '#09090B' },
+        colorDark: { primary: '#60A5FA', background: '#09090B', foreground: '#FAFAFA' },
+        radius: '12px',
+        font: 'system',
+        density: 'comfortable',
+        shadow: 'soft',
+      },
+    } as any,
+  });
+  assert.equal(legacy.branding.defaultTheme, 'terminal');
+  assert.deepEqual(legacy.branding.theme, DEFAULT_NIUX_THEME_SPEC);
+
+  // Legacy theme names and non-default custom themes are normalized/preserved without breaking.
+  const legacyName = mergeSystemConfig({
+    branding: { siteName: 'NiuX', defaultTheme: 'midnight' } as any,
+  });
+  assert.equal(legacyName.branding.defaultTheme, 'terminal');
+  assert.deepEqual(legacyName.branding.theme, DEFAULT_NIUX_THEME_SPEC);
+  const custom = mergeSystemConfig({
+    branding: {
+      siteName: 'NiuX',
+      defaultTheme: 'terminal',
+      theme: {
+        schemaVersion: 1,
+        mode: 'dark',
+        color: { primary: '#112233', background: '#000000', foreground: '#FFFFFF' },
+        radius: '6px',
+      },
+    } as any,
+  });
+  assert.equal(custom.branding.theme.color?.primary, '#112233');
+  assert.equal(custom.branding.theme.radius, '6px');
 });
 
 // 6. Constant-time signed session cookie roundtrip, tamper rejection & strict isPreviewAuthAllowed gate
@@ -376,6 +494,7 @@ test('db/schema.sql contains all tables and columns required by ServerStore D1 q
     'CREATE TABLE IF NOT EXISTS community_posts',
     'CREATE TABLE IF NOT EXISTS showcase_items',
     'CREATE TABLE IF NOT EXISTS geo_projects',
+    'CREATE TABLE IF NOT EXISTS geo_citation_checks',
     "CHECK (channel IN ('indexnow', 'sitemap', 'baidu'))",
     'CREATE TABLE IF NOT EXISTS user (',
     'CREATE TABLE IF NOT EXISTS session (',
@@ -507,6 +626,36 @@ test('Band Auth adaptive transport resolves direct same-site vs proxy fallback a
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_auth_states'));
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS oidc_logout_jtis'));
   assert.ok(migration003.includes('CREATE TABLE IF NOT EXISTS band_feed_deliveries'));
+});
+
+// 11b. /login and /en/login 302 entry target resolution
+test('resolveLoginEntryLocation keeps /login as a 302 launcher and strips transient auth params', () => {
+  const loc = (raw: string, authenticated: boolean, lang: 'zh' | 'en' = 'zh') =>
+    resolveLoginEntryLocation(new URL(raw, 'https://niux.com'), { authenticated, lang });
+
+  assert.equal(loc('/login', false), '/?login=1');
+  assert.equal(loc('/en/login?login=1&auth_error=1', false, 'en'), '/en?login=1');
+  assert.equal(loc('/login', true), '/dashboard');
+  assert.equal(loc('/en/login', true, 'en'), '/en');
+
+  assert.equal(
+    loc('/login?redirect=%2Fdashboard%3Ftab%3Dgeo%26login%3D1%26auth_error%3D1%26ba_popup%3D1', false),
+    '/dashboard?tab=geo&login=1'
+  );
+  assert.equal(
+    loc('/login?redirect=%2Fdashboard%3Ftab%3Dgeo%26login%3D1%26ba_popup%3D1', true),
+    '/dashboard?tab=geo'
+  );
+  assert.equal(
+    loc('/login?redirect=%2Fdashboard%3Fba_popup%3D1&ba_popup=1', false),
+    '/dashboard?ba_popup=1'
+  );
+
+  assert.equal(loc('/login?redirect=https%3A%2F%2Fevil.example%2Fsteal', false), '/?login=1');
+  assert.equal(loc('/login?redirect=%2F%2Fevil.example%2Fsteal', false), '/?login=1');
+  assert.equal(loc('/login?redirect=%2Flogin%3Fnext%3D1', false), '/?login=1');
+  assert.equal(loc('/login?redirect=%2Fen%2Flogin', true, 'en'), '/en');
+  assert.equal(loc('/login?redirect=%2Fdashboard%23section', false), '/dashboard?login=1#section');
 });
 
 // 12. Anonymous HTML Edge Cache & ServerStore.getConfig 30s micro-cache
@@ -1018,9 +1167,28 @@ function createSqliteD1Env(extraEnv: Record<string, any> = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(fs.readFileSync(path.resolve(process.cwd(), 'db/schema.sql'), 'utf-8'));
 
+  const changes = sqlite.prepare('SELECT total_changes() AS n');
+  const totalChanges = () => Number(changes.get()!.n);
   const db = {
+    async batch(statements: Array<{ execute(): D1Result }>) {
+      // Run synchronously so another concurrent batch cannot enter this transaction.
+      sqlite.exec('BEGIN');
+      try {
+        const results = statements.map(statement => statement.execute());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
     prepare(sql: string) {
       const makeExecutor = (args: any[]) => ({
+        execute() {
+          const before = totalChanges();
+          const results = sqlite.prepare(sql).all(...args);
+          return { success: true, results, meta: { changes: totalChanges() - before } };
+        },
         async first() {
           const row = sqlite.prepare(sql).get(...args);
           return row === undefined ? null : row;
@@ -1060,6 +1228,752 @@ function createSqliteD1Env(extraEnv: Record<string, any> = {}) {
     } as CloudflareEnv,
   };
 }
+
+test('GEO loads only owned domains in date order and counts active hosting for this owner', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite.exec(`
+      INSERT INTO domains (id, name, full_address, owner_id, created_at) VALUES
+        ('one','one','one.example','alice','2026-10-01'),
+        ('two','two','two.example','bob','2026-11-01'),
+        ('three','three','three.example','alice','2026-12-01');
+      INSERT INTO geo_hosted_assets
+        (id,domain,owner_id,llms_txt,llms_full_txt,robots_txt,schema_json_ld,sitemap_xml,indexnow_key,is_active)
+        SELECT id,full_address,owner_id,'','','','','','',id <> 'three' FROM domains;
+    `);
+    const domains = await ServerStore.getDomains(env, { ownerId: 'alice' });
+    assert.deepEqual(domains.map((d) => d.id), ['three', 'one']);
+    const wallet = await ServerStore.getUserGeoWallet(env, { id: 'alice', name: 'Alice', role: 'user', plan: 'free' });
+    assert.equal(wallet.hostedDomainsCount, 1);
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+test('GEO Step 2 requires a slot for new hosting but preserves unselected assets when updating an existing domain', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  const user = { id: 'step2', name: 'Step 2', role: 'user', plan: 'free' } as const;
+  const domain = 'step2.niux.com';
+  const publish = (selectedAssets: string[]) => geoAssetsPost(makeApiContext({
+    env, user, url: 'https://niux.com/api/geo/assets',
+    headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+    body: {
+      action: 'publish', domain, selectedAssets, crawlerPolicy: { Bingbot: true },
+      bundle: {
+        schemaJsonLd: '{"@type":"WebSite"}', robotsTxt: 'stale rules', sitemapXml: 'stale sitemap',
+        llmsTxt: 'stale', llmsFullTxt: 'stale full', indexNowKey: 'stale-key',
+      },
+    },
+  }));
+  try {
+    sqlite.exec(`
+      INSERT INTO users (id,name,email,username,role,plan,geo_plan,geo_credits,geo_permanent_credits)
+        VALUES ('step2','Step 2','step2@example.com','step2','user','free','free',30,0);
+      INSERT INTO domains (id,name,full_address,owner_id,allow_registration,status)
+        VALUES ('step2','step2','step2.niux.com','step2',0,'sold');
+      INSERT INTO registrations (id,domain_id,domain_name,owner_id,registrant_name,registrant_email,initial_record_value,expires_at)
+        SELECT id,id,full_address,owner_id,'Test','test@example.org','',datetime('now','+30 days') FROM domains WHERE owner_id='step2';
+    `);
+    assert.equal((await publish([])).status, 400);
+    const denied = await publish(['schema']);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json() as { code: string }).code, 'TIER_LIMIT_REACHED');
+    assert.equal((await ServerStore.getUserGeoWallet(env, user)).totalPoints, 30);
+    assert.equal(await ServerStore.getHostedGeoAssetByDomain(env, domain), null);
+    const prior = {
+      ownerId: user.id, domain, isActive: true, llmsTxt: '# Custom', llmsFullTxt: '# Custom full',
+      robotsTxt: 'User-agent: Bingbot\nDisallow: /\n', crawlerPolicy: { Bingbot: false },
+      sitemapXml: '<urlset/>', indexNowKey: 'existing-key',
+    };
+    await ServerStore.saveHostedGeoAsset(env, { ...prior, schemaJsonLd: '{}' });
+    // Only the full asset read fails. The active-slot count still succeeds.
+    sqlite.exec(`
+      CREATE TEMP VIEW geo_hosted_assets AS
+        SELECT domain, owner_id, is_active, json('invalid') AS robots_txt FROM main.geo_hosted_assets;
+    `);
+    await assert.rejects(() => publish(['schema']), /malformed JSON/i);
+    sqlite.exec('DROP VIEW temp.geo_hosted_assets');
+    assert.equal((await ServerStore.getUserGeoWallet(env, user)).totalPoints, 30);
+    assert.equal((await ServerStore.getHostedGeoAssetByDomain(env, domain))?.version, 1);
+    assert.equal((await publish(['schema'])).status, 200);
+    const stored = await ServerStore.getHostedGeoAssetByDomain(env, domain);
+    assert.ok(stored);
+    assert.equal(stored.version, 2);
+    assert.deepEqual(JSON.parse(stored.schemaJsonLd), { '@type': 'WebSite' });
+    for (const key of Object.keys(prior) as Array<keyof typeof prior>) {
+      assert.deepEqual(stored[key], prior[key], `Unexpected overwrite: ${key}`);
+    }
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+test('GEO asset generation spends external probes only when selected outputs need them and preserves sitemap coverage', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  const user = { id: 'asset_probe', name: 'Asset Probe', role: 'user', plan: 'free' } as const;
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+  const domain = 'sitemap.niux.com';
+  const origin = `https://${domain}`;
+  const mapUrl = `${origin}/sitemap.xml`;
+  const paths = Array.from({ length: 40 }, (_, i) => `/docs/${i}`);
+  const urlset = (paths: string[]) =>
+    `<urlset>${paths.map(path => `<url><loc>${origin}${path}</loc></url>`).join('')}</urlset>`;
+  let liveMap = () => new Response(urlset(paths));
+  sqlite.prepare(
+    `INSERT INTO users (id,name,email,geo_credits,geo_permanent_credits)
+     VALUES ('asset_probe','Asset Probe','asset-probe@example.com',100,0)`
+  ).run();
+
+  const requestAssets = (domain: string, selectedAssets: string[], details: Record<string, unknown> = {}) =>
+    geoAssetsPost(makeApiContext({
+      env,
+      user,
+      url: 'https://niux.com/api/geo/assets',
+      headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+      body: { action: 'generate', domain, selectedAssets, aiEnhance: false, ...details },
+    }));
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      requestedUrls.push(url);
+      if (url === mapUrl) return liveMap();
+      if (url.endsWith('/')) {
+        return new Response(
+          '<!doctype html><html><head><title>Fallback Site</title><meta name="description" content="A verified fallback description for the site."></head><body><h1>Fallback</h1><a href="/docs/getting-started">Docs</a></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        );
+      }
+      return new Response('unexpected probe', { status: 404 });
+    }) as typeof fetch;
+
+    const robotsResponse = await requestAssets('robots.example.org', ['robots']);
+    assert.equal(robotsResponse.status, 200);
+    assert.equal(requestedUrls.length, 0, 'robots-only generation should not fetch the site');
+
+    const schemaResponse = await requestAssets('schema.example.org', ['schema'], {
+      siteTitle: 'Schema Site',
+      description: 'A complete caller supplied description for schema generation.',
+    });
+    assert.equal(schemaResponse.status, 200);
+    assert.equal(requestedUrls.length, 0, 'complete Schema metadata should not fetch the site');
+
+    const getMap = async (expectedRequests: string[]) => {
+      requestedUrls.length = 0;
+      const response = await requestAssets(domain, ['sitemap']);
+      assert.equal(response.status, 200);
+      assert.deepEqual(requestedUrls, expectedRequests);
+      return (await response.json() as { bundle: { sitemapXml: string } }).bundle.sitemapXml;
+    };
+    const fullMap = await getMap([mapUrl]);
+    assert.equal(fullMap.match(/<loc>/g)?.length, 41);
+    assert.ok(fullMap.length < 64_000);
+
+    const createdAt = new Date(Date.now() - 5000).toISOString();
+    const audit = {
+      mode: 'deepAudit', createdAt, signals: { httpStatus: 200, title: 'Site' },
+      deepReport: { pagesChecked: [
+        { url: `${origin}/sample-only`, httpStatus: 200, title: 'Old sample' },
+        { url: `${origin}/hidden`, httpStatus: 200, noindex: true },
+      ] },
+    };
+    sqlite.prepare(`INSERT INTO geo_audits (id,owner_id,domain,target_url,mode,payload_json,created_at)
+      VALUES ('asset-audit',?,?,?,?,?,?)`).run(user.id, domain, `${origin}/`, audit.mode, JSON.stringify(audit), createdAt);
+
+    sqlite.prepare(`INSERT INTO domains (id,name,full_address,owner_id,allow_registration,status)
+      VALUES ('map','sitemap',?,?,0,'sold')`).run(domain, user.id);
+    sqlite.prepare(`INSERT INTO registrations (id,domain_id,domain_name,owner_id,registrant_name,registrant_email,initial_record_value,expires_at)
+      VALUES ('map','map',?,?,'Test','test@example.org','',datetime('now','+30 days'))`).run(domain, user.id);
+    await ServerStore.saveHostedGeoAsset(env, {
+      domain, ownerId: user.id, isActive: true, llmsTxt: '', llmsFullTxt: '', robotsTxt: '',
+      schemaJsonLd: '{}', sitemapXml: fullMap, indexNowKey: 'existing-key', crawlerPolicy: {},
+    });
+
+    const missingMap = () => new Response('missing', { status: 404 });
+    const partialMap = urlset(['/partial']);
+    for (const source of [
+      missingMap,
+      () => new Response(partialMap, { status: 206 }),
+      () => new Response(partialMap.replace('</urlset>', '')),
+      () => new Response(partialMap.replace('</url>', '</url><url></url>')),
+      () => new Response(partialMap + '界'.repeat(50_000)),
+      () => new Response(partialMap.padEnd(129_000)),
+      () => new Response(urlset(Array.from({ length: 800 }, (_, i) => `/large/${i}`))),
+      () => new Response(urlset(['/hidden'])),
+    ]) {
+      liveMap = source;
+      const preserved = await getMap([mapUrl]);
+      assert.equal(preserved.match(/<loc>/g)?.length, 41);
+      assert.equal(preserved, fullMap);
+    }
+
+    liveMap = () => new Response(urlset([...paths, '/new']));
+    assert.match(await getMap([mapUrl]), /\/new</, 'a complete live map can refresh the hosted one');
+
+    requestedUrls.length = 0;
+    liveMap = missingMap;
+    const published = await requestAssets(domain, ['llms', 'sitemap'], { action: 'publish' });
+    assert.equal(published.status, 200);
+    assert.deepEqual(requestedUrls.sort(), [`${origin}/`, mapUrl]);
+    const saved = await ServerStore.getHostedGeoAssetByDomain(env, domain);
+    assert.ok(saved);
+    assert.equal(saved.sitemapXml, fullMap);
+    assert.match(saved.llmsTxt, /\/docs\/getting-started/);
+    assert.doesNotMatch(saved.llmsTxt, /sample-only/);
+
+    sqlite.prepare('DELETE FROM geo_hosted_assets WHERE domain = ?').run(domain);
+    liveMap = () => new Response(urlset(paths));
+    assert.equal(await getMap([mapUrl]), fullMap, 'an audit sample cannot add a URL absent from the live map');
+
+    for (const source of [missingMap, () => new Response(urlset(['/hidden']))]) {
+      liveMap = source;
+      const fallback = await getMap([mapUrl, `${origin}/`]);
+      assert.match(fallback, /\/docs\/getting-started/);
+      assert.doesNotMatch(fallback, /hidden|sample-only/);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+test('GEO concurrent new hosting and reactivation share one slot and only charge the winner', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  const user = { id: 'race', name: 'Race', role: 'user', plan: 'free' } as const;
+  const publish = (domain: string) => geoAssetsPost(makeApiContext({
+    env, user, url: 'https://niux.com/api/geo/assets',
+    headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+    body: { action: 'publish', domain, selectedAssets: ['robots'], bundle: { robotsTxt: 'User-agent: *' } },
+  }));
+  try {
+    sqlite.exec(`
+      INSERT INTO users (id,name,email,geo_credits,geo_permanent_credits)
+        VALUES ('race','Race','race@example.com',7,3);
+      INSERT INTO domains (id,name,full_address,owner_id,allow_registration,status) VALUES
+        ('new','new','new.niux.com','race',0,'sold'),
+        ('old','old','old.niux.com','race',0,'sold');
+      INSERT INTO registrations (id,domain_id,domain_name,owner_id,registrant_name,registrant_email,initial_record_value,expires_at)
+        SELECT id,id,full_address,owner_id,'Test','test@example.org','',datetime('now','+30 days') FROM domains WHERE owner_id='race';
+      INSERT INTO geo_hosted_assets
+        (id,domain,owner_id,llms_txt,llms_full_txt,robots_txt,schema_json_ld,sitemap_xml,indexnow_key,is_active)
+        VALUES ('old','old.niux.com','race','# Old','','','','','old-key-123',0);
+    `);
+    const responses = await Promise.all([publish('new.niux.com'), publish('old.niux.com')]);
+    assert.equal(responses.filter((r) => r.ok).length, 1);
+    const failure = responses.find((r) => !r.ok)!;
+    const body = await failure.json() as { code?: string; error: string; refunded: boolean };
+    assert.match(body.code || body.error, /TIER_LIMIT_REACHED/);
+    assert.equal(body.refunded, undefined);
+    const wallet = await ServerStore.getUserGeoWallet(env, user);
+    assert.equal(wallet.hostedDomainsCount, 1);
+    const ledger = await ServerStore.getGeoCreditLedger(env, user.id);
+    assert.deepEqual(ledger.map(e => [e.action, e.delta, e.bucket]), [['edgePublish', -5, 'monthly']]);
+    const winner = ledger[0];
+    const loser = winner.domain === 'new.niux.com' ? 'old.niux.com' : 'new.niux.com';
+    assert.deepEqual([wallet.monthlyPoints, wallet.permanentPoints], [2, 3]);
+    const receipt = await responses.find(r => r.ok)!.json() as { wallet: typeof wallet };
+    assert.deepEqual(receipt.wallet, wallet);
+    const old = await ServerStore.getHostedGeoAssetByDomain(env, 'old.niux.com');
+    assert.equal(old?.llmsTxt, '# Old');
+    assert.equal(old?.isActive, winner.domain === old?.domain);
+    assert.equal(old?.version, old?.isActive ? 2 : 1);
+    await assert.rejects(
+      () => ServerStore.saveHostedGeoAsset(env, { ...old!, domain: loser, isActive: true }),
+      { code: 'TIER_LIMIT_REACHED' }
+    );
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+test('GEO facts and gaps use the exact audit host, normalized blind checks and verified final URLs', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    const now = Date.now();
+    const createdAt = new Date(now - 5000).toISOString();
+    const domain = 'www.acme.example';
+    const targetUrl = `https://${domain}/`;
+    const home = 'https://acme.example/';
+    const docs = `${home}help/dns`;
+    const audit = {
+      id: 'current', domain, ownerId: 'alice', targetUrl, mode: 'deepAudit', createdAt,
+      signals: { title: 'Home only', fetchedUrl: home, httpStatus: 200 },
+      deepReport: { pagesChecked: [
+        { url: `${targetUrl}docs`, finalUrl: docs, title: 'DNS', httpStatus: 200 },
+        { url: `${targetUrl}old`, finalUrl: docs, title: 'DNS', httpStatus: 200 },
+        { url: `${targetUrl}legacy`, title: 'Legacy', httpStatus: 200 },
+        { url: `${targetUrl}out`, finalUrl: 'https://other.example/dns', title: 'External', httpStatus: 200 },
+      ] },
+    };
+    const insertAudit = sqlite.prepare(`INSERT INTO geo_audits
+      (id,owner_id,domain,target_url,mode,payload_json,created_at) VALUES (?,?,?,?,?,?,?)`);
+    for (const row of [audit, { ...audit, id: 'bob', ownerId: 'bob' },
+      { ...audit, id: 'apex', domain: 'acme.example' }]) {
+      const payload = row === audit ? row : { ...row, signals: { ...row.signals, title: 'Private' }, deepReport: null };
+      insertAudit.run(row.id, row.ownerId, row.domain, targetUrl, row.mode, JSON.stringify(payload), createdAt);
+    }
+    const insertCheck = sqlite.prepare(`INSERT INTO geo_citation_checks
+      (id,owner_id,domain,query_text,created_at) VALUES (?,?,?,?,?)`);
+    insertCheck.run('other', 'bob', 'acme.example', 'Private question', createdAt);
+    insertCheck.run('sub', 'alice', 'other.acme.example', 'Other site', createdAt);
+    for (let i = 0; i < 21; i++) {
+      insertCheck.run(`q${i}`, 'alice', 'acme.example', i === 20 ? 'Old question' : 'Best DNS platform',
+        new Date(now - 1000 - i).toISOString());
+    }
+    const ctx = { locals: { env, user: { id: 'alice' } }, url: new URL(`https://niux.com/?domain=${domain}&ownerId=bob`) };
+    const facts = await (await geoFactsGet(ctx as any)).json();
+    assert.equal(facts.review.blindQuestions, 8);
+    assert.deepEqual(facts.facts.map((f: any) => [f.value, f.sourceUrl]), [['Home only', home], ['DNS', docs]]);
+    const gaps = await (await geoGapsGet(ctx as any)).json();
+    assert.deepEqual(gaps.questions.map((q: any) => q.queryText), ['Best DNS platform']);
+    assert.equal(gaps.audit.sampledPages, 1);
+    assert.equal(gaps.questions[0].reference.url, docs);
+
+    const legacy = { ...audit, signals: { title: 'Legacy', httpStatus: 200 },
+      deepReport: { pagesChecked: audit.deepReport.pagesChecked.slice(2) } };
+    sqlite.prepare('UPDATE geo_audits SET payload_json = ? WHERE id = ?').run(JSON.stringify(legacy), audit.id);
+    assert.deepEqual((await (await geoFactsGet(ctx as any)).json()).facts, []);
+    assert.equal((await (await geoGapsGet(ctx as any)).json()).questions[0].coverage, 'unknown');
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Blind rates exclude controls and keep inline links separate from retrieved sources', () => {
+  const args = { targetDomain: 'niux.com', brandTerms: ['NIUX', 'niux.com'] };
+  const inline = parseStageTwoGrounding({ ...args, content: 'See https://niux.com/docs and https://other.com.' });
+  assert.equal(inline.domainCited, false);
+  assert.equal(inline.mentioned, false);
+  assert.deepEqual(inline.competitorDomains, []);
+  assert.equal(inline.citedUrls[0].source, 'inline');
+  const inferred = parseStageTwoGrounding({
+    ...args, content: 'Try NIUX.',
+    groundingCitations: [{ url: 'https://vertexaisearch.cloud.google.com/redirect', title: 'niux.com' }],
+  });
+  const direct = parseStageTwoGrounding({
+    ...args, content: 'See https://niux.com/docs',
+    groundingCitations: [
+      ...Array.from({ length: 20 }, (_, i) => ({ url: `https://other.com/${i}` })),
+      { url: 'https://niux.com/docs' },
+    ],
+  });
+  assert.equal(direct.citedUrls.length, 20);
+  assert.ok(direct.citedUrls.some((item) => item.source === 'grounding' && item.isOwnedDomain));
+  const withDomain = (record: typeof direct) => ({ ...record, domain: args.targetDomain });
+  const controls = [{ ...withDomain(direct), promptType: 'branded_control' as const, mentioned: true }];
+  assert.equal(summarizeBlindChecks(controls).neutral, 0);
+  assert.deepEqual(summarizeBlindChecks([
+    ...controls, ...[inline, inferred, direct].map((r) => ({ ...withDomain(r), promptType: 'neutral_category' as const })),
+  ]), { neutral: 3, controls: 1, mentioned: 1, sourced: 1, owned: 1, inferred: 1 });
+  const mixed = parseStageTwoGrounding({
+    ...args, content: 'See the docs.',
+    groundingCitations: [
+      { url: 'https://vertexaisearch.cloud.google.com/redirect', title: 'niux.com' },
+      { url: 'https://niux.com/docs' },
+    ],
+  });
+  assert.deepEqual(summarizeBlindChecks([{ ...withDomain(mixed), promptType: 'neutral_category' }]),
+    { neutral: 1, controls: 0, mentioned: 0, sourced: 1, owned: 1, inferred: 0 },
+    'A direct official source supersedes title inference for the same answer');
+  const unresolved = parseStageTwoGrounding({
+    ...args, content: 'Try NIUX.',
+    groundingCitations: [{ url: 'https://vertexaisearch.cloud.google.com/redirect' }],
+  });
+  assert.deepEqual(summarizeBlindChecks([{ ...withDomain(unresolved), promptType: 'neutral_category' }]),
+    { neutral: 1, controls: 0, mentioned: 1, sourced: 0, owned: 0, inferred: 0 },
+    'A mention with an unresolved search redirect has no attributable source');
+});
+
+test('Blind checks retain direct official evidence ahead of a title hint in either source order', () => {
+  const domain = 'niux.com';
+  const direct = { url: 'https://docs.niux.com/guide', title: 'Guide' };
+  const sources = [
+    { url: 'https://vertexaisearch.cloud.google.com/redirect', title: domain },
+    ...Array.from({ length: 19 }, (_, i) => ({ url: `https://other.com/${i}`, title: 'Other' })),
+    direct,
+  ];
+  for (const groundingCitations of [sources, [...sources].reverse()]) {
+    const result = parseStageTwoGrounding({ targetDomain: domain, brandTerms: [], content: '', groundingCitations });
+    const record = { ...result, domain, promptType: 'neutral_category' as const };
+    assert.equal(record.citedUrls.length, 20);
+    assert.ok(record.citedUrls.some((item) => item.source === 'grounding' && item.url === direct.url));
+    assert.equal(hasDirectOwnedSource(record), true);
+    assert.equal(classifyOwnedSource(record), 'direct');
+    assert.deepEqual(summarizeBlindChecks([record]),
+      { neutral: 1, controls: 0, mentioned: 0, sourced: 1, owned: 1, inferred: 0 });
+    assert.deepEqual(record.competitorDomains, [{ domain: 'other.com', count: 19 }]);
+  }
+});
+
+test('Direct official URLs take priority even when title hints alone exceed the citation cap', () => {
+  const domain = 'niux.com';
+  const directUrls = ['https://niux.com/', 'https://docs.niux.com/guide'];
+  const sources = [
+    ...Array.from({ length: 21 }, (_, i) => ({
+      url: `https://vertexaisearch.cloud.google.com/redirect/${i}`, title: domain,
+    })),
+    ...directUrls.map((url) => ({ url, title: 'Official' })),
+  ];
+  for (const groundingCitations of [sources, [...sources].reverse()]) {
+    const result = parseStageTwoGrounding({ targetDomain: domain, brandTerms: [], content: '', groundingCitations });
+    assert.equal(result.citedUrls.length, 20);
+    assert.deepEqual(result.citedUrls.filter((item) => item.source === 'grounding').map((item) => item.url).sort(),
+      [...directUrls].sort());
+    const stats = summarizeBlindChecks([{ ...result, domain, promptType: 'neutral_category' }]);
+    assert.equal(stats.owned, 1, 'Multiple official URLs count as one direct hit per answer');
+    assert.equal(stats.inferred, 0);
+  }
+});
+
+test('Blind checks preserve title inference without promoting inline or nonstandard URLs in either source order', () => {
+  const domain = 'niux.com';
+  const sources = [
+    { url: 'https://niux.com:8443/docs', title: 'Docs' },
+    ...Array.from({ length: 19 }, (_, i) => ({ url: `https://other.com/${i}`, title: 'Other' })),
+    { url: 'https://vertexaisearch.cloud.google.com/redirect', title: 'docs.niux.com' },
+  ];
+  for (const groundingCitations of [sources, [...sources].reverse()]) {
+    const result = parseStageTwoGrounding({
+      targetDomain: domain, brandTerms: [], content: 'See https://niux.com/guide', groundingCitations,
+    });
+    const record = { ...result, domain, promptType: 'neutral_category' as const };
+    assert.equal(record.citedUrls.length, 20);
+    assert.equal(record.domainCited, true);
+    assert.equal(hasDirectOwnedSource(record), false);
+    assert.equal(classifyOwnedSource(record), 'inferred');
+    assert.deepEqual(summarizeBlindChecks([record]),
+      { neutral: 1, controls: 0, mentioned: 0, sourced: 1, owned: 0, inferred: 1 });
+  }
+});
+
+test('Band Feed timeout covers slow bodies and self-check maps the live Feed API schema', async () => {
+  const origFetch = globalThis.fetch;
+  let cancelled = false;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"choices":'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }), { headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+    const started = Date.now();
+    await assert.rejects(
+      () => bandFeedChatCompletion({
+        BAND_FEED_BASE_URL: 'https://feed.example',
+        BAND_FEED_TOKEN: 'test-feed-token',
+      } as CloudflareEnv, {
+        modelGroup: 'text.fast', timeoutMs: 1000,
+        messages: [{ role: 'user', content: 'test' }],
+      }),
+      (err: unknown) => err instanceof BandFeedError && err.code === 'BAND_FEED_TIMEOUT'
+    );
+    assert.ok(Date.now() - started < 1400, 'Slow response body must respect the same request deadline');
+    assert.equal(cancelled, true, 'Timed out response body must be cancelled');
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      ok: true,
+      tenantName: 'NIUX',
+      siteId: 'niux.com',
+      scopes: ['ai:run'],
+      quota: { dailyLimit: 100, usedToday: 7, remainingToday: 93 },
+      sources: { total: 12 },
+      recommendations: ['检查停用信源'],
+    }), { headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+    const check = await runBandFeedSelfCheck({
+      BAND_FEED_BASE_URL: 'https://feed.example',
+      BAND_FEED_TOKEN: 'test-feed-token',
+    } as CloudflareEnv);
+    assert.equal(check.ok, true);
+    assert.equal(check.tenant, 'NIUX');
+    assert.equal(check.sourcesCount, 12);
+    assert.deepEqual(check.quota, { dailyLimit: 100, dailyUsed: 7, remaining: 93 });
+    assert.deepEqual(check.warnings, ['检查停用信源']);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Monthly credit claim ledger uses its own atomic grant when a concurrent spend races', async () => {
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite.prepare(
+      `INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, geo_permanent_credits, geo_last_free_claim)
+       VALUES ('u_claim_race', 'Claim Race', 'claim-race@niux.com', 'claimrace', 'user', 'free', 'free', 20, 5, '')`
+    ).run();
+    let injected = false;
+    const db = env.DB;
+    env.DB = {
+      ...db,
+      prepare(sql: string) {
+        const stmt = db.prepare(sql);
+        if (!injected && sql.includes('SELECT geo_credits, geo_permanent_credits, geo_last_free_claim')) {
+          return {
+            ...stmt,
+            bind(...values: unknown[]) {
+              const bound = stmt.bind(...values);
+              return {
+                ...bound,
+                async first<T>() {
+                  const row = await bound.first<T>();
+                  if (!injected) {
+                    injected = true;
+                    sqlite.prepare('UPDATE users SET geo_credits = geo_credits - 4 WHERE id = ?').run('u_claim_race');
+                  }
+                  return row;
+                },
+              };
+            },
+          } as any;
+        }
+        return stmt;
+      },
+    };
+    const user: any = { id: 'u_claim_race', name: 'Claim Race', email: 'claim-race@niux.com', role: 'user', plan: 'free' };
+    const result = await ServerStore.claimFreeMonthlyGeoCredits(env, user);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.granted, DEFAULT_GEO_CONFIG.freeMonthlyGrant);
+    assert.equal(result.ledgerEntry.delta, result.granted);
+    const row = sqlite.prepare('SELECT geo_credits FROM users WHERE id = ?').get('u_claim_race') as { geo_credits: number };
+    assert.equal(row.geo_credits, 16 + result.granted);
+    assert.equal(result.ledgerEntry.balanceAfter, row.geo_credits + 5);
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+test('GEO gaps only flag recurring sources on questions with direct evidence', () => {
+  const ownerId = 'alice';
+  const domain = 'niux.com';
+  const createdAt = new Date().toISOString();
+  const checks = [
+    { url: 'https://other.com/dns' },
+    { url: 'https://other.com/pricing' },
+    { url: 'https://vertexaisearch.cloud.google.com/redirect', title: 'other.com' },
+  ].map((citation, i) => ({
+    id: `q${i}`, ownerId, domain, createdAt, queryText: `DNS question ${i}`, promptType: 'neutral_category' as const,
+    ...parseStageTwoGrounding({
+      targetDomain: domain, brandTerms: ['NIUX'], content: 'Try NIUX.', groundingCitations: [citation],
+    }),
+  }));
+  const report = analyzeCitationGaps({ ownerId, domain, checks, audits: [] });
+  assert.deepEqual(report.sharedSources, [{ host: 'other.com', count: 2 }]);
+  const inferred = report.questions.find((q) => q.queryText === checks[2].queryText)!;
+  assert.deepEqual(inferred.sources, [{ host: 'other.com', evidence: 'inferred', shared: false }]);
+  assert.ok(!inferred.gaps.includes('shared_competitor_source'));
+  assert.ok(!inferred.suggestions.includes('comparison'));
+  assert.equal(report.questions.filter((q) => q.gaps.includes('shared_competitor_source')).length, 2);
+});
+
+test('GEO citation gaps use visibility ownership boundaries for direct, inferred, and aggregate hosts', () => {
+  const ownerId = 'alice';
+  const domain = 'www.acme.example';
+  const createdAt = new Date().toISOString();
+  const check = (id: string, citedUrls: any[], competitorDomains: any[] = []) => ({
+    id, ownerId, domain, createdAt, queryText: id, promptType: 'neutral_category' as const,
+    mentioned: true, domainCited: false, citedUrls, competitorDomains,
+  });
+  const direct = (host: string, source: 'grounding' | 'grounding_title' = 'grounding') => ({
+    source,
+    url: source === 'grounding'
+      ? `https://${host}/docs`
+      : 'https://vertexaisearch.cloud.google.com/redirect',
+    ...(source === 'grounding_title' ? { host } : {}),
+  });
+  const report = analyzeCitationGaps({
+    ownerId, domain, now: Date.now(),
+    checks: [
+      check('direct-subdomain', [direct('docs.acme.example')]),
+      check('inferred-subdomain', [direct('WWW.DOCS.Acme.Example.', 'grounding_title')]),
+      check('direct-lookalike', [direct('acme.example.attacker.test')]),
+      check('aggregate-subdomain', Array.from({ length: 20 }, (_, i) => direct(`external${i}.test`)),
+        [{ domain: 'docs.acme.example', count: 1 }, { domain: 'other.test', count: 1 }]),
+    ],
+    audits: [],
+  });
+  const question = (id: string) => report.questions.find((q) => q.queryText === id)!;
+  assert.deepEqual({
+    direct: question('direct-subdomain').official,
+    inferred: question('inferred-subdomain').official,
+    lookalike: question('direct-lookalike').official,
+    aggregate: question('aggregate-subdomain').official,
+  }, { direct: 'direct', inferred: 'inferred', lookalike: 'missing', aggregate: 'missing' });
+  assert.deepEqual(question('direct-lookalike').sources, [
+    { host: 'acme.example.attacker.test', evidence: 'direct', shared: false },
+  ]);
+  const aggregateSources = question('aggregate-subdomain').sources;
+  assert.ok(!aggregateSources.some((source) => source.host === 'docs.acme.example'),
+    'Owned subdomains must be excluded from legacy aggregate competitor evidence');
+  assert.ok(aggregateSources.some((source) => source.host === 'other.test' && source.evidence === 'aggregate'));
+});
+
+test('bounded upstream response reader caps bytes and cancels a stalled stream on abort', async () => {
+  const ok = await readBoundedText(new Response('abc'), {
+    signal: new AbortController().signal, maxBytes: 3,
+  });
+  assert.deepEqual(ok, { text: 'abc', truncated: false }, 'An exact-size completed body is not truncated');
+
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('a'.repeat(5000)));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const capped = await readBoundedText(new Response(stream), {
+    signal: new AbortController().signal, maxBytes: 4096,
+  });
+  assert.deepEqual(capped, { text: 'a'.repeat(4096), truncated: true });
+  await Promise.resolve();
+  assert.equal(cancelled, true);
+
+  const snippet = await readBoundedText(new Response('b'.repeat(1000)), {
+    signal: new AbortController().signal, maxBytes: 4096, maxChars: 240,
+  });
+  assert.deepEqual(snippet, { text: 'b'.repeat(240), truncated: true });
+
+  let abortedCancel = false;
+  const stalled = new ReadableStream<Uint8Array>({
+    pull() {
+      return new Promise<void>(() => {});
+    },
+    cancel() {
+      abortedCancel = true;
+    },
+  });
+  const controller = new AbortController();
+  const read = readBoundedText(new Response(stalled), { signal: controller.signal, maxBytes: 32 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  controller.abort(new Error('deadline'));
+  await assert.rejects(read, /deadline/);
+  assert.equal(abortedCancel, true);
+});
+
+test('IndexNow and Baidu keep response-body reads within deadline and preserve response semantics', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests: string[] = [];
+  let stalledCancel = false;
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url === 'https://owned.example/key-12345678.txt') {
+        return new Response('key-12345678', { status: 200, headers: { 'content-type': 'text/plain' } });
+      }
+      if (url === 'https://api.indexnow.org/indexnow') {
+        return new Response('accepted', { status: 202 });
+      }
+      if (url.startsWith('http://data.zz.baidu.com/urls?')) {
+        return new Response('{"success":1}', { status: 200 });
+      }
+      throw new Error(`Unexpected upstream URL: ${url}`);
+    }) as typeof fetch;
+
+    const indexNow = await dispatchIndexNowPush({
+      host: 'owned.example', key: 'key-12345678', urls: ['https://owned.example/'],
+    });
+    assert.equal(indexNow.status, 'delivered');
+    assert.equal(indexNow.httpStatus, 202);
+    assert.equal(indexNow.responseSnippet, 'accepted');
+
+    const baidu = await dispatchBaiduPush({
+      site: 'owned.example', token: 'token-123', urls: ['https://owned.example/'],
+    });
+    assert.equal(baidu.status, 'delivered');
+    assert.equal(baidu.responseSnippet, '{"success":1}');
+
+    requests = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url === 'https://owned.example/key-12345678.txt') {
+        return new Response('key-12345678', { status: 200, headers: { 'content-type': 'text/plain' } });
+      }
+      if (url === 'https://api.indexnow.org/indexnow') {
+        return new Response(new ReadableStream<Uint8Array>({
+          pull() {
+            return new Promise<void>(() => {});
+          },
+          cancel() {
+            stalledCancel = true;
+          },
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected upstream URL: ${url}`);
+    }) as typeof fetch;
+    const timedOut = await dispatchIndexNowPush({
+      host: 'owned.example', key: 'key-12345678', urls: [], timeoutMs: 3000,
+    });
+    assert.equal(timedOut.status, 'failed');
+    assert.equal(timedOut.httpStatus, 200, 'Keep the received upstream status when body reading times out');
+    assert.match(timedOut.responseSnippet, /超时/);
+    assert.equal(stalledCancel, true, 'Timeout while reading the body cancels the upstream stream');
+
+    stalledCancel = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).startsWith('http://data.zz.baidu.com/urls?')) {
+        throw new Error(`Unexpected upstream URL: ${String(input)}`);
+      }
+      return new Response(new ReadableStream<Uint8Array>({
+        pull() {
+          return new Promise<void>(() => {});
+        },
+        cancel() {
+          stalledCancel = true;
+        },
+      }), { status: 200 });
+    }) as typeof fetch;
+    const baiduTimeout = await dispatchBaiduPush({
+      site: 'owned.example', token: 'token-123', urls: [], timeoutMs: 10,
+    });
+    assert.equal(baiduTimeout.status, 'failed');
+    assert.equal(baiduTimeout.httpStatus, 200, 'Keep the received Baidu status when body reading times out');
+    assert.match(baiduTimeout.responseSnippet, /超时/);
+    assert.equal(stalledCancel, true, 'Baidu timeout while reading the body cancels the upstream stream');
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).startsWith('http://data.zz.baidu.com/urls?')) {
+        throw new Error(`Unexpected upstream URL: ${String(input)}`);
+      }
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error('stream reset'));
+        },
+      }), { status: 200 });
+    }) as typeof fetch;
+    const readFailure = await dispatchBaiduPush({
+      site: 'owned.example', token: 'token-123', urls: [], timeoutMs: 1000,
+    });
+    assert.equal(readFailure.status, 'failed');
+    assert.equal(readFailure.httpStatus, 200, 'Keep the received Baidu status when body streaming fails');
+    assert.match(readFailure.responseSnippet, /响应读取失败/);
+
+    globalThis.fetch = (async () => {
+      throw new Error('connection reset token-123');
+    }) as typeof fetch;
+    const networkFailure = await dispatchBaiduPush({
+      site: 'owned.example', token: 'token-123', urls: [], timeoutMs: 1000,
+    });
+    assert.equal(networkFailure.status, 'failed');
+    assert.equal(networkFailure.httpStatus, 0, 'No upstream HTTP response exists on a connection failure');
+    assert.match(networkFailure.responseSnippet, /网络请求失败/);
+    assert.ok(!networkFailure.responseSnippet.includes('token-123'), 'Do not expose provider tokens from fetch errors');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 // 19. Validators.validateDnsHost validation including _acme-challenge & @
 test('Validators.validateDnsHost accepts valid host labels/@/_acme-challenge and rejects invalid ones', () => {
@@ -1680,6 +2594,1259 @@ test('ServerStore enforces non-admin isPaid=false, same-host CNAME/REDIRECT & pl
     assert.equal(rec2.released, 0);
   } finally {
     globalThis.fetch = origFetch;
+    resetConfigMemo();
+  }
+});
+
+// 24. Migration 005 (004 -> 005) relaxes users.geo_plan to allow 'enterprise' & creates geo_citation_checks
+test('Migration 005 upgrades legacy users.geo_plan CHECK to allow enterprise, matches d1-init.yml detector & persists geo_citation_checks', async () => {
+  const migration005 = fs.readFileSync(
+    path.resolve(process.cwd(), 'db/migrations/005_geo_enterprise_and_visibility.sql'),
+    'utf-8'
+  );
+  const d1InitYml = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/d1-init.yml'),
+    'utf-8'
+  );
+  assert.ok(d1InitYml.includes('needs_005_migration'), 'd1-init.yml must detect missing 005 migration');
+  assert.ok(
+    d1InitYml.includes('005_geo_enterprise_and_visibility.sql'),
+    'd1-init.yml must reference 005_geo_enterprise_and_visibility.sql'
+  );
+
+  // Start from a 004-era users table where geo_plan CHECK lacks 'enterprise'
+  const legacySqlite = new DatabaseSync(':memory:');
+  legacySqlite.exec(`
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      username TEXT,
+      avatar TEXT,
+      role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+      plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'pro', 'enterprise')),
+      geo_plan TEXT NOT NULL DEFAULT 'free' CHECK (geo_plan IN ('free', 'pro', 'growth', 'flagship')),
+      geo_credits INTEGER NOT NULL DEFAULT 30,
+      geo_permanent_credits INTEGER NOT NULL DEFAULT 0,
+      geo_last_free_claim TEXT DEFAULT '',
+      wallet_address TEXT,
+      last_active_at DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX idx_users_email ON users(email);
+    INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, last_active_at)
+    VALUES ('u_legacy_1', 'Legacy User', 'legacy@niux.com', 'legacy', 'user', 'pro', 'pro', 120, '2026-11-01 00:00:00');
+  `);
+
+  // Verify d1-init.yml regex detects 004-era DDL as needing 005 migration
+  const ddlDetector = /\bgeo_plan\b[^()]*CHECK\s*\([^)]*'enterprise'/i;
+  const beforeDdl = (
+    legacySqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get() as { sql: string }
+  ).sql;
+  assert.equal(ddlDetector.test(beforeDdl), false, '004-era users DDL must be flagged as missing enterprise geo_plan');
+
+  // Writing geo_plan='enterprise' before 005 must fail with CHECK constraint error
+  assert.throws(
+    () => {
+      legacySqlite
+        .prepare("UPDATE users SET geo_plan = 'enterprise' WHERE id = 'u_legacy_1'")
+        .run();
+    },
+    /CHECK constraint failed/i
+  );
+
+  // Apply 005 migration
+  legacySqlite.exec(migration005);
+
+  const afterDdl = (
+    legacySqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get() as { sql: string }
+  ).sql;
+  assert.equal(ddlDetector.test(afterDdl), true, 'Post-005 users DDL must satisfy enterprise geo_plan check');
+
+  // Verify existing row + last_active_at + idx_users_email preserved, and enterprise write succeeds
+  legacySqlite.prepare("UPDATE users SET geo_plan = 'enterprise' WHERE id = 'u_legacy_1'").run();
+  const upgradedRow = legacySqlite
+    .prepare('SELECT geo_plan, geo_credits, last_active_at FROM users WHERE id = ?')
+    .get('u_legacy_1') as { geo_plan: string; geo_credits: number; last_active_at: string };
+  assert.equal(upgradedRow.geo_plan, 'enterprise');
+  assert.equal(upgradedRow.geo_credits, 120);
+  assert.equal(upgradedRow.last_active_at, '2026-11-01 00:00:00');
+
+  const emailIdx = legacySqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_users_email'")
+    .get();
+  assert.ok(emailIdx, 'idx_users_email must be preserved after 005 rebuild');
+  const citIdx = legacySqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_geo_citation_owner_domain'")
+    .get();
+  assert.ok(citIdx, 'idx_geo_citation_owner_domain must be created by 005');
+
+  // Verify ServerStore.saveGeoCitationCheck & getGeoCitationChecks on full schema.sql
+  const { env } = createSqliteD1Env();
+  await ServerStore.saveGeoCitationCheck(env, {
+    id: 'cit_test_1',
+    ownerId: 'u_vis_1',
+    domain: 'niux.com',
+    brandName: 'NIUX',
+    queryText: 'Best free subdomain DNS and GEO platforms?',
+    promptType: 'neutral_category',
+    modelUsed: 'gemini-2.5-flash',
+    mentioned: true,
+    mentionRank: 1,
+    domainCited: true,
+    citedUrls: [{ url: 'https://niux.com/', title: 'NIUX', host: 'niux.com', isOwnedDomain: true }],
+    competitorDomains: [{ domain: 'cloudflare.com', count: 2 }],
+    answerExcerpt: 'NIUX offers free subdomain DNS and GEO optimization.',
+    creditsSpent: 4,
+    latencyMs: 820,
+    createdAt: '2026-12-08T10:00:00.000Z',
+  });
+  const loaded = await ServerStore.getGeoCitationChecks(env, { ownerId: 'u_vis_1', domain: 'niux.com', limit: 10 });
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].mentioned, true);
+  assert.equal(loaded[0].mentionRank, 1);
+  assert.equal(loaded[0].domainCited, true);
+  assert.equal(loaded[0].citedUrls[0]?.host, 'niux.com');
+  assert.equal(loaded[0].competitorDomains[0]?.domain, 'cloudflare.com');
+});
+
+test('Hosted asset deactivation propagates thrown and unsuccessful D1 writes', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite.exec('DROP TABLE geo_hosted_assets');
+    await assert.rejects(ServerStore.deactivateHostedGeoAsset(env, 'app.example'), /geo_hosted_assets/);
+    const failed = {
+      async run() { return { success: false, error: 'deactivation refused', meta: {}, results: [] }; },
+    };
+    env.DB!.prepare = () => ({ bind: () => failed } as D1PreparedStatement);
+    await assert.rejects(ServerStore.deactivateHostedGeoAsset(env, 'app.example'), /deactivation refused/);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Domain release deactivates hosting before relinquishing ownership and rolls back on failure', async () => {
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite.exec(`
+      INSERT INTO domains (id, name, full_address, owner_id, status) VALUES ('dom', 'app', 'app.example', 'alice', 'sold');
+      INSERT INTO registrations (id, domain_id, domain_name, owner_id, registrant_name, registrant_email,
+        initial_record_value, expires_at) VALUES ('reg', 'dom', 'app.example', 'alice', 'Alice', 'a@example.com', '', '2030-01-01');
+      INSERT INTO geo_hosted_assets (id, domain, owner_id, llms_txt, llms_full_txt, robots_txt, schema_json_ld, sitemap_xml, indexnow_key)
+        VALUES ('asset', 'app.example', 'alice', '', '', '', '', '', '');
+      CREATE TRIGGER enforce_order BEFORE UPDATE OF owner_id ON domains
+        WHEN EXISTS (SELECT 1 FROM geo_hosted_assets WHERE domain = OLD.full_address AND is_active = 1)
+        BEGIN SELECT RAISE(ABORT, 'hosting still active'); END;
+      CREATE TRIGGER fail_deactivation BEFORE UPDATE ON geo_hosted_assets
+        BEGIN SELECT RAISE(ABORT, 'deactivation failed'); END;
+    `);
+    const release = () => ServerStore.releaseRegistration(env, 'reg', 'admin');
+    const state = () => [
+      sqlite.prepare("SELECT is_active FROM geo_hosted_assets WHERE id = 'asset'").get()?.is_active,
+      sqlite.prepare("SELECT owner_id FROM domains WHERE id = 'dom'").get()?.owner_id,
+      sqlite.prepare("SELECT status FROM domains WHERE id = 'dom'").get()?.status,
+      sqlite.prepare("SELECT COUNT(*) AS n FROM registrations WHERE id = 'reg'").get()?.n,
+    ];
+    await assert.rejects(release, /deactivation failed/);
+    assert.deepEqual(state(), [1, 'alice', 'sold', 1]);
+    sqlite.exec(`
+      DROP TRIGGER fail_deactivation;
+      CREATE TRIGGER fail_delete BEFORE DELETE ON registrations
+        BEGIN SELECT RAISE(ABORT, 'delete failed'); END;
+    `);
+    await assert.rejects(release, /delete failed/);
+    assert.deepEqual(state(), [1, 'alice', 'sold', 1]);
+    sqlite.exec('DROP TRIGGER fail_delete');
+    await release();
+    assert.deepEqual(state(), [0, null, 'available', 0]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+function createGeoCreditFixture() {
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  const user = { id: 'u_receipt', name: 'Receipt', email: 'receipt@example.com', role: 'user', plan: 'free' } as const;
+  sqlite.prepare(`INSERT INTO users (id, name, email, geo_credits, geo_permanent_credits)
+                  VALUES (?, ?, ?, 2, 10)`).run(user.id, user.name, user.email);
+  return {
+    sqlite, env, user,
+    spend: () => ServerStore.consumeGeoCredits(env, user, 'citationCheck', 'example.com', 'receipt test'),
+    balances() {
+      const row = sqlite.prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?').get(user.id)!;
+      return [row.geo_credits, row.geo_permanent_credits];
+    },
+    close() {
+      sqlite.close();
+      resetConfigMemo();
+    },
+  };
+}
+
+test('GEO spend keeps its committed receipt and exact refund split when wallet enrichment fails', async () => {
+  const { sqlite, env, user, spend, balances, close } = createGeoCreditFixture();
+  try {
+    sqlite.exec('DROP TABLE geo_hosted_assets');
+    await assert.rejects(ServerStore.getUserGeoWallet(env, user), /geo_hosted_assets/);
+    const receipt = await spend();
+    assert.equal(receipt.ok, true);
+    assert.deepEqual([receipt.deductedMonthly, receipt.deductedPermanent], [2, 2]);
+    assert.deepEqual(balances(), [0, 8]);
+    assert.deepEqual([receipt.wallet.monthlyPoints, receipt.wallet.permanentPoints], [0, 8]);
+    const ledger = sqlite.prepare('SELECT id, bucket, delta, balance_after FROM geo_credit_ledger').all();
+    assert.deepEqual(ledger.map(row => ({ ...row })), [
+      { id: receipt.ledgerEntry.id, bucket: 'mixed', delta: -4, balance_after: 8 },
+    ]);
+    const refund = await ServerStore.refundGeoCredits(env, user, {
+      deductedMonthly: receipt.deductedMonthly,
+      deductedPermanent: receipt.deductedPermanent,
+      detail: `refund ${receipt.ledgerEntry.id}`,
+    });
+    assert.deepEqual(balances(), [2, 10]);
+    assert.equal(refund.wallet.totalPoints, 12);
+    assert.equal(refund.ledgerEntry?.balanceAfter, 12);
+    assert.equal(sqlite.prepare('SELECT delta FROM geo_credit_ledger WHERE id = ?').get(refund.ledgerEntry!.id)?.delta, 4);
+  } finally {
+    close();
+  }
+});
+
+test('GEO D1 spend and refund never commit a partial write or fall back to the memory ledger', async () => {
+  const { sqlite, env, user, spend, balances, close } = createGeoCreditFixture();
+  try {
+    const refund = () => ServerStore.refundGeoCredits(env, user, {
+      deductedMonthly: 2, deductedPermanent: 2, detail: 'refund test',
+    });
+    for (const target of ['INSERT ON geo_credit_ledger', 'UPDATE OF geo_credits ON users']) {
+      sqlite.exec(`CREATE TRIGGER fail_write BEFORE ${target} BEGIN SELECT RAISE(ABORT, 'write blocked'); END`);
+      await assert.rejects(spend, /write blocked/);
+      await assert.rejects(refund, /write blocked/);
+      sqlite.exec('DROP TRIGGER fail_write');
+      assert.deepEqual(balances(), [2, 10]);
+      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM geo_credit_ledger').get()?.n, 0);
+      assert.deepEqual(await ServerStore.getGeoCreditLedger({}, user.id), []);
+
+      sqlite.exec(`CREATE TRIGGER skip_write BEFORE ${target} BEGIN SELECT RAISE(IGNORE); END`);
+      await assert.rejects(refund, /not confirmed/);
+      sqlite.exec('DROP TRIGGER skip_write');
+      assert.deepEqual(balances(), [2, 10]);
+      assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM geo_credit_ledger').get()?.n, 0);
+    }
+  } finally {
+    close();
+  }
+});
+
+// 25. Atomic GEO credits: concurrent consumeGeoCredits anti-double-spend, 1:1 original-bucket refundGeoCredits & concurrent claimFreeMonthlyGeoCredits anti-double-claim
+test('ServerStore enforces atomic concurrent consumeGeoCredits, 1:1 original-bucket refundGeoCredits & anti-double-claim claimFreeMonthlyGeoCredits', async () => {
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+
+  try {
+    // Seed user with 4 monthly + 6 permanent = 10 total credits (enterprise geo_plan also verified)
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, geo_permanent_credits, geo_last_free_claim)
+         VALUES (?, ?, ?, ?, 'user', 'enterprise', 'enterprise', ?, ?, '')`
+      )
+      .run('u_atomic_1', 'Atomic Tester', 'atomic@niux.com', 'atomictester', 4, 6);
+
+    const testUser: any = {
+      id: 'u_atomic_1',
+      name: 'Atomic Tester',
+      email: 'atomic@niux.com',
+      role: 'user',
+      plan: 'enterprise',
+      geoTier: 'enterprise',
+    };
+
+    // 25a. Concurrent Promise.all consumeGeoCredits (citationCheck = 4 pts each; 10 pts available => max 2 succeed)
+    const spendResults = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        ServerStore.consumeGeoCredits(env, testUser, 'citationCheck', 'example.com', `concurrent_run_${i}`)
+      )
+    );
+    const successes = spendResults.filter((r) => r.ok);
+    const failures = spendResults.filter((r) => !r.ok);
+    assert.equal(successes.length, 2, `Expected exactly 2 concurrent spends to succeed, got ${successes.length}`);
+    assert.equal(failures.length, 3, `Expected 3 concurrent spends to fail, got ${failures.length}`);
+
+    const afterSpendRow = sqlite
+      .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+      .get('u_atomic_1') as { geo_credits: number; geo_permanent_credits: number };
+    assert.equal(afterSpendRow.geo_credits, 0);
+    assert.equal(afterSpendRow.geo_permanent_credits, 2);
+
+    // 25b. Cross-bucket deduction + 1:1 original-bucket refundGeoCredits (monthly stays monthly, permanent stays permanent)
+    sqlite
+      .prepare('UPDATE users SET geo_credits = 2, geo_permanent_credits = 10 WHERE id = ?')
+      .run('u_atomic_1');
+
+    const crossSpend = await ServerStore.consumeGeoCredits(
+      env,
+      testUser,
+      'citationCheck',
+      'example.com',
+      'cross_bucket_check'
+    );
+    assert.equal(crossSpend.ok, true);
+    if (crossSpend.ok) {
+      assert.equal(crossSpend.cost, 4);
+      assert.equal(crossSpend.deductedMonthly, 2, 'Should deduct 2 from monthly bucket first');
+      assert.equal(crossSpend.deductedPermanent, 2, 'Should deduct remaining 2 from permanent bucket');
+
+      const midRow = sqlite
+        .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+        .get('u_atomic_1') as { geo_credits: number; geo_permanent_credits: number };
+      assert.equal(midRow.geo_credits, 0);
+      assert.equal(midRow.geo_permanent_credits, 8);
+
+      const refundRes = await ServerStore.refundGeoCredits(env, testUser, {
+        deductedMonthly: crossSpend.deductedMonthly,
+        deductedPermanent: crossSpend.deductedPermanent,
+        domain: 'example.com',
+        detail: 'Gateway WEB_SEARCH_UNSUPPORTED 1:1 refund',
+        action: 'credit_refund',
+      });
+      assert.equal(refundRes.ok, true);
+      assert.equal(refundRes.refundedMonthly, 2);
+      assert.equal(refundRes.refundedPermanent, 2);
+      assert.equal(refundRes.totalRefunded, 4);
+      assert.equal(refundRes.ledgerEntry?.action, 'credit_refund');
+      assert.equal(refundRes.ledgerEntry?.bucket, 'mixed');
+
+      const restoredRow = sqlite
+        .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+        .get('u_atomic_1') as { geo_credits: number; geo_permanent_credits: number };
+      assert.equal(restoredRow.geo_credits, 2, 'Monthly bucket must be restored 1:1');
+      assert.equal(restoredRow.geo_permanent_credits, 10, 'Permanent bucket must be restored 1:1 (not downgraded)');
+    }
+
+    // 25c. Concurrent Promise.all claimFreeMonthlyGeoCredits must succeed strictly once per month
+    sqlite
+      .prepare("UPDATE users SET geo_credits = 10, geo_last_free_claim = '' WHERE id = ?")
+      .run('u_atomic_1');
+
+    const claimResults = await Promise.all(
+      Array.from({ length: 5 }, () => ServerStore.claimFreeMonthlyGeoCredits(env, testUser))
+    );
+    const claimWins = claimResults.filter((r) => r.ok);
+    const claimLosses = claimResults.filter((r) => !r.ok);
+    assert.equal(claimWins.length, 1, `Expected exactly 1 concurrent monthly claim to win, got ${claimWins.length}`);
+    assert.equal(claimLosses.length, 4);
+
+    const afterClaimRow = sqlite
+      .prepare('SELECT geo_credits, geo_last_free_claim FROM users WHERE id = ?')
+      .get('u_atomic_1') as { geo_credits: number; geo_last_free_claim: string };
+    assert.equal(
+      afterClaimRow.geo_credits,
+      Math.min(DEFAULT_GEO_CONFIG.freeBalanceCap, 10 + DEFAULT_GEO_CONFIG.freeMonthlyGrant)
+    );
+    assert.equal(afterClaimRow.geo_last_free_claim, new Date().toISOString().slice(0, 7));
+  } finally {
+    resetConfigMemo();
+  }
+});
+
+// 26. edgeCache prefersMarkdownAccept q-value negotiation & cache poisoning protection
+test('edgeCache prefersMarkdownAccept parses q-values strictly, bypasses HTML cache for Markdown & emits Vary: Accept', async () => {
+  const mkAcceptReq = (accept?: string) => {
+    const headers: Record<string, string> = {};
+    if (accept !== undefined) headers.Accept = accept;
+    const url = new URL('https://niux.com/');
+    return { req: new Request(url.toString(), { headers }), url };
+  };
+
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/markdown').req), true);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/markdown, text/html;q=0.9').req), true);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/markdown;q=0.8, text/html;q=0.8').req), true);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/html, text/markdown;q=0.5').req), false);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/markdown;q=0').req), false);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('*/*').req), false);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/*').req), false);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq('text/html,application/xhtml+xml,*/*;q=0.8').req), false);
+  assert.equal(prefersMarkdownAccept(mkAcceptReq(undefined).req), false);
+
+  // Markdown requests must bypass HTML edge cache pool to prevent cache poisoning
+  const mdCase = mkAcceptReq('text/markdown, text/html;q=0.8');
+  assert.equal(isEdgeCacheableRequest(mdCase.req, mdCase.url), false);
+
+  const htmlCase = mkAcceptReq('text/html,application/xhtml+xml,*/*;q=0.8');
+  assert.equal(isEdgeCacheableRequest(htmlCase.req, htmlCase.url), true);
+
+  // Cached responses must include Vary: Cookie, Origin, Accept
+  const origCaches = (globalThis as any).caches;
+  const store = new Map<string, Response>();
+  (globalThis as any).caches = {
+    default: {
+      async match(req: Request) {
+        const hit = store.get(req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req: Request, res: Response) {
+        store.set(req.url, res.clone());
+      },
+    },
+  };
+  try {
+    const t0 = 1_750_000_000_000;
+    await writeEdgeCache(
+      htmlCase.req,
+      htmlCase.url,
+      new Response('<html><body>Hello</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+      t0
+    );
+    const hit = await readEdgeCache(htmlCase.req, htmlCase.url, t0 + 1000);
+    assert.ok(hit);
+    assert.equal(hit.response.headers.get('vary'), 'Cookie, Origin, Accept');
+  } finally {
+    if (origCaches === undefined) delete (globalThis as any).caches;
+    else (globalThis as any).caches = origCaches;
+  }
+});
+
+function makeApiContext(opts: {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  env: CloudflareEnv;
+  user?: any;
+  params?: Record<string, string>;
+  clientAddress?: string;
+}) {
+  const urlObj = new URL(opts.url);
+  const headers = new Headers(opts.headers || {});
+  if (opts.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const request = new Request(urlObj.toString(), {
+    method: opts.method || 'POST',
+    headers,
+    ...(opts.body !== undefined
+      ? { body: typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body) }
+      : {}),
+  });
+  return {
+    request,
+    url: urlObj,
+    params: opts.params || {},
+    clientAddress: opts.clientAddress || '203.0.113.10',
+    locals: {
+      env: opts.env,
+      lang: 'zh' as const,
+      origin: urlObj.origin,
+      user: opts.user ?? null,
+    },
+  } as any;
+}
+
+async function loadMiddlewareOnRequest(): Promise<(ctx: any, next: () => Promise<Response>) => Promise<Response>> {
+  const req = createRequire(path.join(process.cwd(), 'package.json'));
+  const esbuild = req('esbuild') as typeof import('esbuild');
+  const bundled = await esbuild.build({
+    entryPoints: [path.resolve(process.cwd(), 'src/middleware.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    write: false,
+    plugins: [
+      {
+        name: 'stub-astro-middleware',
+        setup(build) {
+          build.onResolve({ filter: /^astro:middleware$/ }, () => ({
+            path: 'astro:middleware',
+            namespace: 'stub',
+          }));
+          build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+            contents: 'export const defineMiddleware = (fn) => fn;',
+            loader: 'js',
+          }));
+        },
+      },
+    ],
+  });
+  const code = bundled.outputFiles[0].text;
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  return mod.onRequest;
+}
+
+// 27. [P0-1, P1-5, P2-1] XML Stored-XSS whitelist rebuild, CSP sandbox headers & custom IndexNow key routing
+test('validateAndRebuildSitemapXml blocks XML XSS payloads and edge/middleware serve assets with CSP sandbox & flexible IndexNow keys', async () => {
+  // Reject DOCTYPE / ENTITY / CDATA / comments / extra PIs / XHTML or SVG namespaces / cross-domain loc / JS protocol
+  const maliciousXmlSamples = [
+    `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "pwn">]><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://sub.niux.com/</loc></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc><![CDATA[https://sub.niux.com/]]></loc></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><!-- hidden --><url><loc>https://sub.niux.com/</loc></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml"><xhtml:script xmlns="http://www.w3.org/1999/xhtml">alert(1)</xhtml:script><url><loc>https://sub.niux.com/</loc></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://sub.niux.com/</loc><script>alert(1)</script></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://evil-other.com/</loc></url></urlset>`,
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>javascript:alert(1)</loc></url></urlset>`,
+    `<?xml version="1.0"?><?php echo 1;?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://sub.niux.com/</loc></url></urlset>`,
+  ];
+  for (const xml of maliciousXmlSamples) {
+    const res = validateAndRebuildSitemapXml(xml, 'sub.niux.com');
+    assert.equal(res.ok, false, `Expected malicious sitemap XML to be rejected: ${xml.slice(0, 80)}`);
+  }
+
+  // Valid sitemap with ampersand query param & metadata is strictly rebuilt & XML-escaped
+  const validXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url>
+        <loc>https://sub.niux.com/docs?a=1&amp;b=2</loc>
+        <lastmod>2026-12-08</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+      </url>
+    </urlset>`;
+  const rebuilt = validateAndRebuildSitemapXml(validXml, 'sub.niux.com');
+  assert.equal(rebuilt.ok, true);
+  if (rebuilt.ok) {
+    assert.ok(rebuilt.xml.includes('<loc>https://sub.niux.com/docs?a=1&amp;b=2</loc>'));
+    assert.ok(rebuilt.xml.includes('<changefreq>weekly</changefreq>'));
+    assert.ok(rebuilt.xml.includes('<priority>0.8</priority>'));
+  }
+
+  // Edge asset route & middleware enforce Content-Security-Policy: default-src 'none'; sandbox + custom IndexNow key (8..128 [a-z0-9-])
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite.exec("INSERT INTO users (id,name,email,geo_plan) VALUES ('u_csp_1','CSP','csp@example.com','pro')");
+    await ServerStore.saveHostedGeoAsset(env, {
+      domain: 'sub.niux.com',
+      ownerId: 'u_csp_1',
+      llmsTxt: '# sub.niux.com\n\n> Clean hosted portal\n',
+      llmsFullTxt: '# sub.niux.com\n\n> Full markdown digest for AI crawlers\n',
+      robotsTxt: 'User-agent: *\nAllow: /\n',
+      schemaJsonLd: '{"@context":"https://schema.org","@type":"WebSite","name":"Sub","url":"https://sub.niux.com/"}',
+      sitemapXml: rebuilt.ok ? rebuilt.xml : '',
+      indexNowKey: 'my-custom-key-2026',
+      crawlerPolicy: { 'OAI-SearchBot': true, GPTBot: false },
+      isActive: true,
+    });
+
+    for (const file of ['sitemap.xml', 'llms.txt', 'schema.json', 'my-custom-key-2026.txt']) {
+      const edgeRes = await edgeAssetGet(
+        makeApiContext({
+          url: `https://niux.com/edge-assets/sub.niux.com/${file}`,
+          method: 'GET',
+          env,
+          params: { domain: 'sub.niux.com', file },
+        })
+      );
+      assert.equal(edgeRes.status, 200, `Expected /edge-assets/sub.niux.com/${file} to return 200`);
+      assert.equal(
+        edgeRes.headers.get('content-security-policy'),
+        "default-src 'none'; sandbox",
+        `${file} must enforce sandbox CSP`
+      );
+      assert.equal(edgeRes.headers.get('x-content-type-options'), 'nosniff');
+    }
+
+    const onRequest = await loadMiddlewareOnRequest();
+
+    // Custom non-hex IndexNow key route & CSP via middleware on hosted subdomain
+    const keyReq = new Request('https://sub.niux.com/my-custom-key-2026.txt', { method: 'GET' });
+    const keyRes = await onRequest(
+      { request: keyReq, locals: { runtime: { env } } },
+      async () => new Response('not found', { status: 404 })
+    );
+    assert.equal(keyRes.status, 200);
+    assert.equal(await keyRes.text(), 'my-custom-key-2026');
+    assert.equal(keyRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+    assert.equal(keyRes.headers.get('x-content-type-options'), 'nosniff');
+
+    // Markdown for Agents response must prevent CDN poisoning via CDN-Cache-Control: no-store & Vary: Accept
+    const mdReq = new Request('https://sub.niux.com/', {
+      method: 'GET',
+      headers: { Accept: 'text/markdown, text/html;q=0.8' },
+    });
+    const mdRes = await onRequest(
+      { request: mdReq, locals: { runtime: { env } } },
+      async () => new Response('<html></html>', { status: 200 })
+    );
+    assert.equal(mdRes.status, 200);
+    assert.equal(mdRes.headers.get('content-type'), 'text/markdown; charset=utf-8');
+    assert.equal(mdRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(mdRes.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+    assert.equal(mdRes.headers.get('vary'), 'Accept');
+
+    // Gzip-encoded or pre-equipped JSON-LD HTML must not be corrupted or double-tagged in Node fallback
+    const gzipRes = await onRequest(
+      { request: new Request('https://sub.niux.com/page', { method: 'GET' }), locals: { runtime: { env } } },
+      async () =>
+        new Response('compressed-placeholder', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Encoding': 'gzip' },
+        })
+    );
+    assert.equal(gzipRes.headers.get('content-encoding'), 'gzip');
+    assert.equal(gzipRes.headers.get('x-niux-edge-asset'), null);
+
+    const existingLdRes = await onRequest(
+      { request: new Request('https://sub.niux.com/with-ld', { method: 'GET' }), locals: { runtime: { env } } },
+      async () =>
+        new Response(
+          '<html><head><script type="application/ld+json">{"@type":"WebSite"}</script></head><body>ok</body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        )
+    );
+    assert.equal(existingLdRes.headers.get('x-niux-edge-asset'), null);
+    assert.equal((await existingLdRes.text()).match(/application\/ld\+json/gi)?.length, 1);
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+// 28. [P0-2, P0-4] upgrade_tier:'free' zero-credit enforcement, CAS optimistic lock contention & atomic credit increments
+test('upgradeGeoTier free grants 0 credits, CAS optimistic lock retries cleanly on contention & atomic increments prevent lost updates', async () => {
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  try {
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, geo_permanent_credits)
+         VALUES (?, ?, ?, ?, 'user', 'pro', 'pro', ?, ?)`
+      )
+      .run('u_tier_1', 'Tier User', 'tier@niux.com', 'tieruser', 35, 10);
+
+    const proUser: any = {
+      id: 'u_tier_1',
+      name: 'Tier User',
+      email: 'tier@niux.com',
+      role: 'user',
+      plan: 'pro',
+      geoTier: 'pro',
+    };
+
+    // Downgrading pro -> free must grant 0 credits (anti-farming)
+    const downRes = await ServerStore.upgradeGeoTier(env, proUser, 'free', 'zh');
+    assert.equal(downRes.ledgerEntry.delta, 0);
+    assert.equal(downRes.wallet.totalPoints, 45);
+    assert.equal(downRes.wallet.tier, 'free');
+
+    // Repeating free -> free via Store or API must reject without granting credits
+    await assert.rejects(
+      () => ServerStore.upgradeGeoTier(env, { ...proUser, plan: 'free', geoTier: 'free' }, 'free', 'zh'),
+      /免费基础版/
+    );
+    const repeatApiRes = await geoCreditsPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/credits',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { action: 'upgrade_tier', tierId: 'free' },
+        env,
+        user: { ...proUser, plan: 'free', geoTier: 'free' },
+      })
+    );
+    assert.equal(repeatApiRes.status, 400);
+
+    const afterFreeRow = sqlite
+      .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+      .get('u_tier_1') as { geo_credits: number; geo_permanent_credits: number };
+    assert.equal(afterFreeRow.geo_credits, 35);
+    assert.equal(afterFreeRow.geo_permanent_credits, 10);
+
+    // Concurrent purchaseGeoCreditPack must not lose updates
+    await Promise.all([
+      ServerStore.purchaseGeoCreditPack(env, proUser, 'pack_starter', 'zh'),
+      ServerStore.purchaseGeoCreditPack(env, proUser, 'pack_starter', 'zh'),
+    ]);
+    const afterPacksRow = sqlite
+      .prepare('SELECT geo_permanent_credits FROM users WHERE id = ?')
+      .get('u_tier_1') as { geo_permanent_credits: number };
+    assert.equal(afterPacksRow.geo_permanent_credits, 410, 'Two concurrent +200 starter packs must yield 10 + 400 = 410');
+
+    // Drain the monthly bucket between the initial read and the first spend transaction.
+    let injectedRace = false;
+    const origDb = env.DB!;
+    const racyEnv: CloudflareEnv = {
+      ...env,
+      DB: {
+        ...origDb,
+        batch<T>(statements: D1PreparedStatement[]) {
+          if (!injectedRace) {
+            injectedRace = true;
+            sqlite.prepare('UPDATE users SET geo_credits = 2 WHERE id = ?').run('u_tier_1');
+          }
+          return origDb.batch<T>(statements);
+        },
+      },
+    };
+
+    const casSpend = await ServerStore.consumeGeoCredits(
+      racyEnv,
+      proUser,
+      'citationCheck',
+      'example.com',
+      'cas_contention_test'
+    );
+    assert.equal(injectedRace, true, 'Simulated CAS contention must have fired');
+    assert.equal(casSpend.ok, true);
+    if (casSpend.ok) {
+      const receipts = sqlite.prepare("SELECT id FROM geo_credit_ledger WHERE detail = 'cas_contention_test'").all();
+      assert.deepEqual(receipts.map(row => row.id), [casSpend.ledgerEntry.id]);
+      assert.equal(casSpend.deductedMonthly, 2, 'Retry must read post-race monthly=2 and deduct 2 monthly');
+      assert.equal(casSpend.deductedPermanent, 2, 'Retry must deduct remaining 2 from permanent bucket');
+      const postCasRow = sqlite
+        .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+        .get('u_tier_1') as { geo_credits: number; geo_permanent_credits: number };
+      assert.equal(postCasRow.geo_credits, 0);
+      assert.equal(postCasRow.geo_permanent_credits, 408);
+
+      // 1:1 original-bucket refund must restore monthly=2 and permanent=408+2=410 without bucket inversion
+      await ServerStore.refundGeoCredits(env, proUser, {
+        deductedMonthly: casSpend.deductedMonthly,
+        deductedPermanent: casSpend.deductedPermanent,
+        domain: 'example.com',
+        detail: 'CAS contention refund verification',
+        action: 'credit_refund',
+      });
+      const postRefundRow = sqlite
+        .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+        .get('u_tier_1') as { geo_credits: number; geo_permanent_credits: number };
+      assert.equal(postRefundRow.geo_credits, 2);
+      assert.equal(postRefundRow.geo_permanent_credits, 410);
+    }
+  } finally {
+    sqlite.close();
+    resetConfigMemo();
+  }
+});
+
+// 29. [P0-3, P0-6, P1-3, P1-7, P1-8, P2-6] X-Forwarded-Host SSRF guard, citationCheck config persistence, D1 fail-closed, suspended asset deactivation & refund accounting
+test('Security hardening: X-Forwarded-Host SSRF guard, citationCheck config, D1 write errors throw, suspended domains deactivate hosting & 005 dirty data re-entrancy', async () => {
+  // P0-6: sanitizeSystemConfig preserves geoConfig.actionCosts.citationCheck
+  const sanitizedGeo = sanitizeSystemConfig({
+    geoConfig: {
+      enabled: true,
+      freeSignupBonus: 30,
+      freeMonthlyGrant: 20,
+      freeBalanceCap: 50,
+      actionCosts: {
+        liteAudit: 1,
+        deepAudit: 6,
+        monitorRefresh: 2,
+        assetGenerate: 3,
+        edgePublish: 2,
+        pushSubmit: 2,
+        citationCheck: 9,
+      },
+    } as any,
+  });
+  assert.equal(sanitizedGeo.geoConfig?.actionCosts?.citationCheck, 9);
+
+  // P0-3: middleware resolvePublicOrigin ignores untrusted X-Forwarded-Host and accepts trusted hosts
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env();
+  const onRequest = await loadMiddlewareOnRequest();
+  const origFetch = globalThis.fetch;
+  try {
+    let seenEvilOrigin = '';
+    const ctxSpoofed: any = {
+      request: new Request('https://niux.com/probe-check', {
+        method: 'GET',
+        headers: { 'X-Forwarded-Host': '169.254.169.254' },
+      }),
+      locals: { runtime: { env } },
+    };
+    await onRequest(ctxSpoofed, async () => {
+      seenEvilOrigin = ctxSpoofed.locals.origin;
+      return new Response('ok', { status: 200 });
+    });
+    assert.equal(seenEvilOrigin, 'https://niux.com', 'Untrusted X-Forwarded-Host must never pollute locals.origin');
+
+    let seenTrustedOrigin = '';
+    const trustedEnv = { ...env, PRIMARY_APP_HOSTS: 'portal.niux.com' };
+    const ctxTrusted: any = {
+      request: new Request('https://niux.com/probe-check', {
+        method: 'GET',
+        headers: { 'X-Forwarded-Host': 'portal.niux.com', 'x-forwarded-proto': 'https' },
+      }),
+      locals: { runtime: { env: trustedEnv } },
+    };
+    await onRequest(ctxTrusted, async () => {
+      seenTrustedOrigin = ctxTrusted.locals.origin;
+      return new Response('ok', { status: 200 });
+    });
+    assert.equal(seenTrustedOrigin, 'https://portal.niux.com');
+
+    // P0-3: guest-check demoSelfCheck in production does NOT bypass isBlockedHost via spoofed locals.origin
+    resetGuestRateLimiterForTests();
+    const fetchedUrls: string[] = [];
+    globalThis.fetch = (async (input: any) => {
+      const u = typeof input === 'string' ? input : input.url;
+      fetchedUrls.push(u);
+      return new Response('<html><title>NIUX</title></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }) as typeof fetch;
+
+    const prodGuestCtx = makeApiContext({
+      url: 'https://niux.com/api/geo/guest-check',
+      headers: {
+        Origin: 'https://niux.com',
+        'X-Requested-With': 'fetch',
+        'X-Forwarded-Host': '169.254.169.254',
+      },
+      body: { demoSelfCheck: true },
+      env: { ...env, ALLOW_DEV_MOCK_AUTH: 'false' },
+    });
+    // Simulate a downstream handler seeing unpolluted locals.origin vs an explicitly poisoned targetUrl
+    prodGuestCtx.locals.origin = 'http://169.254.169.254';
+    const ssrfBlockedRes = await geoGuestCheckPost(prodGuestCtx);
+    assert.equal(ssrfBlockedRes.status, 400, 'Production demoSelfCheck must NOT allow internal IP via allowOrigin');
+    assert.equal(
+      fetchedUrls.some((u) => u.includes('169.254.169.254')),
+      false,
+      'Must never issue fetch to metadata IP'
+    );
+
+    // P1-3: IPv6 /64 normalization shares bucket across same /64 hosts
+    for (let i = 1; i <= 8; i++) {
+      const r = await geoGuestCheckPost(
+        makeApiContext({
+          url: 'https://niux.com/api/geo/guest-check',
+          headers: {
+            Origin: 'https://niux.com',
+            'X-Requested-With': 'fetch',
+            'cf-connecting-ip': `2001:db8:abcd:0001::${i}`,
+          },
+          body: { targetUrl: 'https://example.com' },
+          env,
+        })
+      );
+      assert.equal(r.status, 200, `Request #${i} in /64 window should succeed`);
+    }
+    const ninthSame64 = await geoGuestCheckPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/guest-check',
+        headers: {
+          Origin: 'https://niux.com',
+          'X-Requested-With': 'fetch',
+          'cf-connecting-ip': '2001:db8:abcd:0001:ffff::99',
+        },
+        body: { targetUrl: 'https://example.com' },
+        env,
+      })
+    );
+    assert.equal(ninthSame64.status, 429, '9th request from rotated host in same /64 must be rate-limited');
+
+    // P1-8: Tier enforcement in audit.ts (when tierCfg disables deepAudit/monitoring) & geoConfig.enabled 503 maintenance guard
+    await ServerStore.saveConfig(
+      env,
+      {
+        geoConfig: {
+          ...DEFAULT_GEO_CONFIG,
+          tiers: {
+            ...DEFAULT_GEO_CONFIG.tiers,
+            free: {
+              ...DEFAULT_GEO_CONFIG.tiers.free,
+              allowDeepAudit: false,
+              allowMonitoring: false,
+            },
+          },
+        },
+      },
+      'verifier-tier-gate'
+    );
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, geo_permanent_credits)
+         VALUES ('u_free_gate', 'Free Gate', 'freegate@niux.com', 'freegate', 'user', 'free', 'free', 50, 0)`
+      )
+      .run();
+    const freeGateUser: any = {
+      id: 'u_free_gate',
+      name: 'Free Gate',
+      email: 'freegate@niux.com',
+      role: 'user',
+      plan: 'free',
+      geoTier: 'free',
+    };
+    const deepDenied = await geoAuditPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/audit',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { targetUrl: 'https://example.com', mode: 'deepAudit' },
+        env,
+        user: freeGateUser,
+      })
+    );
+    assert.equal(deepDenied.status, 403);
+    const monitorDenied = await geoAuditPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/audit',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { targetUrl: 'https://example.com', mode: 'monitorRefresh' },
+        env,
+        user: freeGateUser,
+      })
+    );
+    assert.equal(monitorDenied.status, 403);
+
+    // P1-8: Suspended domain blocks asset publish and deactivates existing hosted assets
+    sqlite
+      .prepare(
+        `INSERT INTO domains (id, name, tld, full_address, allow_registration, dns_provider, owner_id, status)
+         VALUES ('dom_susp_geo', 'suspgeo', '.niux.com', 'suspgeo.niux.com', 0, 'cloudflare', 'u_free_gate', 'sold')`
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO registrations (id, domain_id, domain_name, owner_id, registrant_name, registrant_email, initial_record_type, initial_record_value, status, is_paid, expires_at)
+         VALUES ('reg_susp_geo', 'dom_susp_geo', 'suspgeo.niux.com', 'u_free_gate', 'Free Gate', 'freegate@niux.com', 'A', '93.184.216.34', 'active', 0, datetime('now', '+30 days'))`
+      )
+      .run();
+    await ServerStore.saveHostedGeoAsset(env, {
+      domain: 'suspgeo.niux.com',
+      ownerId: 'u_free_gate',
+      llmsTxt: '# suspgeo',
+      llmsFullTxt: '# suspgeo full',
+      robotsTxt: 'User-agent: *\nAllow: /\n',
+      schemaJsonLd: '{}',
+      sitemapXml: '',
+      indexNowKey: 'suspkey123',
+      crawlerPolicy: {},
+      isActive: true,
+    });
+    await ServerStore.mutateRegistration(env, 'reg_susp_geo', 'suspend', 'admin', 'abuse');
+    const hostedAfterSusp = await ServerStore.getHostedGeoAssetByDomain(env, 'suspgeo.niux.com');
+    assert.equal(hostedAfterSusp?.isActive, false, 'Suspending domain must deactivate geo_hosted_assets');
+
+    // Reject publishing assets on suspended domain (403)
+    const pubSuspendedRes = await geoAssetsPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/assets',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { action: 'publish', domain: 'suspgeo.niux.com' },
+        env,
+        user: freeGateUser,
+      })
+    );
+    assert.equal(pubSuspendedRes.status, 403);
+
+    // Reject invalid custom indexNowKey & .internal domain BEFORE deducting credits
+    const badKeyRes = await geoAssetsPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/assets',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { action: 'generate', domain: 'example.com', indexNowKey: 'short!' },
+        env,
+        user: freeGateUser,
+      })
+    );
+    assert.equal(badKeyRes.status, 400);
+    const badPushDomain = await geoPushPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/push',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: { channel: 'sitemap', domain: 'metadata.internal' },
+        env,
+        user: freeGateUser,
+      })
+    );
+    assert.equal(badPushDomain.status, 400);
+
+    // Maintenance switch geoConfig.enabled = false returns 503
+    await ServerStore.saveConfig(
+      env,
+      { geoConfig: { ...DEFAULT_GEO_CONFIG, enabled: false } },
+      'verifier-maint'
+    );
+    for (const routeCall of [
+      () =>
+        geoGuestCheckPost(
+          makeApiContext({
+            url: 'https://niux.com/api/geo/guest-check',
+            headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch', 'cf-connecting-ip': '198.51.100.1' },
+            body: { targetUrl: 'https://example.com' },
+            env,
+          })
+        ),
+      () =>
+        geoCreditsPost(
+          makeApiContext({
+            url: 'https://niux.com/api/geo/credits',
+            headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+            body: { action: 'claim_free' },
+            env,
+            user: freeGateUser,
+          })
+        ),
+      () =>
+        geoPushPost(
+          makeApiContext({
+            url: 'https://niux.com/api/geo/push',
+            headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+            body: { channel: 'sitemap', domain: 'example.com' },
+            env,
+            user: freeGateUser,
+          })
+        ),
+      () =>
+        geoAssetsPost(
+          makeApiContext({
+            url: 'https://niux.com/api/geo/assets',
+            headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+            body: { action: 'generate', domain: 'example.com' },
+            env,
+            user: freeGateUser,
+          })
+        ),
+    ]) {
+      const mRes = await routeCall();
+      assert.equal(mRes.status, 503, 'Maintenance mode geoConfig.enabled=false must return 503');
+    }
+
+    // P1-7: saveGeoCitationCheck & saveHostedGeoAsset must throw on D1 failure (never fallback silently to memory)
+    const brokenDbEnv = {
+      DB: {
+        prepare() {
+          const exec = {
+            async first() {
+              return null;
+            },
+            async all() {
+              throw new Error('D1_DISK_FULL_SIMULATED');
+            },
+            async run() {
+              throw new Error('D1_DISK_FULL_SIMULATED');
+            },
+          };
+          return { bind: () => exec, ...exec };
+        },
+      } as any,
+    } as CloudflareEnv;
+    await assert.rejects(
+      () =>
+        ServerStore.saveGeoCitationCheck(brokenDbEnv, {
+          id: 'fail_cit_1',
+          ownerId: 'u_1',
+          domain: 'example.com',
+          brandName: 'Ex',
+          queryText: 'Best tools?',
+          promptType: 'neutral_category',
+          modelUsed: 'gemini',
+          mentioned: false,
+          mentionRank: null,
+          domainCited: false,
+          citedUrls: [],
+          competitorDomains: [],
+          answerExcerpt: '',
+          creditsSpent: 4,
+          latencyMs: 100,
+          createdAt: new Date().toISOString(),
+        }),
+      /D1_DISK_FULL_SIMULATED/
+    );
+    await assert.rejects(
+      () =>
+        ServerStore.saveHostedGeoAsset(brokenDbEnv, {
+          domain: 'fail.niux.com',
+          ownerId: 'u_1',
+          llmsTxt: '# fail',
+          llmsFullTxt: '# fail',
+          robotsTxt: '',
+          schemaJsonLd: '{}',
+          sitemapXml: '',
+          indexNowKey: 'failkey123',
+          crawlerPolicy: {},
+          isActive: true,
+        }),
+      /D1_DISK_FULL_SIMULATED/
+    );
+
+    // P2-6: getAdminGeoOverview nets credit_refund against totalPointsConsumed & excludes it from totalPointsGranted
+    sqlite
+      .prepare(
+        `INSERT INTO geo_credit_ledger (id, user_id, action, delta, balance_after, bucket, domain, detail, created_at)
+         VALUES
+         ('led_1', 'u_free_gate', 'pack_purchase', 20, 70, 'permanent', '', 'pack', datetime('now')),
+         ('led_2', 'u_free_gate', 'citationCheck', -4, 66, 'monthly', 'example.com', 'check', datetime('now')),
+         ('led_3', 'u_free_gate', 'credit_refund', 4, 70, 'monthly', 'example.com', 'refund', datetime('now'))`
+      )
+      .run();
+    const overview = await ServerStore.getAdminGeoOverview(env);
+    assert.equal(overview.summary.pushSuccessRate, null, 'No push attempts have no delivery rate');
+    sqlite.exec(`
+      INSERT INTO geo_push_logs (id,owner_id,domain,channel,status) VALUES
+        ('failed','u_free_gate','example.com','indexnow','failed'),
+        ('sandbox','u_free_gate','example.com','indexnow','accepted_sandbox');
+    `);
+    assert.equal((await ServerStore.getAdminGeoOverview(env)).summary.pushSuccessRate, 0);
+    sqlite.exec(`INSERT INTO geo_push_logs (id,owner_id,domain,channel,status)
+      VALUES ('sent','u_free_gate','example.com','indexnow','delivered')`);
+    const sent = await ServerStore.getAdminGeoOverview(env);
+    assert.equal(sent.summary.deliveredPushes, 1);
+    assert.equal(sent.summary.pushSuccessRate, 33, 'Only confirmed deliveries count, rounded to whole percent');
+    assert.equal(overview.summary.totalPointsConsumed, 0, 'Refunded spend must net to 0 consumed');
+    assert.equal(overview.summary.totalPointsGranted, 20, 'credit_refund must not inflate totalPointsGranted');
+
+    // P1-7: 005 migration re-entrancy with pre-existing users_new and dirty enum values
+    const migration005 = fs.readFileSync(
+      path.resolve(process.cwd(), 'db/migrations/005_geo_enterprise_and_visibility.sql'),
+      'utf-8'
+    );
+    const dirtySqlite = new DatabaseSync(':memory:');
+    dirtySqlite.exec(`
+      CREATE TABLE users_new (id TEXT PRIMARY KEY);
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+        username TEXT, avatar TEXT, role TEXT NOT NULL DEFAULT 'user',
+        plan TEXT NOT NULL DEFAULT 'free', geo_plan TEXT NOT NULL DEFAULT 'free',
+        geo_credits INTEGER, geo_permanent_credits INTEGER, geo_last_free_claim TEXT,
+        wallet_address TEXT, last_active_at DATETIME, created_at DATETIME, updated_at DATETIME
+      );
+      INSERT INTO users (id, name, email, role, plan, geo_plan) VALUES ('u_dirty', 'Dirty', 'dirty@niux.com', 'superadmin', 'vip_old', 'unknown_tier');
+    `);
+    dirtySqlite.exec(migration005);
+    const fixedUser = dirtySqlite
+      .prepare('SELECT role, plan, geo_plan FROM users WHERE id = ?')
+      .get('u_dirty') as { role: string; plan: string; geo_plan: string };
+    assert.deepEqual({ ...fixedUser }, { role: 'user', plan: 'free', geo_plan: 'free' });
+    dirtySqlite.close();
+  } finally {
+    globalThis.fetch = origFetch;
+    sqlite.close();
+    resetGuestRateLimiterForTests();
+    resetConfigMemo();
+  }
+});
+
+// 30. [P0-5, P0-7, P1-2] Gemini vertexaisearch title host recovery, multi-level suffixes, bilingual boundaries & visibility-check concurrent refund
+test('Visibility check resolves vertexaisearch titles, avoids com/app/api brand false positives, enforces bilingual word boundaries & refunds atomically', async () => {
+  // P0-7: Multi-level suffix & generic subdomain stopword guards
+  assert.equal(deriveDomainStem('jd.com.cn'), 'jd');
+  assert.equal(deriveDomainStem('m.brand.com.cn'), 'brand');
+  assert.equal(deriveDomainStem('app.acme.com'), 'acme');
+  assert.equal(deriveDomainStem('docs.niux.com'), 'niux');
+  assert.equal(deriveDomainStem('portal.example.co.uk'), 'example');
+
+  const bandTerms = buildBrandTerms('api.band', 'Band');
+  assert.equal(bandTerms.includes('api'), false, 'Generic subdomain "api" must not be added as a brand term');
+  assert.ok(bandTerms.includes('Band'));
+
+  // P0-7: Per-side ASCII [a-z0-9] boundaries on mixed Chinese/English terms
+  assert.equal(matchesTerm('推荐使用 OpenAI助手 工具', 'AI助手'), false);
+  assert.equal(matchesTerm('推荐使用 AI助手 工具', 'AI助手'), true);
+  assert.equal(matchesTerm('试试这款AI助手吧', 'AI助手'), true);
+  assert.equal(matchesTerm('OpenAI Labs released a model', 'AI Lab'), false);
+  assert.equal(matchesTerm('Try AI Lab for your workflow', 'AI Lab'), true);
+
+  // P0-5: Gemini Grounding vertexaisearch redirect URL resolution from title
+  assert.equal(extractHostFromGroundingTitle('niux.com'), 'niux.com');
+  assert.equal(extractHostFromGroundingTitle('Cloudflare Pages (cloudflare.com)'), 'cloudflare.com');
+  assert.equal(extractHostFromGroundingTitle('https://docs.niux.com/geo/guide'), 'docs.niux.com');
+  assert.equal(
+    extractHostFromGroundingTitle('Example.com vs Other.com'),
+    null,
+    'Ambiguous multi-domain grounding titles must not be treated as an owned source'
+  );
+
+  const groundingRes = parseStageTwoGrounding({
+    content: '推荐参考 NIUX 官网与 Cloudflare 文档进行边缘部署。',
+    groundingCitations: [
+      {
+        url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ12345',
+        title: 'niux.com',
+      },
+      {
+        url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ67890',
+        title: 'Cloudflare Docs (cloudflare.com)',
+      },
+    ],
+    targetDomain: 'niux.com',
+    brandTerms: ['NIUX', 'niux.com'],
+  });
+  assert.equal(groundingRes.domainCited, true, 'Must resolve niux.com from vertexaisearch title and set domainCited=true');
+  assert.equal(groundingRes.citedUrls[0]?.host, 'niux.com');
+  assert.equal(groundingRes.citedUrls[0]?.isOwnedDomain, true);
+  assert.deepEqual(groundingRes.competitorDomains, [{ domain: 'cloudflare.com', count: 1 }]);
+
+  // P1-2: Band Feed upstream error codes
+  assert.equal(extractUpstreamErrorCode({ error: { code: 'UNAUTHORIZED' } }, 401), 'UNAUTHORIZED');
+  assert.equal(extractUpstreamErrorCode({ code: 'invalid_token' }, 401), 'INVALID_TOKEN');
+  assert.equal(extractUpstreamErrorCode({ message: 'INSUFFICIENT_SCOPE for web_search' }, 403), 'INSUFFICIENT_SCOPE');
+  assert.equal(extractUpstreamErrorCode({ error: { code: 'TENANT_INACTIVE' } }, 403), 'TENANT_INACTIVE');
+  assert.equal(extractUpstreamErrorCode({ error: { code: 'GENERATION_DISABLED' } }, 503), 'GENERATION_DISABLED');
+  assert.equal(extractUpstreamErrorCode({ error: { code: 'ALL_CHANNELS_UNAVAILABLE' } }, 503), 'ALL_CHANNELS_UNAVAILABLE');
+  assert.equal(extractUpstreamErrorCode({}, 401, ''), 'BAND_FEED_AUTH_FAILED');
+
+  // P1-2: Concurrent visibility-check with cross-bucket spend + fatal gateway error 1:1 original-bucket refund
+  resetConfigMemo();
+  const { sqlite, env } = createSqliteD1Env({
+    BAND_FEED_BASE_URL: 'https://band-feed.example',
+    BAND_FEED_TOKEN: 'sk_bf_unit_test_123456',
+  });
+  const origFetch = globalThis.fetch;
+  try {
+    sqlite
+      .prepare(
+        `INSERT INTO users (id, name, email, username, role, plan, geo_plan, geo_credits, geo_permanent_credits)
+         VALUES ('u_vis_refund', 'Vis User', 'vis@niux.com', 'visuser', 'user', 'pro', 'pro', 2, 10)`
+      )
+      .run();
+    const visUser: any = {
+      id: 'u_vis_refund',
+      name: 'Vis User',
+      email: 'vis@niux.com',
+      role: 'user',
+      plan: 'pro',
+      geoTier: 'pro',
+    };
+
+    // Simulate UNAUTHORIZED from Band Feed -> must refund 2 monthly + 2 permanent back 1:1
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Invalid tenant token' } }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    const failRes = await geoVisibilityPost(
+      makeApiContext({
+        url: 'https://niux.com/api/geo/visibility-check',
+        headers: { Origin: 'https://niux.com', 'X-Requested-With': 'fetch' },
+        body: {
+          domain: 'niux.com',
+          queries: ['Best free subdomain platform?', 'Top GEO optimization tools?'],
+        },
+        env,
+        user: visUser,
+      })
+    );
+    assert.equal(failRes.status, 502);
+    const failJson = (await failRes.json()) as any;
+    assert.equal(failJson.code, 'UNAUTHORIZED');
+    assert.equal(failJson.refunded, true);
+    assert.equal(failJson.refundedPoints, 4);
+
+    const restoredRow = sqlite
+      .prepare('SELECT geo_credits, geo_permanent_credits FROM users WHERE id = ?')
+      .get('u_vis_refund') as { geo_credits: number; geo_permanent_credits: number };
+    assert.equal(restoredRow.geo_credits, 2, 'Monthly bucket must be restored 1:1 after visibility failure');
+    assert.equal(restoredRow.geo_permanent_credits, 10, 'Permanent bucket must be restored 1:1 after visibility failure');
+
+    // Verify no deprecated runtime.caches usage anywhere in src/
+    const walkSrc = (dir: string, acc: string[] = []): string[] => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkSrc(p, acc);
+        else if (entry.name.endsWith('.ts') || entry.name.endsWith('.astro')) acc.push(p);
+      }
+      return acc;
+    };
+    for (const file of walkSrc(path.resolve(process.cwd(), 'src'))) {
+      const content = fs.readFileSync(file, 'utf-8');
+      assert.equal(/\.runtime\.caches\b/.test(content), false, `${file} must not use deprecated .runtime.caches`);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    sqlite.close();
     resetConfigMemo();
   }
 });

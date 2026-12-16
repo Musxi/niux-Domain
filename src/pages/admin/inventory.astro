@@ -88,14 +88,14 @@ const countActiveRegsForZone = (zoneFullAddress: string) => {
                   <div class="text-[11px] text-text-muted max-w-xs truncate">{z.description}</div>
                 </td>
                 <td class="px-5 py-3.5">
-                  <span class={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono font-semibold ${pInfo.badgeClass}`}>
+                  <span class={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono font-semibold whitespace-nowrap ${pInfo.badgeClass}`}>
                     <span class="material-symbols-outlined text-[13px]" aria-hidden="true">dns</span>
                     <span>{pInfo.label}</span>
                   </span>
                 </td>
                 <td class="px-5 py-3.5">
                   <span
-                    class={`rounded px-2 py-0.5 font-semibold ${
+                    class={`rounded px-2 py-0.5 font-semibold whitespace-nowrap ${
                       z.approvalPolicy === 'manual'
                         ? 'bg-warning/15 text-warning'
                         : z.approvalPolicy === 'auto'
@@ -184,7 +184,7 @@ const countActiveRegsForZone = (zoneFullAddress: string) => {
                   {d.listingType === 'negotiate' ? '面议' : `$${d.salePrice} ${d.currency}`}
                 </td>
                 <td class="px-5 py-3.5">
-                  <span class={`rounded px-2 py-0.5 font-semibold ${d.status === 'available' ? 'bg-success/15 text-success' : 'bg-background text-text-muted'}`}>
+                  <span class={`rounded px-2 py-0.5 font-semibold whitespace-nowrap ${d.status === 'available' ? 'bg-success/15 text-success' : 'bg-background text-text-muted'}`}>
                     {d.status}
                   </span>
                 </td>

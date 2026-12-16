@@ -1,4 +1,5 @@
 import type { Language } from '../types';
+import { GEO_DIMENSION_REGISTRY } from './geo/registry';
 
 export type GuideCategoryKey = 'geo' | 'dns' | 'billing';
 
@@ -46,11 +47,11 @@ export const PLATFORM_FAQS: Record<Language, GuideFaq[]> = {
   zh: [
     {
       q: '免费基础版、专业版与企业旗舰版包含哪些融合权益？',
-      a: 'NIUX 采用三档融合会员制：免费基础版（¥0/月）含 1 个永久二级域名、边缘 302 跳转、GEO 免费基础体检及每月免费领取积分；专业版（¥39/月）升级至 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 积分/月、5 个域名站内边缘托管及 IndexNow + 百度双通道推送；企业旗舰版（¥199/月）提供不限域名与托管配额、2,500 积分/月及专属优先支持。',
+      a: 'NiuX 采用三档融合会员制：免费基础版（¥0/月）含 1 个永久二级域名、边缘 302 跳转、GEO 免费基础体检及每月免费领取积分；专业版（¥39/月）升级至 20 个二级域名、全套 A/CNAME/MX/TXT/NS 解析、400 积分/月、5 个域名站内边缘托管及 IndexNow + 百度双通道推送；企业旗舰版（¥199/月）提供不限域名与托管配额、2,500 积分/月及专属优先支持。',
     },
     {
       q: '什么是 GEO（生成式引擎优化），它和传统 SEO 有什么区别？',
-      a: '传统 SEO 聚焦网页关键词与外链在搜索列表中的点击排名；GEO（Generative Engine Optimization）则优化网站对 ChatGPT、Perplexity、Google AI Overviews、DeepSeek、豆包、Kimi 等国内外 AI 引擎的可抓取性、实体结构（JSON-LD）与权威语料（/llms.txt），直接提升品牌在 AI 回答中的引用率与推荐顺位。',
+      a: 'SEO 关注网页在搜索结果中的表现。GEO 还关注 AI 回答是否提到品牌、是否引用官网。NiuX 的技术体检查的是页面能否访问、正文是否可读、信息是否清晰。实际引用要看具体回答列出的来源，不能从体检分数推算。',
     },
     {
       q: '平台积分的双池扣减机制是如何计算的？永久加油包会过期吗？',
@@ -66,17 +67,17 @@ export const PLATFORM_FAQS: Record<Language, GuideFaq[]> = {
     },
     {
       q: '边缘托管的 /llms.txt 与 /robots.txt 如何生效？',
-      a: '在「GEO 优化工作台」生成标准化的 /llms.txt、/llms-full.txt、AI 友好型 /robots.txt 与 IndexNow 密钥文件后，对于平台内的子域名可一键发布至边缘托管节点，AI 爬虫访问对应路径时即由边缘节点毫秒级直出，无需改动源站代码。',
+      a: '在支持边缘托管的平台子域名上发布后，打开对应网址核对文件内容。/robots.txt 声明爬虫访问规则，/llms.txt 是供支持它的工具使用的可选导航。文件可以访问，只说明发布成功，不能证明爬虫已读取或 AI 已引用。',
     },
   ],
   en: [
     {
       q: 'What is included in the unified Starter Free, Pro, and Enterprise plans?',
-      a: 'NIUX combines Domain DNS and GEO optimization into 3 plans: Starter Free ($0/mo) includes 1 free subdomain, Edge 302 Redirect, free baseline GEO checks, and monthly free credits; Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 pts/mo, 5 edge-hosted GEO domains, and IndexNow + Baidu push; Enterprise ($39/mo) provides unlimited domains and hosting, 2,500 pts/mo, and priority SLA.',
+      a: 'NiuX combines Domain DNS and GEO optimization into 3 plans: Starter Free ($0/mo) includes 1 free subdomain, Edge 302 Redirect, free baseline GEO checks, and monthly free credits; Pro ($9/mo) unlocks 20 subdomains, full A/CNAME/MX/TXT/NS DNS, 400 pts/mo, 5 edge-hosted GEO domains, and IndexNow + Baidu push; Enterprise ($39/mo) provides unlimited domains and hosting, 2,500 pts/mo, and priority SLA.',
     },
     {
       q: 'What is GEO (Generative Engine Optimization) vs traditional SEO?',
-      a: 'Traditional SEO optimizes ranked blue links; GEO optimizes machine readability, entity markup (JSON-LD), crawler accessibility, and clean corpora (/llms.txt) so global and China AI engines—including ChatGPT, Perplexity, Google AI Overviews, DeepSeek, Doubao, and Kimi—accurately cite and recommend your site.',
+      a: 'SEO focuses on how pages perform in search results. GEO also looks at whether AI answers mention your brand or cite your site. The NiuX audit checks page access, readability and structure. To verify a citation, inspect the sources in the answer itself.',
     },
     {
       q: 'How do dual-pool platform points work, and do credit packs expire?',
@@ -92,10 +93,18 @@ export const PLATFORM_FAQS: Record<Language, GuideFaq[]> = {
     },
     {
       q: 'How does one-click edge hosting for /llms.txt and /robots.txt work?',
-      a: 'After generating /llms.txt, /llms-full.txt, AI crawler robots.txt, and IndexNow verification keys in the GEO Workbench, click Publish to Edge to serve them directly from edge nodes on your platform subdomain without modifying origin code.',
+      a: 'After publishing to a supported platform subdomain, open each URL to check the contents. /robots.txt declares crawler rules. /llms.txt is an optional navigation file for tools that support it. A working URL confirms publication, not that a crawler read the file or an AI answer cited your site.',
     },
   ],
 };
+
+function readinessExample(lang: Language): string {
+  const title = lang === 'zh' ? 'NiuX 综合技术准备度（满分 100 分）' : 'NiuX overall technical readiness (out of 100)';
+  const rows = GEO_DIMENSION_REGISTRY.map((dim, i) =>
+    `${i + 1}. ${lang === 'zh' ? dim.labelZh : dim.labelEn}: ${dim.weight}%`
+  );
+  return [`# ${title}`, ...rows].join('\n');
+}
 
 export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
   zh: [
@@ -104,68 +113,68 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'geo',
       category: 'GEO 核心概念',
       readMinutes: 5,
-      updatedAt: '2026-11-27',
-      title: '什么是 GEO？国内外 10 大 AI 引擎收录原理与提排逻辑',
-      summary: '系统拆解生成式引擎优化（GEO）与传统 SEO 的底层差异，解析 ChatGPT、Perplexity、DeepSeek、豆包、Kimi、元宝等 10 大引擎的抓取与引用偏好。',
+      updatedAt: '2026-12-13',
+      title: '什么是 GEO？如何区分技术准备度、品牌提及和官网引用',
+      summary: '生成式引擎优化（GEO）关注用户提问时 AI 如何呈现和引用网站内容。了解 NiuX 五维体检能检查什么，以及如何用同一组问题核对实际引用。',
       targetAudience: 'SaaS 创始人、内容增长团队、独立开发者与技术博主',
       steps: [
         {
-          title: '一、从“搜索点击”到“AI 直接引用”的流量迁移',
-          body: '传统搜索引擎返回 10 条蓝链，依赖标题党与外链权重争抢点击；而生成式引擎（AI Search / RAG）会先通过检索爬虫实时抓取网页，再由大模型抽取结构化事实、实体属性与权威数据拼装答案。如果你的站点只写了营销口号或被 robots 误拦截，就彻底失去被 AI 推荐的机会。',
+          title: '一、先看回答里有什么证据',
+          body: '例如，问“有哪些支持自定义域名的建站工具？”时，回答可能列出你的品牌，却只链接到第三方评测。这算品牌提及。要确认官网引用，还要检查回答的来源链接是否指向你的官网，以及对应页面能否支持回答中的说法。',
         },
         {
-          title: '二、NIUX 10 大 AI 引擎联合覆盖矩阵',
-          body: '平台 GEO 诊断引擎按海外与国内两大生态分别建模：海外覆盖 ChatGPT Search（OAI-SearchBot）、Perplexity（PerplexityBot）、Google AI Overviews（Googlebot）、Claude（Claude-SearchBot）、Bing Copilot（Bingbot）；国内覆盖 DeepSeek、豆包（Bytespider）、Kimi（Moonshot）、腾讯元宝（搜狗/微信生态）与百度文心/千帆（Baiduspider）。',
-          code: '# GEO 五维体检权重模型（满分 100）\n1. AI 爬虫可达性 (Crawlability)   : 25%\n2. 结构化实体 Schema (JSON-LD)    : 20%\n3. 权威语料规范 (/llms.txt)       : 20%\n4. 答案友好内容结构 (FAQ/数据引用) : 20%\n5. 技术速度与主动推送 (IndexNow)  : 15%',
+          title: '二、用技术体检定位页面问题',
+          body: 'NiuX 按下列权重计算综合技术准备度。页面无法访问或带有 noindex 等情况会限制总分。“AI 可引用性与语料”检查可读正文、直接回答、事实、署名和日期等信号，/llms.txt 不计分。总分 80 分不代表有 80% 的引用概率。',
+          code: readinessExample('zh'),
         },
         {
-          title: '三、三步工程化提排闭环',
-          body: '第一步：在 GEO 营销页免费体验基础检测，或登录「GEO 优化工作台」执行深度实时诊断，定位缺失信号；第二步：一键生成标准 /llms.txt、JSON-LD 与分级放行 robots.txt，并边缘托管生效；第三步：通过 IndexNow 与百度站长主动推送新页面，并定期复测追踪 AI 引擎引用分走势。',
+          title: '三、分开复测页面和回答',
+          body: '先记录一组不含品牌名的品类问题和联网回答。更新产品页或帮助文档后，重跑技术体检确认问题是否修复。再用相同模型、联网设置和原问题复测，分别记录品牌提及、是否返回来源和官网链接。没有返回来源时，无法核实引用。',
         },
       ],
       faqs: [
         {
           q: '做好传统 SEO 之后，还需要专门做 GEO 吗？',
-          a: '需要。传统 SEO 的页面常包含大量导航噪声、营销修辞和客户端 JS 渲染内容，大模型解析成本高且容易产生幻觉；补充 /llms.txt 索引、精准 FAQPage/SoftwareApplication Schema 与面向 AI 检索爬虫的精细放行，能显著提升 AI 回答的引用准确度。',
+          a: '可以先复用现有页面。挑选用户常问的问题，检查正文能否直接回答，价格、功能限制和更新日期是否可核实。/llms.txt 只是可选的机器导航，不能保证 AI 引用官网或准确转述内容。',
         },
         {
           q: '未登录访客在公开 GEO 页可以检测什么？',
-          a: '未登录访客可零门槛体验基础静态信号检测（HTTPS、标题/描述规范、基础可达性与 10 大引擎全景结构预览）；深度实时抓取、资产包一键生成、边缘托管与主动推送需登录后在用户工作台执行。',
+          a: '访客可以体验基础技术检查，查看 HTTPS、标题和描述等信号。预览展示的是技术检查结果，不能用来判断某个 AI 引擎是否引用了官网。',
         },
       ],
     },
     {
       slug: 'llms-txt-and-schema',
       categoryKey: 'geo',
-      category: 'GEO 语料规范',
+      category: 'GEO 内容与导航',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
-      title: 'llms.txt 语料规范、JSON-LD 实体与站内边缘托管实战',
-      summary: '掌握 llmstxt.org 官方标准格式、Organization / FAQPage JSON-LD 结构化标记写法，以及如何借助 NIUX 边缘托管零代码上线。',
+      updatedAt: '2026-12-13',
+      title: '如何维护产品页、JSON-LD 和可选的 /llms.txt 导航',
+      summary: '先在官网写清可核实的事实，再让结构化数据与正文一致。需要为工具提供页面目录时，可以选用 /llms.txt。',
       targetAudience: '全栈开发者、文档站维护者、品牌官网运营',
       steps: [
         {
-          title: '第一步：编写符合 llmstxt.org 规范的 /llms.txt',
-          body: '/llms.txt 是放置在网站根目录的纯 Markdown 摘要索引文件，帮助大模型用最少 Token 理解你的站点定位、核心页面、定价体系与文档入口。首行必须使用一级标题（# 品牌名），紧跟引用块（> 一句话事实定位），再按二级标题分组列出权威链接。',
-          code: '# NIUX — Multi-Suffix Subdomain & GEO Platform\n\n> Edge-native free subdomain registry, global DNS presets, and 10-engine GEO optimization studio.\n\n## Core Pages\n- [Pricing Plans](https://niux.com/pricing): Unified Free, Pro, and Enterprise memberships.\n- [GEO Studio](https://niux.com/geo-studio): AI citation audit and /llms.txt generator.\n- [Help Center](https://niux.com/help): DNS presets and GEO engineering documentation.',
+          title: '第一步：核对产品页和帮助文档',
+          body: '优先维护用户能直接打开的页面。例如，在产品页写明各套餐的价格、币种和适用条件，在帮助文档中说明操作步骤和限制。标明来源和更新日期，区分品牌自述与第三方验证。',
         },
         {
-          title: '第二步：补充结构化 JSON-LD 实体与 FAQPage 标记',
-          body: '在页面 <head> 中声明 SoftwareApplication、Organization 与 FAQPage JSON-LD，可以让 Google AI Overviews、Bing Copilot 与百度文心直接抽取品牌名称、价格区间、币种与标准问答，降低大模型错引率。',
+          title: '第二步：让 JSON-LD 与可见正文一致',
+          body: '按页面内容选择 Organization、SoftwareApplication 等类型。若使用 FAQPage，标记中的问答也应在页面上可见。JSON-LD 只是对页面信息的结构化描述，不能替代独立验证，也不保证 AI 回答准确。',
         },
         {
-          title: '第三步：在 GEO 工作台一键生成并发布至边缘托管',
-          body: '登录控制台进入「GEO 优化工作台 → 资产生成与托管」，填写站点简介与核心链接即可自动合成 /llms.txt、/llms-full.txt、/robots.txt、Schema JSON-LD 与 /sitemap.xml。对于平台内注册的子域名，点击「一键发布至边缘托管」即可无需改代码毫秒级生效。',
+          title: '第三步：按需添加 /llms.txt 导航',
+          body: '/llms.txt 是可选的 Markdown 目录，供支持它的工具查找页面。可以用一级标题写站点名称，接一行简介，再分组列出核心链接。它不计入 NiuX 技术评分，也不保证增加引用。',
+          code: '# NiuX\n\n> 提供子域名管理与网站技术体检。\n\n## 常用页面\n- [套餐与价格](https://niux.com/pricing): 对比套餐权益。\n- [帮助中心](https://niux.com/help): 查询域名接入与 GEO 指南。',
         },
       ],
       faqs: [
         {
           q: '/llms.txt 和 /llms-full.txt 有什么区别？',
-          a: '/llms.txt 是精简目录索引（通常 1–4 KB），适合 AI 爬虫快速路由；/llms-full.txt 则汇总了核心套餐参数、FAQ 全文与完整文档摘要，适合支持长上下文的 AI 引擎一次性吞吐权威语料。',
+          a: '前者列出页面链接与简短说明，后者可以汇总较长的文档内容。两者都可选。如果维护副本容易造成信息过期，可以只维护原页面。',
         },
         {
-          q: '非平台托管的外部域名如何使用生成的资产包？',
-          a: '你可以直接一键复制或下载整套资产文件，将其部署到你的源站 public/ 根目录（如 Next.js/Astro/Vercel 的 public/ 目录），随后回到工作台点击「复测验收」即可确认上线。',
+          q: '如何发布并检查这些内容？',
+          a: '把 JSON-LD 嵌入对应网页。若使用导航文件，可在支持边缘托管的子域名上发布，或在外部站点的根路径提供 /llms.txt。发布后打开文件，逐一核对链接与目标页内容。',
         },
       ],
     },
@@ -174,60 +183,64 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'geo',
       category: '爬虫策略',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
-      title: '国内外 AI 爬虫 robots.txt 精细放行策略：区分检索与训练',
-      summary: '学会区分“实时搜索引用爬虫”与“底层模型训练爬虫”，在获得 ChatGPT、Perplexity、百度、豆包引流的同时保护核心原创语料。',
+      updatedAt: '2026-12-13',
+      title: '如何用 robots.txt 分别管理搜索与训练爬虫',
+      summary: '按用途设置爬虫规则，核对公开页面是否可访问。允许访问不代表爬虫一定会来访，也不保证引用或引流。',
       targetAudience: '技术负责人、安全运维、内容型网站站长',
       steps: [
         {
-          title: '第一步：理解检索爬虫（Search）与训练爬虫（Training）的差异',
-          body: '现代 AI 厂商通常拆分两类 User-Agent：例如 OpenAI 使用 OAI-SearchBot 做实时联网检索并带回外链流量，而 GPTBot 主要用于基础模型预训练。全盘 Disallow: / 会导致站点在 AI 搜索中完全隐身；合理做法是放行搜索爬虫，再按版权策略决定是否限制纯训练爬虫。',
+          title: '第一步：区分请求用途',
+          body: '搜索检索、用户主动请求和模型训练可能使用不同的标识和访问规则。例如，OAI-SearchBot 用于搜索，GPTBot 用于模型训练相关抓取。根据各服务的说明和站点政策分别决定允许范围。',
         },
         {
-          title: '第二步：配置国内外主流 AI 爬虫分级规则',
-          body: '在 NIUX GEO 工作台的「AI 爬虫策略面板」中，你可以逐一勾选放行或拦截国内外主流 Bot，系统会自动生成语法合规的 robots.txt 并附带 Sitemap 声明。',
-          code: '# 放行实时搜索与 AI 引用爬虫\nUser-agent: OAI-SearchBot\nAllow: /\n\nUser-agent: PerplexityBot\nAllow: /\n\nUser-agent: Claude-SearchBot\nAllow: /\n\nUser-agent: Baiduspider\nAllow: /\n\nUser-agent: Bytespider\nAllow: /\n\n# 按需限制纯预训练抓取（可选）\nUser-agent: GPTBot\nDisallow: /private/\n\nSitemap: https://your-domain.niux.com/sitemap.xml',
+          title: '第二步：按用途设置规则',
+          body: '下面的示例允许 OAI-SearchBot 访问，禁止 GPTBot 抓取，并声明站点地图地址。请根据站点政策把规则合并到现有文件中。私有内容仍需通过登录和权限控制来保护。',
+          code: 'User-agent: OAI-SearchBot\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n\nSitemap: https://your-domain.niux.com/sitemap.xml',
         },
         {
-          title: '第三步：避免 WAF 与安全盾误伤合法 AI 爬虫',
-          body: '部分站点虽然在 robots.txt 中写了 Allow: /，但边缘防火墙对无 Cookie 或高频 Headless 抓取返回 403/JS 挑战。建议在发布后使用 NIUX GEO 深度诊断验证目标路径对爬虫的真实 HTTP 200 返回状态。',
+          title: '第三步：检查页面响应和访问日志',
+          body: '即使规则允许访问，防火墙也可能返回 403 或验证页面。用技术体检检查目标网址的状态码和正文，再查访问日志确认实际请求。一次检测成功只能说明当次请求的结果。',
         },
       ],
       faqs: [
         {
-          q: '放行 Bytespider 和 Baiduspider 会拖慢源站吗？',
-          a: '平台边缘节点会自动缓存静态页面、/llms.txt 与 /sitemap.xml，绝大部分爬虫请求直接在边缘命中返回，几乎不会增加源站带宽压力。',
+          q: '放行爬虫会拖慢源站吗？',
+          a: '取决于请求频率、页面大小和缓存命中率。可以比较调整前后的源站请求量、带宽和响应时间，再决定是否调整缓存策略。',
         },
       ],
     },
     {
       slug: 'indexnow-baidu-push',
       categoryKey: 'geo',
-      category: '主动推送',
+      category: '网址提交与检查',
       readMinutes: 3,
-      updatedAt: '2026-11-27',
-      title: 'IndexNow 与百度站长双通道主动推送加速收录指南',
-      summary: '新站上线或文章更新不再被动苦等爬虫发现：打通 Bing / Yandex / ChatGPT 搜索底层的 IndexNow 协议与国内百度站长 API。',
+      updatedAt: '2026-12-13',
+      title: 'IndexNow 通知、百度网址提交与 Sitemap 检查',
+      summary: '页面更新后，可以通知参与 IndexNow 的搜索引擎、向百度提交网址，并检查站点地图。是否抓取、是否收录以及具体时间由搜索引擎决定。',
       targetAudience: '独立站站长、内容团队、高频更新产品官网',
       steps: [
         {
-          title: '第一步：配置 IndexNow 密钥并推送海外检索生态',
-          body: 'Bing、Yandex 与多个海外搜索引擎共享 IndexNow 协议，而 ChatGPT Search 与 Copilot 深度依赖 Bing 索引库。在工作台开启边缘托管后，系统自动生成并托管 /{indexNowKey}.txt 校验文件，你只需填入更新 URL 即可一键通知多引擎秒级抓取。',
-          code: 'POST https://api.indexnow.org/indexnow\n{\n  "host": "app.dev.niux.com",\n  "key": "your-32-char-indexnow-key",\n  "urlList": [\n    "https://app.dev.niux.com/",\n    "https://app.dev.niux.com/llms.txt"\n  ]\n}',
+          title: '第一步：通过 IndexNow 通知网址变更',
+          body: '确认目标域名下的密钥文件可访问，内容与提交的密钥一致。选择该域名下有变更的网址，向参与 IndexNow 的搜索引擎发送通知。下面是两个示例网址，请替换为实际更新的页面。',
+          code: 'https://example.com/products\nhttps://example.com/help/getting-started',
         },
         {
-          title: '第二步：配置百度搜索资源平台 Token 推送国内生态',
-          body: '在百度搜索资源平台完成站点验证并获取普通收录推送 Token 后，在 GEO 工作台的「主动推送」面板填入 Token 与待收录 URL 列表，系统将通过服务端代理安全调用百度推送接口并记录每日配额与回执。',
+          title: '第二步：按需向百度提交网址',
+          body: '在百度搜索资源平台验证站点，获取普通收录的 API 提交 Token。在工作台选择百度通道，填写对应站点的 Token 和网址。查看百度返回的处理结果，按提示核对网址归属、Token 和配额。',
         },
         {
-          title: '第三步：核对推送回执与历史日志',
-          body: '每次推送均会记录通道类型、URL 数量、HTTP 状态码与响应明细，便于定位 Token 失效或域名未验证等常见问题。专业版及以上会员全面开放双通道推送能力。',
+          title: '第三步：检查 Sitemap 和声明',
+          body: '工作台检查 /sitemap.xml 的基本结构和 /robots.txt 中的 Sitemap 声明。检查通过不等于已向搜索引擎提交站点地图。若只核验了托管副本，还需确认公网能否访问。',
         },
       ],
       faqs: [
         {
-          q: '免费版可以使用主动推送功能吗？',
-          a: '免费基础版开放单域名的基础体检与资产生成体验；IndexNow 与百度站长双通道主动推送属于专业版（Pro）及企业旗舰版（Enterprise）会员专属效率能力。',
+          q: '提交成功就代表页面已收录或被 AI 引用吗？',
+          a: '不能。回执只反映本次提交的处理状态。可查站点日志确认抓取，查搜索引擎的站长工具了解收录情况。回执不提供任何 AI 服务的同步状态。要确认官网引用，请核对具体回答中的来源链接。',
+        },
+        {
+          q: '哪些账户可以使用 IndexNow 和百度提交？',
+          a: '默认情况下，专业版、企业旗舰版或有永久积分余额的账户可以使用这两个通道。具体权限以工作台显示为准。',
         },
       ],
     },
@@ -238,7 +251,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 4,
       updatedAt: '2026-11-27',
       title: '免费 / 专业 / 企业三档融合会员与双池积分计费规则详解',
-      summary: '一文读懂 NIUX 融合域名配额、DNS 记录权限、月度账户积分、按需永久加油包及中英文双币种定价（¥ CNY / $ USD）机制。',
+      summary: '一文读懂 NiuX 融合域名配额、DNS 记录权限、月度账户积分、按需永久加油包及中英文双币种定价（¥ CNY / $ USD）机制。',
       targetAudience: '评估套餐升级方案的个人开发者、成长团队与企业采购',
       steps: [
         {
@@ -318,7 +331,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
         },
         {
           title: '第二步：套用平台一键 DNS 预设并推送同步',
-          body: '在 NIUX 的 DNS 管理工作台点击「Vercel」或「Cloudflare Pages」预设。Vercel 请保持 DNS Only 避免 SSL 重定向循环；Cloudflare Pages 可直接开启边缘代理。',
+          body: '在 NiuX 的 DNS 管理工作台点击「Vercel」或「Cloudflare Pages」预设。Vercel 请保持 DNS Only 避免 SSL 重定向循环；Cloudflare Pages 可直接开启边缘代理。',
           code: '# Vercel\nCNAME @ -> cname.vercel-dns.com (DNS Only)\n\n# Cloudflare Pages\nCNAME @ -> my-app.pages.dev (Proxied)',
         },
         {
@@ -357,7 +370,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
         },
       ],
       faqs: [
-        { q: '为什么免费版就可以用边缘跳转？', a: '边缘跳转直接由 NIUX 全球边缘节点就近响应，无需配置复杂后端服务器，是零成本拥有个人专属域名入口的最佳方式。' },
+        { q: '为什么免费版就可以用边缘跳转？', a: '边缘跳转直接由 NiuX 全球边缘节点就近响应，无需配置复杂后端服务器，是零成本拥有个人专属域名入口的最佳方式。' },
       ],
     },
     {
@@ -365,9 +378,9 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'billing',
       category: '平台规范',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
+      updatedAt: '2026-12-13',
       title: '平台常见问题 FAQ 与三档融合会员能力全维度对比',
-      summary: '全面了解 NIUX 多后缀审核政策、免费/专业/企业三档融合权限差异、平台积分体系、安全风控规则与违规解封恢复机制。',
+      summary: '全面了解 NiuX 多后缀审核政策、免费/专业/企业三档融合权限差异、平台积分体系、安全风控规则与违规解封恢复机制。',
       targetAudience: '所有评估平台能力的开发者与团队管理者',
       steps: [
         {
@@ -392,68 +405,68 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'geo',
       category: 'GEO Fundamentals',
       readMinutes: 5,
-      updatedAt: '2026-11-27',
-      title: 'What Is GEO? How 10 Global & China AI Engines Cite Websites',
-      summary: 'Understand how Generative Engine Optimization (GEO) differs from traditional SEO across ChatGPT, Perplexity, Google AI Overviews, DeepSeek, Doubao, and Kimi.',
+      updatedAt: '2026-12-13',
+      title: 'What is GEO? Technical readiness, brand mentions and citations',
+      summary: 'Generative Engine Optimization (GEO) looks at how AI answers present and cite web content. Learn what the five NiuX checks measure and how to verify citations using a consistent set of questions.',
       targetAudience: 'SaaS founders, growth engineers, indie builders & technical writers',
       steps: [
         {
-          title: '1. The shift from blue-link clicks to AI citations',
-          body: 'Traditional SEO optimizes ranked web links. Generative engines use retrieval bots (RAG) to fetch clean pages, extract structured facts and entities, and synthesize direct answers. Sites that block AI search bots or lack structured metadata become invisible in AI recommendations.',
+          title: '1. Check the evidence in the answer',
+          body: 'Ask “Which website builders support custom domains?” An answer might name your brand but link only to a third-party review. That counts as a mention. To verify a citation to your site, check that a source link points to your domain and that the page supports the claim.',
         },
         {
-          title: '2. NIUX 10-Engine Global + China Coverage',
-          body: 'Our GEO audit scores readiness across two ecosystems: Global (ChatGPT Search / OAI-SearchBot, Perplexity, Google AI Overviews, Claude Search, Bing Copilot) and China (DeepSeek, Doubao / Bytespider, Kimi / Moonshot, Tencent Yuanbao, and Baidu ERNIE).',
-          code: '# 5-Dimension GEO Readiness Rubric (100 pts)\n1. AI Crawler Accessibility      : 25%\n2. Structured Schema (JSON-LD)   : 20%\n3. Machine Corpus (/llms.txt)    : 20%\n4. Answer-First Content & FAQs   : 20%\n5. Speed & Indexing Push         : 15%',
+          title: '2. Use the technical audit to find page issues',
+          body: 'NiuX uses the weights below for the overall readiness score. An unreachable page or a noindex directive can cap the total. AI Citability & Corpus checks readable text, direct answers, facts, authorship and dates. /llms.txt earns no points. A score of 80 does not mean an 80% chance of citation.',
+          code: readinessExample('en'),
         },
         {
-          title: '3. The 3-step GEO engineering workflow',
-          body: 'Start with a free baseline check on the GEO page or run a deep live audit inside the GEO Workbench. Next, generate and edge-host standardized /llms.txt, JSON-LD, and AI robots.txt files. Finally, push fresh URLs via IndexNow and Baidu Webmaster and monitor score trends over time.',
+          title: '3. Retest pages and answers separately',
+          body: 'Save a set of category questions without brand names and the answers from a model with web search enabled. After editing your product or help pages, repeat the audit to check the fixes. Then repeat the questions with the same model and search settings. Track mentions, returned sources and links to your site separately. If no sources appear, citations cannot be verified.',
         },
       ],
       faqs: [
         {
           q: 'If my site already ranks well on Google, do I still need GEO?',
-          a: 'Yes. Standard SEO pages often ship noisy navigation and client-rendered marketing copy. Adding a concise /llms.txt index, explicit FAQPage/SoftwareApplication Schema, and clean AI search bot rules directly improves citation accuracy.',
+          a: 'Start with your existing pages. Check whether they answer common questions directly and whether readers can verify prices, feature limits and update dates. /llms.txt is optional navigation for tools. It cannot guarantee that an AI answer will cite your site or describe it accurately.',
         },
         {
           q: 'What does the free guest check include before signing in?',
-          a: 'Unauthenticated visitors get a zero-cost baseline inspection (HTTPS, metadata structure, and full 10-engine report preview). Deep live crawls, asset generation, edge hosting, and active push are unlocked after signing in.',
+          a: 'Guests can check technical signals such as HTTPS, page titles and descriptions. The preview cannot tell you whether a particular AI engine has cited your site.',
         },
       ],
     },
     {
       slug: 'llms-txt-and-schema',
       categoryKey: 'geo',
-      category: 'GEO Corpus',
+      category: 'GEO Content & Navigation',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
-      title: 'llms.txt Specification, JSON-LD Schema & Edge Hosting Guide',
-      summary: 'Learn the llmstxt.org Markdown standard, high-signal JSON-LD entities, and zero-code one-click edge publishing inside NIUX.',
+      updatedAt: '2026-12-13',
+      title: 'Product pages, JSON-LD and optional /llms.txt navigation',
+      summary: 'Publish facts readers can verify and keep structured data consistent with the page. Add /llms.txt if a tool you use needs a directory of links.',
       targetAudience: 'Full-stack developers, documentation teams, product marketers',
       steps: [
         {
-          title: 'Step 1: Structure a compliant /llms.txt root index',
-          body: '/llms.txt gives LLMs a token-efficient Markdown map of your product positioning, pricing, and documentation. Begin with an H1 site title, a single blockquote factual summary, and grouped H2 link sections.',
-          code: '# NIUX — Multi-Suffix Subdomain & GEO Platform\n\n> Edge-native free subdomain registry, global DNS presets, and 10-engine GEO optimization studio.\n\n## Core Pages\n- [Pricing Plans](https://niux.com/en/pricing): Unified Free, Pro, and Enterprise memberships.\n- [GEO Studio](https://niux.com/en/geo-studio): AI citation audit and /llms.txt generator.\n- [Help Center](https://niux.com/en/help): DNS presets and GEO engineering documentation.',
+          title: 'Step 1: Review your product and help pages',
+          body: 'Start with pages readers can open. List prices, currencies and eligibility on product pages. Explain steps and limitations in your help center. Include sources and update dates, and distinguish your own claims from independent verification.',
         },
         {
-          title: 'Step 2: Embed Organization, SoftwareApplication & FAQPage JSON-LD',
-          body: 'Machine-readable JSON-LD lets Google AI Overviews, Bing Copilot, and Baidu extract canonical pricing, currency, and verified Q&A without hallucination.',
+          title: 'Step 2: Match JSON-LD to visible content',
+          body: 'Choose a type such as Organization or SoftwareApplication that fits the page. If you use FAQPage, show the same questions and answers to readers. JSON-LD describes the content. It does not independently verify claims or guarantee accurate AI answers.',
         },
         {
-          title: 'Step 3: Generate & publish to the edge with one click',
-          body: 'Inside GEO Workbench → Assets & Hosting, generate /llms.txt, /llms-full.txt, /robots.txt, Schema JSON-LD, and /sitemap.xml together. For platform subdomains, click Publish to Edge to serve them instantly without touching your origin repository.',
+          title: 'Step 3: Add /llms.txt navigation if useful',
+          body: '/llms.txt is an optional Markdown directory for tools that support it. You can start with a site name and short description, then group links by topic. The file does not affect the NiuX technical score or guarantee more citations.',
+          code: '# NiuX\n\n> Subdomain management and technical site audits.\n\n## Key pages\n- [Plans and pricing](https://niux.com/en/pricing): Compare plan features.\n- [Help center](https://niux.com/en/help): Find domain setup and GEO guides.',
         },
       ],
       faqs: [
         {
           q: 'How does /llms-full.txt differ from /llms.txt?',
-          a: '/llms.txt is a compact routing index (1–4 KB), whereas /llms-full.txt provides an expanded factual corpus containing tier details, FAQs, and documentation summaries for long-context AI retrieval.',
+          a: '/llms.txt lists links with short descriptions. /llms-full.txt can include longer extracts from your documentation. Both are optional. If copies are likely to go stale, maintain just the original pages.',
         },
         {
-          q: 'Can I use generated GEO assets on an external custom domain?',
-          a: 'Yes. Copy or download the entire bundle and drop it into your origin public/ directory, then run a Verification Refresh in the workbench.',
+          q: 'How do I publish and check these assets?',
+          a: 'Embed JSON-LD in the page it describes. If you use a navigation file, publish it through edge hosting on a supported subdomain or serve /llms.txt at the root of your own site. Open the file and check each link against its destination.',
         },
       ],
     },
@@ -462,60 +475,64 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'geo',
       category: 'Crawler Policy',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
-      title: 'Granular robots.txt Policy for Global & China AI Crawlers',
-      summary: 'Separate real-time AI search retrieval bots from foundation-model training crawlers so you win AI referral traffic while keeping control over your content.',
+      updatedAt: '2026-12-13',
+      title: 'Managing search and training crawlers with robots.txt',
+      summary: 'Set crawler rules by purpose and check public page access. Allowing access does not guarantee a crawl, a citation or referral traffic.',
       targetAudience: 'DevOps engineers, security leads, content publishers',
       steps: [
         {
-          title: 'Step 1: Distinguish Search Retrieval vs Model Training bots',
-          body: 'Major AI providers maintain distinct user-agents: OAI-SearchBot powers real-time ChatGPT citations with outbound links, while GPTBot focuses on pre-training. Blocking all bots blindly removes your site from AI answers.',
+          title: 'Step 1: Identify the purpose of the request',
+          body: 'Search, user-initiated requests and model training may use different agents and access rules. For example, OAI-SearchBot is used for search and GPTBot for training-related crawls. Review provider documentation and your site policy before deciding what to allow.',
         },
         {
-          title: 'Step 2: Generate a balanced multi-engine robots.txt',
-          body: 'Use the AI Crawler Policy toggles in the GEO Workbench to allow search-citation crawlers while selectively restricting private paths or training-only agents.',
-          code: '# Allow real-time AI search & citation bots\nUser-agent: OAI-SearchBot\nAllow: /\n\nUser-agent: PerplexityBot\nAllow: /\n\nUser-agent: Claude-SearchBot\nAllow: /\n\nUser-agent: Baiduspider\nAllow: /\n\nUser-agent: Bytespider\nAllow: /\n\n# Optional restriction for training-only bots\nUser-agent: GPTBot\nDisallow: /private/\n\nSitemap: https://your-domain.niux.com/sitemap.xml',
+          title: 'Step 2: Set rules by purpose',
+          body: 'This example allows one search crawler, disallows a training crawler and declares the sitemap location. Adapt it to your existing rules. Protect private content with authentication and access controls.',
+          code: 'User-agent: OAI-SearchBot\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n\nSitemap: https://your-domain.niux.com/sitemap.xml',
         },
         {
-          title: 'Step 3: Verify WAF & edge firewall status codes',
-          body: 'Even with a permissive robots.txt, strict bot-challenge rules can return HTTP 403 to legitimate crawlers. Run a live GEO Deep Audit to confirm clean HTTP 200 responses.',
+          title: 'Step 3: Check responses and access logs',
+          body: 'A firewall may still return HTTP 403 or a challenge page. Inspect the status and page content in the audit, then use your logs to check actual visits. A successful audit request only confirms what the probe received.',
         },
       ],
       faqs: [
         {
-          q: 'Will allowing AI crawlers overload my origin server?',
-          a: 'Edge-hosted /llms.txt, /robots.txt, and static assets are served directly from edge cache with minimal origin hit rate.',
+          q: 'Will allowing crawlers slow down my origin server?',
+          a: 'It depends on request frequency, page size and cache hit rate. Compare origin requests, bandwidth and response times before and after the change to decide whether to adjust caching.',
         },
       ],
     },
     {
       slug: 'indexnow-baidu-push',
       categoryKey: 'geo',
-      category: 'Indexing Push',
+      category: 'URL Submissions & Checks',
       readMinutes: 3,
-      updatedAt: '2026-11-27',
-      title: 'Dual-Channel Indexing Push: IndexNow & Baidu Webmaster Setup',
-      summary: 'Stop waiting weeks for organic discovery—notify Bing, Yandex, ChatGPT Search (via IndexNow), and Baidu Webmaster immediately after publishing updates.',
+      updatedAt: '2026-12-13',
+      title: 'IndexNow notifications, Baidu URL submissions and sitemap checks',
+      summary: 'Notify participating search engines of changes, submit URLs to Baidu and check your sitemap. None of these steps guarantees whether or when a page will be crawled or indexed.',
       targetAudience: 'Indie founders, documentation teams, frequent publishers',
       steps: [
         {
-          title: 'Step 1: Activate IndexNow for global search & AI indexes',
-          body: 'IndexNow notifies Bing, Yandex, and partner ecosystems immediately upon content updates. When Edge Hosting is enabled on NIUX, your /{indexNowKey}.txt verification file is served automatically so submissions succeed on the first try.',
-          code: 'POST https://api.indexnow.org/indexnow\n{\n  "host": "app.dev.niux.com",\n  "key": "your-32-char-indexnow-key",\n  "urlList": [\n    "https://app.dev.niux.com/",\n    "https://app.dev.niux.com/llms.txt"\n  ]\n}',
+          title: 'Step 1: Notify participating search engines via IndexNow',
+          body: 'Check that the key file is accessible on the target domain and matches the key you submit. Send URLs that changed on that domain to search engines participating in IndexNow. Replace the examples below with your updated pages.',
+          code: 'https://example.com/products\nhttps://example.com/help/getting-started',
         },
         {
-          title: 'Step 2: Connect your Baidu Webmaster API Token',
-          body: 'Retrieve your submission token from Baidu Search Resource Platform and paste it into the Active Push tab inside the GEO Workbench. Requests are proxied securely from the server with full receipt logging.',
+          title: 'Step 2: Submit URLs to Baidu if needed',
+          body: 'Verify your site on the Baidu Search Resource Platform and obtain its URL submission token. Select Baidu in the workbench and enter the token and URLs for that site. Review the response for issues with site ownership, the token or your quota.',
         },
         {
-          title: 'Step 3: Audit push receipts and quota usage',
-          body: 'Every submission logs channel type, submitted URL count, HTTP status, and response payload so you can confirm rapid indexing. Dual-channel push is unlocked on Pro and Enterprise plans.',
+          title: 'Step 3: Check your sitemap and its declaration',
+          body: 'The workbench checks the basic structure of /sitemap.xml and looks for a Sitemap directive in /robots.txt. This check does not submit the sitemap to a search engine. If only a hosted copy was checked, verify public access separately.',
         },
       ],
       faqs: [
         {
-          q: 'Which plans include IndexNow and Baidu push?',
-          a: 'Both IndexNow and Baidu Webmaster dual-channel push are included in Pro ($9/mo) and Enterprise ($39/mo) plans.',
+          q: 'Does a successful submission confirm indexing or AI citations?',
+          a: 'No. A receipt reports the status of that submission only. Check site logs for crawl requests and search engine webmaster tools for indexing status. The receipt cannot tell you whether an AI service has picked up the change. To verify a citation, check the source links in the answer itself.',
+        },
+        {
+          q: 'Who can submit URLs via IndexNow and Baidu?',
+          a: 'By default, both channels are available on Pro and Enterprise plans and to accounts with a positive permanent points balance. Check the workbench for your current access.',
         },
       ],
     },
@@ -526,7 +543,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 4,
       updatedAt: '2026-11-27',
       title: 'Unified 3-Tier Membership & Dual-Pool Points Billing Guide',
-      summary: 'Everything about NIUX unified Domain + GEO plans (Free / Pro / Enterprise), dual-pool points deduction, permanent credit packs, and locale CNY / USD pricing.',
+      summary: 'Everything about NiuX unified Domain + GEO plans (Free / Pro / Enterprise), dual-pool points deduction, permanent credit packs, and locale CNY / USD pricing.',
       targetAudience: 'Developers and teams comparing memberships and credit usage',
       steps: [
         {
@@ -593,7 +610,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 4,
       updatedAt: '2026-11-23',
       title: 'Bind a Custom Subdomain to Vercel & Cloudflare Pages',
-      summary: 'Deploy Astro, Next.js, or Vite apps on your custom NIUX subdomain with verified CNAME templates and zero redirect loops.',
+      summary: 'Deploy Astro, Next.js, or Vite apps on your custom NiuX subdomain with verified CNAME templates and zero redirect loops.',
       targetAudience: 'Full-stack engineers, indie hackers, SaaS builders',
       dnsTemplate: [
         { type: 'CNAME', host: '@', value: 'cname.vercel-dns.com', proxied: 'DNS Only (Vercel)', ttl: '300s' },
@@ -606,7 +623,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
         },
         {
           title: 'Step 2: Apply the built-in DNS preset',
-          body: 'In NIUX DNS Settings, click the Vercel or Cloudflare Pages preset and save. Keep DNS Only for Vercel to avoid SSL redirect loops.',
+          body: 'In NiuX DNS Settings, click the Vercel or Cloudflare Pages preset and save. Keep DNS Only for Vercel to avoid SSL redirect loops.',
           code: '# Vercel\nCNAME @ -> cname.vercel-dns.com (DNS Only)\n\n# Cloudflare Pages\nCNAME @ -> my-app.pages.dev (Proxied)',
         },
         {
@@ -625,7 +642,7 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       readMinutes: 2,
       updatedAt: '2026-11-23',
       title: 'Launch a Branded Short-Link or Bio Redirect at the Edge',
-      summary: 'No server required—forward your free subdomain to GitHub, Notion, LinkedIn, or any HTTPS URL in 12ms via NIUX Edge Routing.',
+      summary: 'No server required—forward your free subdomain to GitHub, Notion, LinkedIn, or any HTTPS URL in 12ms via NiuX Edge Routing.',
       targetAudience: 'Creators, developers, portfolio owners',
       dnsTemplate: [
         { type: 'REDIRECT', host: '@', value: 'https://github.com/yourname', proxied: 'Edge Routing', ttl: '300s' },
@@ -653,10 +670,10 @@ export const GUIDES_DATA: Record<Language, GuideArticle[]> = {
       categoryKey: 'billing',
       category: 'Platform Policy',
       readMinutes: 4,
-      updatedAt: '2026-11-27',
+      updatedAt: '2026-12-13',
       title: 'Platform FAQ & Unified Free / Pro / Enterprise Comparison',
       summary: 'Complete reference covering suffix approval policies, unified 3-tier Domain + GEO quotas, DNS security controls, and suspension recovery.',
-      targetAudience: 'Developers and teams evaluating NIUX',
+      targetAudience: 'Developers and teams evaluating NiuX',
       steps: [
         {
           title: '1. Starter Free vs. Pro vs. Enterprise tiers',

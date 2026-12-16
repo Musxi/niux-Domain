@@ -401,7 +401,7 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
           <div>
             <label class="block text-text-muted mb-1">默认主题</label>
             <select id="cms-theme" class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
-              {['light', 'dark', 'system', 'midnight', 'forest', 'ocean'].map((th) => (
+              {['terminal'].map((th) => (
                 <option value={th} selected={config.branding.defaultTheme === th}>{th}</option>
               ))}
             </select>
@@ -410,6 +410,22 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
             <label class="block text-text-muted mb-1">页脚版权声明</label>
             <input id="cms-copyright" value={config.branding.copyright} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
           </div>
+        </div>
+
+        <div class="border-t border-border pt-4 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="cms-theme-json" class="font-semibold text-text-main">主题规范 ThemeSpec v1 (JSON)</label>
+            <span class="font-mono text-[11px] text-text-muted">schemaVersion:1 · 颜色仅支持 #RRGGBB · ≤ 4 KiB</span>
+          </div>
+          <textarea
+            id="cms-theme-json"
+            rows="14"
+            spellcheck="false"
+            class="w-full rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed text-text-main focus:border-primary focus:outline-none"
+          >{JSON.stringify(config.branding.theme, null, 2)}</textarea>
+          <p class="text-[11px] text-text-muted">
+            统一驱动站点与登录卡的颜色、圆角、字体、密度和阴影；未知字段或非法值会被拒绝，不会静默忽略。
+          </p>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border pt-4">
@@ -693,6 +709,10 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
               <label for="geo-cost-push" class="block text-xs text-text-muted mb-1">双通道主动推送 (pushSubmit)</label>
               <input id="geo-cost-push" type="number" min="0" max="100" value={config.geoConfig.actionCosts.pushSubmit} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
             </div>
+            <div>
+              <label for="geo-cost-citation" class="block text-xs text-text-muted mb-1">AI 问答可见度实测 (citationCheck)</label>
+              <input id="geo-cost-citation" type="number" min="0" max="100" value={config.geoConfig.actionCosts.citationCheck ?? 4} class="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main" />
+            </div>
           </div>
         </div>
 
@@ -803,6 +823,7 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
     showInlineAlert,
     showToast,
   } from '../../scripts/ui';
+  import { validateThemeSpecForWrite } from '../../lib/theme-spec';
 
   const currentConfig = JSON.parse(document.getElementById('settings-config-json')?.textContent || '{}');
   let savedReservedList: string[] = [...(currentConfig.security?.reservedPrefixes || [])];
@@ -1060,6 +1081,8 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
     hideInlineAlert('cms-form-error');
     setButtonLoading(saveCmsBtn, true, '保存中...');
     try {
+      const themeJson = (document.getElementById('cms-theme-json') as HTMLTextAreaElement).value;
+      const theme = validateThemeSpecForWrite(JSON.parse(themeJson));
       await apiFetch('/api/system/config', {
         method: 'POST',
         body: JSON.stringify({
@@ -1068,6 +1091,7 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
             siteName: (document.getElementById('cms-sitename') as HTMLInputElement).value,
             defaultTheme: (document.getElementById('cms-theme') as HTMLSelectElement).value,
             copyright: (document.getElementById('cms-copyright') as HTMLInputElement).value,
+            theme,
           },
           content: {
             zh: {
@@ -1186,12 +1210,14 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
         freeMonthlyGrant: Number((document.getElementById('geo-free-monthly') as HTMLInputElement).value),
         freeBalanceCap: Number((document.getElementById('geo-free-cap') as HTMLInputElement).value),
         actionCosts: {
+          ...(baseGeo.actionCosts || {}),
           liteAudit: Number((document.getElementById('geo-cost-lite') as HTMLInputElement).value),
           deepAudit: Number((document.getElementById('geo-cost-deep') as HTMLInputElement).value),
           monitorRefresh: Number((document.getElementById('geo-cost-monitor') as HTMLInputElement).value),
           assetGenerate: Number((document.getElementById('geo-cost-asset') as HTMLInputElement).value),
           edgePublish: Number((document.getElementById('geo-cost-publish') as HTMLInputElement).value),
           pushSubmit: Number((document.getElementById('geo-cost-push') as HTMLInputElement).value),
+          citationCheck: Number((document.getElementById('geo-cost-citation') as HTMLInputElement).value),
         },
         creditPacks: nextPacks,
       };

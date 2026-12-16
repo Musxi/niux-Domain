@@ -26,7 +26,7 @@ const matchedZone = zones
 const dnsProvider = check.domain?.dnsProvider || matchedZone?.dnsProvider || 'cloudflare';
 const isCloudflareProvider = dnsProvider === 'cloudflare';
 const providerDisplayName =
-  dnsProvider === 'dnspod' ? '腾讯云 DNSPod' : dnsProvider === 'alidns' ? '阿里云 AliDNS' : 'Cloudflare';
+  dnsProvider === 'dnspod' || dnsProvider === 'alidns' ? '多线路智能解析' : '全球边缘解析';
 
 const rawAllowedTypes = user?.role === 'admin'
   ? (['REDIRECT', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS'] as const)
@@ -94,7 +94,7 @@ const defaultRecordValue =
           <p class="mt-1 text-xs text-text-muted">
             {isManual
               ? '该后缀已启用人工审核机制，提交后初始 DNS 将安全暂存为暂停快照，审核通过即自动生效。'
-              : `该后缀支持即时自动通过并同步至全球边缘 DNS（服务商：${providerDisplayName}）。`}
+              : `该后缀支持即时自动通过并同步至全球边缘 DNS（解析通道：${providerDisplayName}）。`}
           </p>
         </div>
         <div class="font-mono text-xl font-bold tabular-nums text-text-main">

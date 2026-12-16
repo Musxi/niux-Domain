@@ -1,0 +1,125 @@
+---
+/**
+ * V16 项目详情页：长文 + 项目资料 facts 卡 + 代码活跃度 + 相关头条。
+ * 数据来自 ossStore（D1 优先、种子降级），页面只渲染服务端数据。
+ */
+import type { OssNewsView, OssProjectView } from '../../lib/server/ossStore';
+
+interface Props {
+  project: OssProjectView;
+  relatedNews?: OssNewsView[];
+  lang?: 'zh' | 'en';
+}
+const { project, relatedNews = [], lang = 'zh' } = Astro.props;
+const isEn = lang === 'en';
+const s = project.snapshot;
+const fmtNum = (n: number) => Number(n).toLocaleString('en-US');
+const shortDate = (d: string) => d ? String(d).slice(5, 10).replace('-', '.') : '—';
+
+const max = Math.max(1, ...s.weeks);
+const spark = s.weeks.map((v) =>
+  `<i style="height:${v ? Math.max(9, Math.round(v / max * 100)) : 3}%" title="${v} 次提交"></i>`).join('');
+
+const sections = [
+  { id: 'about', title: isEn ? `What ${project.name} solves` : `${project.name} 解决什么问题`, body: project.lead },
+  { id: 'fit', title: isEn ? 'Who it fits & what to prepare' : '适合谁、运行前要准备什么', body: project.needs },
+  { id: 'view', title: isEn ? 'NiuX view' : 'NiuX 观点', body: project.view },
+];
+const encodeNews = (n: OssNewsView) => encodeURIComponent(JSON.stringify(n));
+---
+
+<div class="nx-detail" data-nx-detail-page>
+  <div class="detailWrap">
+    <header class="detailHero">
+      <div>
+        <p class="eyebrow">{isEn ? 'Open source project · Edited by NiuX' : '开源项目介绍 · NiuX 编辑整理'}</p>
+        <h1>{project.name}</h1>
+        <h2>{project.desc}</h2>
+        <p class="introLead">{project.headline}</p>
+        <div class="actions">
+          <a class="primary" href={project.repoUrl} target="_blank" rel="noopener noreferrer">{isEn ? 'Source & docs ↗' : '源码与说明 ↗'}</a>
+          {project.docsUrl && <a href={project.docsUrl} target="_blank" rel="noopener noreferrer">{isEn ? 'Official docs ↗' : '官方文档 ↗'}</a>}
+          <a href={`${isEn ? '/en/' : '/'}#projects`}>← {isEn ? 'Back to project shelf' : '返回项目货架'}</a>
+        </div>
+        <div class="copyRow">
+          <code>{project.repoUrl}</code>
+          <button type="button" data-nx-copy={project.repoUrl}>
+            <svg aria-hidden="true"><use href="#nx-copy"></use></svg>
+            {isEn ? 'Copy repo URL' : '复制仓库地址'}
+          </button>
+        </div>
+      </div>
+      <figure>
+        {project.art ? (
+          <button type="button" class="artButton" data-nx-lightbox={project.art} aria-label={isEn ? 'Enlarge screenshot' : '放大查看截图'}>
+            <img src={project.art} alt={`${project.name} ${isEn ? 'screenshot' : '截图'}`} />
+          </button>
+        ) : (
+          <div class="spark" style="height:120px;padding:16px;align-items:flex-end" role="img" aria-label="近 52 周提交热力">
+            <Fragment set:html={spark} />
+          </div>
+        )}
+      </figure>
+    </header>
+
+    <div class="detailBody">
+      <article>
+        {sections.map((sec) => (
+          <section id={sec.id}>
+            <h2>{sec.title}</h2>
+            <p>{sec.body}</p>
+            {sec.id === 'fit' && project.env.length > 0 && (
+              <ul class="checklist">
+                {project.env.map((e) => <li>{isEn ? `Deployment target: ${e}` : `部署环境：${e}`}</li>)}
+                {project.cloud && <li>{isEn ? 'Requires a cloud account for hosted capabilities' : '需要云账号使用托管能力'}</li>}
+              </ul>
+            )}
+          </section>
+        ))}
+        <section id="activity">
+          <h2>{isEn ? 'Repository activity' : '代码活跃度'}</h2>
+          <div class="ghPanel" set:html={`
+            <div class="ghMetrics">
+              <div><b>${fmtNum(s.stars)}</b><small>GitHub stars</small></div>
+              <div><b>${fmtNum(s.forks)}</b><small>Forks</small></div>
+              <div><b>${fmtNum(s.issues)}</b><small>Open issues</small></div>
+              <div><b>${s.license || '—'}</b><small>${isEn ? 'License' : '许可证'}</small></div>
+            </div>
+            <div class="ghChartHead"><span>${isEn ? '52-week commits' : '近 52 周提交'} · ${isEn ? 'total' : '共'} ${fmtNum(s.commits)}</span><small>${isEn ? 'Active weeks' : '活跃周'} ${s.activeWeeks} / 52 · ${isEn ? 'Peak week' : '峰值周'} ${s.peak}</small></div>
+            <div class="spark big" role="img" aria-label="${isEn ? 'Weekly commits over 52 weeks' : '近 52 周每周提交次数'}">${spark}</div>
+            <div class="ghFine"><span>${isEn ? 'Updated' : '最近更新'} ${s.updated}</span><span>${s.release ? `${isEn ? 'Latest release' : '最新版本'} ${s.release.tag} · ${s.release.date}` : (isEn ? 'No GitHub release yet' : '暂无 GitHub Release')}</span></div>
+          `} />
+          <p class="note">{isEn ? 'Source: public GitHub repository API' : '数据来源 GitHub 仓库公开接口'} · {isEn ? 'Snapshot' : '快照'} {shortDate(project.snapshotDate)}</p>
+        </section>
+        {relatedNews.length > 0 && (
+          <section class="relatedNews" aria-label={isEn ? 'Related news' : '相关头条'}>
+            <h3>{isEn ? 'Related news' : '相关头条'}</h3>
+            {relatedNews.map((n) => (
+              <button type="button" class="read" data-nx-news-encoded={encodeNews(n)}>{n.title}</button>
+            ))}
+          </section>
+        )}
+      </article>
+
+      <aside>
+        <div class="facts">
+          <h3>{isEn ? 'Project facts' : '项目资料'}</h3>
+          <dl>
+            <dt>{isEn ? 'Deployment' : '部署方式'}</dt>
+            <dd><Fragment set:html={project.env.map((e) => `<span>${e}</span>`).join(' ') || '—'} /></dd>
+            <dt>{isEn ? 'License' : '开源许可'}</dt><dd>{s.license || '—'}</dd>
+            <dt>{isEn ? 'Main language' : '主要语言'}</dt><dd>{s.language || s.langs[0]?.name || '—'}</dd>
+            <dt>{isEn ? 'Latest release' : '正式版'}</dt><dd>{s.release ? s.release.tag : '—'}</dd>
+            <dt>GitHub Star</dt><dd>{fmtNum(s.stars)}</dd>
+          </dl>
+          <small>{isEn ? 'Data snapshot' : '数据快照'} · {shortDate(project.snapshotDate)}{project.source === 'seed' ? (isEn ? ' · seed snapshot' : ' · 种子快照') : ''}</small>
+        </div>
+        <nav class="toc" aria-label={isEn ? 'On this page' : '文章目录'} data-nx-toc>
+          <h3>{isEn ? 'On this page' : '本页目录'}</h3>
+          {sections.map((sec) => <a href={`#${sec.id}`} data-toc-link={sec.id}>{sec.title}</a>)}
+          <a href="#activity" data-toc-link="activity">{isEn ? 'Repository activity' : '代码活跃度'}</a>
+        </nav>
+      </aside>
+    </div>
+  </div>
+</div>

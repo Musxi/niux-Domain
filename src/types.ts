@@ -1,18 +1,12 @@
 
+import type { ThemeSpecMode, ThemeSpecV1 } from './lib/theme-spec';
+
 export type Role = 'guest' | 'user' | 'admin';
 export type Language = 'zh' | 'en';
 export type UserPlan = 'free' | 'pro' | 'enterprise';
 
-// Updated Theme Types
-export type ThemeMode = 'system' | 'light' | 'dark' | 'midnight' | 'forest' | 'ocean';
-
-export interface ThemeDefinition {
-  id: ThemeMode;
-  label: string;
-  type: 'light' | 'dark' | 'auto';
-  primaryColor: string; // Hex for preview
-  bgColor: string; // Hex for preview
-}
+// Theme: terminal is the single v16 palette; light/dark/system remain readable legacy values.
+export type ThemeMode = 'terminal' | 'system' | 'light' | 'dark';
 
 // Aligned with OIDC Standard Claims
 export interface User {
@@ -344,6 +338,10 @@ export interface BrandingConfig {
   subSlogan: string;
   copyright: string;
   defaultTheme: ThemeMode;
+  theme: ThemeSpecV1;
+  primaryColor?: string | null;
+  borderRadius?: string | null;
+  darkMode?: ThemeSpecMode | null;
 }
 
 export type CapabilityVisualType = 'dns' | 'redirect' | 'ssl' | 'quota';
@@ -461,7 +459,8 @@ export type GeoActionKey =
   | 'monitorRefresh'
   | 'assetGenerate'
   | 'edgePublish'
-  | 'pushSubmit';
+  | 'pushSubmit'
+  | 'citationCheck';
 
 export type GeoPushChannel = 'indexnow' | 'sitemap' | 'baidu';
 
@@ -472,6 +471,8 @@ export type GeoDimensionKey =
   | 'crawlerAccess'
   | 'indexPush';
 
+export type GeoHostedDeliveryStatus = 'live_verified' | 'dns_bypassed' | 'not_hosted';
+
 export interface GeoActionCosts {
   liteAudit: number;
   deepAudit: number;
@@ -479,6 +480,7 @@ export interface GeoActionCosts {
   assetGenerate: number;
   edgePublish: number;
   pushSubmit: number;
+  citationCheck: number;
 }
 
 export interface GeoTierConfig {
@@ -565,7 +567,7 @@ export interface GeoEngineStatus {
   crawlerBot: string;
   status: 'ready' | 'partial' | 'blocked';
   crawlerAllowed: boolean;
-  llmsReady: boolean;
+  optionalLlmsTxtAvailable: boolean;
   schemaReady: boolean;
   pushSupported: boolean;
   score: number;
@@ -589,8 +591,92 @@ export interface GeoAuditIssue {
   fixAssetKey?: 'llms' | 'robots' | 'schema' | 'sitemap';
 }
 
+export interface GeoDeepPageCheck {
+  url: string;
+  finalUrl?: string;
+  path: string;
+  httpStatus: number;
+  latencyMs: number;
+  title: string;
+  description: string;
+  duplicateTitle: boolean;
+  duplicateDescription: boolean;
+  isJsShell: boolean;
+  noindex?: boolean;
+  canonicalMismatch?: boolean;
+  wordCount: number;
+  schemaTypes: string[];
+}
+
+export interface GeoPathCoverage {
+  candidates: number;
+  checked: number;
+  blocked: number;
+  bots: string[];
+  examples: Array<{ path: string; bots: string[] }>;
+  limitedBy?: 'robots' | 'budget' | 'sample';
+}
+
+export interface GeoLlmsLinkCheck {
+  url: string;
+  title: string;
+  httpStatus: number;
+  ok: boolean;
+  latencyMs: number;
+}
+
+export interface GeoDeepAuditReport {
+  pathCoverage?: GeoPathCoverage;
+  pagesChecked: GeoDeepPageCheck[];
+  llmsLinksChecked: GeoLlmsLinkCheck[];
+  deadLlmsLinksCount: number;
+  schemaMissingFields: string[];
+  aiRewrittenTldr?: string;
+  suggestedBlindQueries: string[];
+  aiEnhanced: boolean;
+  aiProviderNote?: string;
+  subrequestsUsed: number;
+  elapsedMs: number;
+}
+
+export type GeoCitationPromptType = 'neutral_category' | 'branded_control';
+
+export interface GeoCitationUrlItem {
+  url: string;
+  source?: 'grounding' | 'grounding_title' | 'inline';
+  title?: string;
+  host?: string;
+  isOwnedDomain?: boolean;
+}
+
+export interface GeoCitationCompetitorItem {
+  domain: string;
+  count: number;
+}
+
+export interface GeoCitationCheckRecord {
+  id: string;
+  ownerId: string;
+  domain: string;
+  brandName: string;
+  queryText: string;
+  promptType: GeoCitationPromptType;
+  modelUsed: string;
+  mentioned: boolean;
+  mentionRank: number | null;
+  domainCited: boolean;
+  citedUrls: GeoCitationUrlItem[];
+  competitorDomains: GeoCitationCompetitorItem[];
+  answerExcerpt: string;
+  creditsSpent: number;
+  latencyMs: number;
+  createdAt: string;
+}
+
 export interface GeoAuditSnapshot {
   id: string;
+  /** Missing on historical snapshots whose scoring rules cannot be established. */
+  scoringVersion?: number;
   ownerId: string;
   domain: string;
   targetUrl: string;
@@ -604,22 +690,36 @@ export interface GeoAuditSnapshot {
   engines: GeoEngineStatus[];
   issues: GeoAuditIssue[];
   stages: GeoProbeStage[];
+  hostedDeliveryStatus?: GeoHostedDeliveryStatus;
+  gateCapsApplied?: string[];
+  deepReport?: GeoDeepAuditReport;
   signals: {
     title: string;
     description: string;
     canonical: string;
+    fetchedUrl?: string;
     lang: string;
     h1Count: number;
     h2Count: number;
     wordCount: number;
     schemaTypes: string[];
     hasRobotsTxt: boolean;
+    hasSitemapDeclaration?: boolean;
     hasLlmsTxt: boolean;
     hasSitemapXml: boolean;
     hasHostedAssets: boolean;
     hostedVersion: number;
     ttfbMs: number;
     httpStatus: number;
+    isJsShell?: boolean;
+    noindexDetected?: boolean;
+    canonicalMismatch?: boolean;
+    citabilityScore?: number;
+    factDataCount?: number;
+    hasFreshnessSignal?: boolean;
+    hasAuthorSignal?: boolean;
+    llmsLinkCount?: number;
+    hasOptionalSection?: boolean;
   };
   creditsSpent: number;
   createdAt: string;
@@ -660,7 +760,7 @@ export interface GeoPushLog {
 export interface GeoCreditLedgerEntry {
   id: string;
   userId: string;
-  action: GeoActionKey | 'signup_bonus' | 'free_monthly_claim' | 'tier_upgrade' | 'pack_purchase' | 'admin_adjust';
+  action: GeoActionKey | 'signup_bonus' | 'free_monthly_claim' | 'tier_upgrade' | 'pack_purchase' | 'admin_adjust' | 'credit_refund';
   delta: number;
   balanceAfter: number;
   bucket: 'monthly' | 'permanent' | 'mixed';
@@ -680,8 +780,6 @@ export interface GeoLiftSimulation {
   currentReadyEngines: number;
   projectedReadyEngines: number;
   totalEngines: number;
-  estimatedCitationLiftPct: number;
-  estimatedIndexingSpeedupPct: number;
   selectedIssueIds: string[];
   dimensionBefore: Record<GeoDimensionKey, number>;
   dimensionAfter: Record<GeoDimensionKey, number>;
@@ -798,6 +896,7 @@ export interface BandFeedPublicConfig {
 export interface BandFeedSelfCheckResult {
   ok: boolean;
   via: 'service_binding' | 'https' | 'unconfigured';
+  platformVersion?: string;
   tenant?: string;
   siteId?: string;
   scopes?: string[];

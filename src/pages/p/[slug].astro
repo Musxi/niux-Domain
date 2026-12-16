@@ -1,0 +1,6 @@
+---
+/** 旧详情路由兼容：永久跳转到 /projects/[slug]。 */
+const slug = Astro.params.slug || '';
+const search = Astro.url.search || '';
+return Astro.redirect(`/projects/${encodeURIComponent(slug)}${search}`, 301);
+---

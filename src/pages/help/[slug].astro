@@ -24,7 +24,7 @@ const jsonLd = [
     { name: '帮助中心', path: '/help' },
     { name: guide.title, path: Astro.url.pathname },
   ]),
-  ...buildGuideJsonLd(Astro.locals.origin, Astro.url.pathname, guide, config.branding.siteName || 'NIUX'),
+  ...buildGuideJsonLd(Astro.locals.origin, Astro.url.pathname, guide, config.branding.siteName || 'NiuX'),
 ];
 ---
 

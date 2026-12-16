@@ -1,0 +1,26 @@
+---
+import TerminalLayout from '../layouts/TerminalLayout.astro';
+import NewsTerminalView from '../components/terminal/NewsTerminalView.astro';
+import { ServerStore } from '../lib/server/store';
+import { getOssHomeData } from '../lib/server/ossStore';
+
+const lang = 'zh';
+const [config, oss] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
+]);
+const sourceNote = `头条 ${oss.newsSource === 'd1' ? 'Feed 快照' : '种子快照'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+---
+
+<TerminalLayout
+  title="开源头条"
+  description="关注值得自己部署的开源项目，记录版本变化、维护动态，并补上我们的判断。"
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  activeNav="news"
+  sourceNote={sourceNote}
+  ogType="article"
+>
+  <NewsTerminalView data={oss} lang={lang} />
+</TerminalLayout>

@@ -1,0 +1,508 @@
+---
+import type { Language } from '../../types';
+
+interface Props {
+  lang: Language;
+}
+
+const { lang } = Astro.props;
+const isZh = lang === 'zh';
+---
+
+<div id="geo-deep-report-card" data-lang={lang} class="hidden space-y-4">
+  <!-- 1. Edge Hosting Live Delivery Verification Badge -->
+  <div id="geo-hosted-delivery-banner" class="hidden rounded-xl border px-4 py-3.5 text-xs"></div>
+
+  <!-- 2. Accessibility Gate Caps Warning -->
+  <div id="geo-gate-caps-banner" class="hidden rounded-xl border border-danger/35 bg-danger/[0.06] px-4 py-3.5 text-xs space-y-1.5">
+    <div class="flex items-center gap-2 font-semibold text-danger">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">gpp_maybe</span>
+      <span>
+        {isZh
+          ? '已触发可抓取硬门槛总分封顶（Accessibility Gate Caps）'
+          : 'Accessibility Gate Cap Triggered on Overall Score'}
+      </span>
+    </div>
+    <ul id="geo-gate-caps-list" class="list-disc pl-5 text-text-main space-y-0.5"></ul>
+  </div>
+
+  <!-- 3. Deep Audit Multi-Page Inspection, Dead Links & AI TL;DR Rewrite -->
+  <div id="geo-deep-audit-panel" class="hidden rounded-xl border border-border bg-surface overflow-hidden">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <div class="space-y-0.5">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">troubleshoot</span>
+          <h3 class="text-base font-semibold text-text-main">
+            {isZh ? '深度多页巡检与 AI 可引用性改写报告' : 'Deep Multi-Page Audit & AI Citability Rewrite'}
+          </h3>
+        </div>
+        <p class="text-xs text-text-muted">
+          {isZh
+            ? '基于站内多页真实抓取、/llms.txt 链接可用性抽测与首屏直答改写建议'
+            : 'Real multi-page crawl telemetry, /llms.txt link verification, and TL;DR rewrite suggestions'}
+        </p>
+      </div>
+      <div id="geo-deep-meta-badges" class="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums"></div>
+    </div>
+
+    <div class="p-5 space-y-5">
+      <div id="geo-deep-coverage" class="hidden space-y-2 text-xs">
+        <h4 class="font-semibold text-text-main">{isZh ? '内页抓取规则 · robots.txt' : 'Internal path rules · robots.txt'}</h4>
+        <p id="geo-deep-coverage-summary" class="text-text-muted leading-relaxed"></p>
+        <ul id="geo-deep-coverage-examples" class="space-y-1 font-mono text-[11px] [overflow-wrap:anywhere]"></ul>
+        <p id="geo-deep-coverage-action" class="text-warning leading-relaxed"></p>
+      </div>
+      <!-- Multi-page crawl table -->
+      <div id="geo-deep-pages-wrap" class="hidden space-y-2">
+        <div class="flex items-center justify-between">
+          <h4 class="text-xs font-semibold text-text-main">
+            {isZh ? '核心内页抽样巡检（TDK 唯一性 / 空壳 / Schema）' : 'Core Subpage Inspection (TDK / Shell / Schema)'}
+          </h4>
+          <span id="geo-deep-pages-count" class="font-mono text-[11px] text-text-muted tabular-nums"></span>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-border">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-border bg-background/70 text-[11px] text-text-muted">
+              <tr>
+                <th class="px-3 py-2 font-semibold">{isZh ? '页面路径' : 'Path'}</th>
+                <th class="px-3 py-2 font-semibold whitespace-nowrap">{isZh ? '状态 / 耗时' : 'HTTP / Latency'}</th>
+                <th class="px-3 py-2 font-semibold whitespace-nowrap">{isZh ? '正文词数' : 'Words'}</th>
+                <th class="px-3 py-2 font-semibold">{isZh ? '巡检发现' : 'Findings'}</th>
+              </tr>
+            </thead>
+            <tbody id="geo-deep-pages-tbody" class="divide-y divide-border"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- /llms.txt Dead Links & Schema Missing Fields -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="geo-deep-llms-links-wrap" class="hidden rounded-lg border border-border bg-background/50 p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-semibold text-text-main">
+              {isZh ? '/llms.txt 外链可达性抽测' : '/llms.txt Link Health Check'}
+            </h4>
+            <span id="geo-deep-dead-links-badge" class="font-mono text-[11px] font-semibold tabular-nums"></span>
+          </div>
+          <ul id="geo-deep-llms-links-list" class="space-y-1.5 text-xs"></ul>
+        </div>
+
+        <div id="geo-deep-schema-wrap" class="hidden rounded-lg border border-border bg-background/50 p-4 space-y-2.5">
+          <h4 class="text-xs font-semibold text-text-main">
+            {isZh ? 'Schema 结构化实体缺漏字段' : 'Schema Completeness Gaps'}
+          </h4>
+          <div id="geo-deep-schema-fields" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- AI TL;DR Rewrite Card -->
+      <div id="geo-deep-tldr-wrap" class="hidden rounded-lg border border-primary/30 bg-primary/[0.04] p-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs font-semibold text-primary">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">auto_awesome</span>
+            <span>{isZh ? 'AI 首屏 TL;DR 直答改写范例' : 'AI Direct-Answer TL;DR Rewrite'}</span>
+          </div>
+          <button
+            type="button"
+            id="geo-deep-copy-tldr-btn"
+            class="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-surface px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/10 transition motion-reduce:transition-none whitespace-nowrap"
+          >
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span>
+            <span>{isZh ? '复制改写范例' : 'Copy Rewrite'}</span>
+          </button>
+        </div>
+        <p id="geo-deep-tldr-text" class="text-xs text-text-main leading-relaxed whitespace-pre-wrap"></p>
+      </div>
+      <p id="geo-deep-provider-note" class="hidden rounded-lg border border-border bg-background/60 px-3.5 py-2.5 text-[11px] text-text-muted"></p>
+
+      <!-- Recommended Neutral Blind Queries -->
+      <div id="geo-deep-queries-wrap" class="hidden rounded-lg border border-border bg-background/60 p-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="space-y-0.5">
+            <h4 class="text-xs font-semibold text-text-main">
+              {isZh ? '推荐无品牌偏见盲测提问词（Neutral Buyer Prompts）' : 'Recommended Neutral Blind-Test Queries'}
+            </h4>
+            <p class="text-[11px] text-text-muted">
+              {isZh
+                ? '不含您的品牌名与域名，可直接带入下方「AI 问答可见度实测」检验真实推荐率'
+                : 'Brand-neutral buyer prompts ready to run in AI Visibility Check below'}
+            </p>
+          </div>
+          <button
+            type="button"
+            id="geo-deep-fill-queries-btn"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-95 transition motion-reduce:transition-none whitespace-nowrap"
+          >
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">travel_explore</span>
+            <span>{isZh ? '一键带入可见度实测' : 'Load into Visibility Check'}</span>
+          </button>
+        </div>
+        <div id="geo-deep-queries-list" class="flex flex-wrap gap-2"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { showToast } from '../../scripts/ui';
+  import type { GeoPathCoverage } from '../../types';
+
+  const cardRoot = document.getElementById('geo-deep-report-card');
+  const isZh = cardRoot?.getAttribute('data-lang') !== 'en';
+
+  let currentDomain = '';
+  let currentTldr = '';
+  let currentSuggestedQueries: string[] = [];
+
+  const GATE_CAP_LABELS: Record<string, { zh: string; en: string }> = {
+    http_unreachable_cap_25: {
+      zh: '源站 HTTP 不可达（非 2xx/3xx 响应），总分封顶 25 分',
+      en: 'Origin HTTP unreachable (non-2xx/3xx), overall score capped at 25',
+    },
+    noindex_cap_35: {
+      zh: '检测到页面存在 noindex / X-Robots-Tag 禁索引指令，总分封顶 35 分',
+      en: 'noindex directive detected (meta robots / X-Robots-Tag), overall score capped at 35',
+    },
+    all_crawlers_blocked_cap_45: {
+      zh: 'robots.txt 阻断了全部搜索引擎与 AI 检索爬虫，总分封顶 45 分',
+      en: 'robots.txt blocks all search and AI retrieval crawlers, overall score capped at 45',
+    },
+    spa_js_shell_cap_48: {
+      zh: '检测到客户端空壳渲染（SPA JS Shell 且有效正文过少），总分封顶 48 分',
+      en: 'Client-side SPA JS Shell detected with sparse SSR text, overall score capped at 48',
+    },
+  };
+
+  function formatGateCap(code: string): string {
+    const entry = GATE_CAP_LABELS[code];
+    if (entry) return isZh ? entry.zh : entry.en;
+    return code;
+  }
+
+  function escHtml(input: unknown): string {
+    return String(input ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeHref(url: string): string {
+    return /^https?:\/\//i.test(url) ? url : '#';
+  }
+
+  function renderCoverage(data?: GeoPathCoverage) {
+    const section = document.getElementById('geo-deep-coverage');
+    const summary = document.getElementById('geo-deep-coverage-summary');
+    const examples = document.getElementById('geo-deep-coverage-examples');
+    const action = document.getElementById('geo-deep-coverage-action');
+    if (!section || !summary || !examples || !action) return;
+    section.classList.toggle('hidden', !data?.candidates);
+    if (!data?.candidates) return;
+    const reason = data.limitedBy === 'robots'
+      ? (isZh ? '未取得完整有效的 robots.txt，无法判断内页限制。' : 'No complete robots.txt policy available to check.')
+      : data.limitedBy === 'budget'
+        ? (isZh ? '规则复杂，仅显示已检查的路径。' : 'Complex policy: partial results.')
+        : data.limitedBy === 'sample'
+          ? (isZh ? '仅检查已提取的样本。' : 'Only extracted paths were sampled.')
+          : '';
+    const counts = isZh
+      ? `按规则检查了 ${data.checked}/${data.candidates} 条同源路径，其中 ${data.blocked} 条对至少一种检索爬虫受限。`
+      : `Checked ${data.checked}/${data.candidates} same-origin paths. ${data.blocked} restricted for at least one retrieval bot. `;
+    summary.textContent = (data.checked ? counts : '') + reason +
+      (isZh ? '实际抓取的页面见下表。' : 'Only the pages in the table were fetched.');
+    examples.replaceChildren(...data.examples.map(({ path, bots }) => {
+      const li = document.createElement('li');
+      li.textContent = `${path} · ${bots.join(', ')}`;
+      return li;
+    }));
+    action.textContent = !data.blocked ? '' : isZh
+      ? '优先核对需要公开的产品、定价和文档页。若限制出于业务需要，可保留原规则。'
+      : 'Review restrictions on public product, pricing and documentation pages. Keep intentional exclusions.';
+  }
+
+  function renderDeepReportCard(detail: { domain?: string; audit?: any } | null) {
+    if (!cardRoot) return;
+    const audit = detail?.audit || null;
+    currentDomain = String(detail?.domain || audit?.domain || '').trim().toLowerCase();
+
+    const deliveryBanner = document.getElementById('geo-hosted-delivery-banner');
+    const gateBanner = document.getElementById('geo-gate-caps-banner');
+    const gateList = document.getElementById('geo-gate-caps-list');
+    const deepPanel = document.getElementById('geo-deep-audit-panel');
+
+    if (!audit) {
+      cardRoot.classList.add('hidden');
+      return;
+    }
+
+    let anyVisible = false;
+
+    // 1. Hosted delivery verification status
+    const deliveryStatus = audit.hostedDeliveryStatus;
+    if (deliveryBanner) {
+      if (deliveryStatus === 'live_verified') {
+        anyVisible = true;
+        deliveryBanner.className =
+          'rounded-xl border border-success/35 bg-success/[0.06] px-4 py-3.5 text-xs flex flex-wrap items-center justify-between gap-2';
+        deliveryBanner.innerHTML = `
+          <div class="flex items-center gap-2 text-success font-semibold">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified</span>
+            <span>${isZh ? '边缘托管公网已真实生效' : 'Edge-Hosted Assets Live Verified'}</span>
+            ${
+              audit.signals?.hostedVersion
+                ? `<span class="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">v${escHtml(audit.signals.hostedVersion)}</span>`
+                : ''
+            }
+          </div>
+          <span class="text-text-muted">${
+            isZh
+              ? '公网真实抓取已命中 NiuX 边缘节点响应，AI 爬虫可直接读取托管资产。'
+              : 'Public crawl verified live edge delivery for AI crawlers.'
+          }</span>
+        `;
+      } else if (deliveryStatus === 'dns_bypassed') {
+        anyVisible = true;
+        deliveryBanner.className =
+          'rounded-xl border border-warning/40 bg-warning/[0.07] px-4 py-3.5 text-xs space-y-1';
+        deliveryBanner.innerHTML = `
+          <div class="flex flex-wrap items-center gap-2 text-warning font-semibold">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dns</span>
+            <span>${isZh ? 'DNS 未经边缘节点（边缘托管未在公网生效）' : 'DNS Bypassed (Edge Hosting Not Yet Live)'}</span>
+          </div>
+          <p class="text-text-main leading-relaxed">${
+            isZh
+              ? '平台数据库已保存您的托管资产，但本次公网真实探测未经过 NiuX 边缘节点（可能域名 CNAME/A 指向外部源站）。当前评分诚实反映公网现状，请在「第 2 步」下载资产包部署至源站根目录，或检查域名边缘解析设置。'
+              : 'Hosted assets are saved in NiuX, but public requests did not traverse NiuX Edge (DNS likely points directly to an external origin). Current score reflects live public state; export assets to your origin root or route DNS through NiuX Edge.'
+          }</p>
+        `;
+      } else {
+        deliveryBanner.className = 'hidden';
+        deliveryBanner.innerHTML = '';
+      }
+    }
+
+    // 2. Accessibility Gate Caps
+    const caps = Array.isArray(audit.gateCapsApplied) ? audit.gateCapsApplied.filter(Boolean) : [];
+    if (gateBanner && gateList) {
+      if (caps.length > 0) {
+        anyVisible = true;
+        gateBanner.classList.remove('hidden');
+        gateList.innerHTML = caps.map((c: string) => `<li>${escHtml(formatGateCap(c))}</li>`).join('');
+      } else {
+        gateBanner.classList.add('hidden');
+        gateList.innerHTML = '';
+      }
+    }
+
+    // 3. Deep audit report
+    const deep = audit.deepReport;
+    if (deepPanel) {
+      if (deep && typeof deep === 'object') {
+        anyVisible = true;
+        deepPanel.classList.remove('hidden');
+        renderCoverage(deep.pathCoverage);
+
+        const metaEl = document.getElementById('geo-deep-meta-badges');
+        if (metaEl) {
+          const pagesCount = Array.isArray(deep.pagesChecked) ? deep.pagesChecked.length : 0;
+          const deadCount = Number(deep.deadLlmsLinksCount || 0);
+          metaEl.innerHTML = `
+            <span class="rounded-md border border-border bg-background px-2 py-1 text-text-muted">${isZh ? `巡检 ${pagesCount} 页` : `${pagesCount} pages`}</span>
+            <span class="rounded-md border ${deadCount > 0 ? 'border-danger/40 bg-danger/10 text-danger' : 'border-success/35 bg-success/10 text-success'} px-2 py-1">${
+              isZh ? `死链 ${deadCount}` : `${deadCount} dead links`
+            }</span>
+            <span class="rounded-md border border-border bg-background px-2 py-1 text-text-muted">${escHtml(deep.elapsedMs ?? 0)}ms</span>
+            <span class="rounded-md border ${deep.aiEnhanced ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-background text-text-muted'} px-2 py-1">${
+              deep.aiEnhanced
+                ? isZh ? 'AI 增强' : 'AI Enhanced'
+                : isZh ? '规则引擎' : 'Rule Engine'
+            }</span>
+          `;
+        }
+
+        // Pages checked
+        const pagesWrap = document.getElementById('geo-deep-pages-wrap');
+        const pagesCountEl = document.getElementById('geo-deep-pages-count');
+        const pagesTbody = document.getElementById('geo-deep-pages-tbody');
+        const pages = Array.isArray(deep.pagesChecked) ? deep.pagesChecked : [];
+        if (pagesWrap && pagesTbody) {
+          if (pages.length > 0) {
+            pagesWrap.classList.remove('hidden');
+            if (pagesCountEl) {
+              pagesCountEl.textContent = isZh ? `共 ${pages.length} 个内页` : `${pages.length} subpages`;
+            }
+            pagesTbody.innerHTML = pages
+              .map((p: any) => {
+                const okHttp = p.httpStatus >= 200 && p.httpStatus < 400;
+                const tags: string[] = [];
+                if (p.noindex) tags.push(`<span class="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] font-medium text-danger">noindex</span>`);
+                if (p.canonicalMismatch) tags.push(`<span class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">${isZh ? '核对 canonical' : 'Check canonical'}</span>`);
+                if (p.duplicateTitle) tags.push(`<span class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">${isZh ? 'Title 重复' : 'Dup Title'}</span>`);
+                if (p.duplicateDescription) tags.push(`<span class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">${isZh ? 'Meta 重复' : 'Dup Desc'}</span>`);
+                if (p.isJsShell) tags.push(`<span class="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] font-medium text-danger">${isZh ? 'SPA 空壳' : 'JS Shell'}</span>`);
+                if (Array.isArray(p.schemaTypes) && p.schemaTypes.length > 0) {
+                  tags.push(`<span class="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-mono text-success">${escHtml(p.schemaTypes.slice(0, 3).join(', '))}</span>`);
+                }
+                if (tags.length === 0) {
+                  tags.push(`<span class="text-[11px] text-text-muted">${okHttp ? (isZh ? '结构正常' : 'Healthy') : (isZh ? '抓取异常' : 'Unreachable')}</span>`);
+                }
+                return `
+                  <tr>
+                    <td class="px-3 py-2 font-mono text-[11px] text-text-main max-w-[220px] truncate" title="${escHtml(p.url)}">
+                      <a href="${escHtml(safeHref(p.url))}" target="_blank" rel="noopener noreferrer" class="hover:text-primary hover:underline">${escHtml(p.path || p.url)}</a>
+                    </td>
+                    <td class="px-3 py-2 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                      <span class="${okHttp ? 'text-success' : 'text-danger'} font-semibold">${escHtml(p.httpStatus || 'ERR')}</span>
+                      <span class="text-text-muted ml-1">${escHtml(p.latencyMs ?? 0)}ms</span>
+                    </td>
+                    <td class="px-3 py-2 font-mono text-[11px] tabular-nums text-text-muted">${escHtml(p.wordCount ?? 0)}</td>
+                    <td class="px-3 py-2"><div class="flex flex-wrap gap-1">${tags.join('')}</div></td>
+                  </tr>
+                `;
+              })
+              .join('');
+          } else {
+            pagesWrap.classList.add('hidden');
+            pagesTbody.innerHTML = '';
+          }
+        }
+
+        // /llms.txt links checked
+        const llmsWrap = document.getElementById('geo-deep-llms-links-wrap');
+        const deadBadge = document.getElementById('geo-deep-dead-links-badge');
+        const llmsList = document.getElementById('geo-deep-llms-links-list');
+        const llmsLinks = Array.isArray(deep.llmsLinksChecked) ? deep.llmsLinksChecked : [];
+        if (llmsWrap && llmsList) {
+          if (llmsLinks.length > 0) {
+            llmsWrap.classList.remove('hidden');
+            const deadCount = Number(deep.deadLlmsLinksCount || 0);
+            if (deadBadge) {
+              deadBadge.className = `font-mono text-[11px] font-semibold tabular-nums ${deadCount > 0 ? 'text-danger' : 'text-success'}`;
+              deadBadge.textContent =
+                deadCount > 0
+                  ? isZh ? `检出 ${deadCount} 条死链` : `${deadCount} dead`
+                  : isZh ? '全部可达' : 'All healthy';
+            }
+            llmsList.innerHTML = llmsLinks
+              .map((item: any) => {
+                return `
+                  <li class="flex items-center justify-between gap-2">
+                    <a href="${escHtml(safeHref(item.url))}" target="_blank" rel="noopener noreferrer" class="truncate text-text-main hover:text-primary hover:underline font-mono text-[11px]" title="${escHtml(item.url)}">${escHtml(item.title || item.url)}</a>
+                    <span class="font-mono text-[11px] tabular-nums shrink-0 ${item.ok ? 'text-success' : 'text-danger'} font-semibold">${escHtml(item.httpStatus || 'ERR')} · ${escHtml(item.latencyMs ?? 0)}ms</span>
+                  </li>
+                `;
+              })
+              .join('');
+          } else {
+            llmsWrap.classList.add('hidden');
+            llmsList.innerHTML = '';
+          }
+        }
+
+        // Schema missing fields
+        const schemaWrap = document.getElementById('geo-deep-schema-wrap');
+        const schemaFieldsEl = document.getElementById('geo-deep-schema-fields');
+        const missingFields = Array.isArray(deep.schemaMissingFields) ? deep.schemaMissingFields : [];
+        if (schemaWrap && schemaFieldsEl) {
+          if (missingFields.length > 0) {
+            schemaWrap.classList.remove('hidden');
+            schemaFieldsEl.innerHTML = missingFields
+              .map((f: string) => `<span class="rounded-md border border-warning/35 bg-warning/10 px-2 py-0.5 font-mono text-[11px] text-warning">${escHtml(f)}</span>`)
+              .join('');
+          } else {
+            schemaWrap.classList.add('hidden');
+            schemaFieldsEl.innerHTML = '';
+          }
+        }
+
+        // AI TL;DR rewrite & standalone provider note (also visible when fallback note exists without TL;DR)
+        const tldrWrap = document.getElementById('geo-deep-tldr-wrap');
+        const tldrText = document.getElementById('geo-deep-tldr-text');
+        const noteEl = document.getElementById('geo-deep-provider-note');
+        currentTldr = typeof deep.aiRewrittenTldr === 'string' ? deep.aiRewrittenTldr.trim() : '';
+        if (tldrWrap && tldrText) {
+          if (currentTldr) {
+            tldrWrap.classList.remove('hidden');
+            tldrText.textContent = currentTldr;
+          } else {
+            tldrWrap.classList.add('hidden');
+            tldrText.textContent = '';
+          }
+        }
+        if (noteEl) {
+          if (deep.aiProviderNote) {
+            noteEl.classList.remove('hidden');
+            noteEl.textContent = deep.aiProviderNote;
+          } else {
+            noteEl.classList.add('hidden');
+            noteEl.textContent = '';
+          }
+        }
+
+        // Suggested blind queries
+        const queriesWrap = document.getElementById('geo-deep-queries-wrap');
+        const queriesList = document.getElementById('geo-deep-queries-list');
+        currentSuggestedQueries = Array.isArray(deep.suggestedBlindQueries)
+          ? deep.suggestedBlindQueries.map((q: unknown) => String(q || '').trim()).filter(Boolean).slice(0, 3)
+          : [];
+        if (queriesWrap && queriesList) {
+          if (currentSuggestedQueries.length > 0) {
+            queriesWrap.classList.remove('hidden');
+            queriesList.innerHTML = currentSuggestedQueries
+              .map(
+                (q, idx) =>
+                  `<span class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-text-main"><span class="font-mono text-[10px] text-primary font-semibold tabular-nums">#${idx + 1}</span><span>${escHtml(q)}</span></span>`
+              )
+              .join('');
+          } else {
+            queriesWrap.classList.add('hidden');
+            queriesList.innerHTML = '';
+          }
+        }
+      } else {
+        deepPanel.classList.add('hidden');
+      }
+    }
+
+    cardRoot.classList.toggle('hidden', !anyVisible);
+  }
+
+  document.getElementById('geo-deep-copy-tldr-btn')?.addEventListener('click', async () => {
+    if (!currentTldr) return;
+    try {
+      await navigator.clipboard.writeText(currentTldr);
+      showToast(isZh ? '已复制 AI 首屏 TL;DR 改写范例' : 'Copied AI TL;DR rewrite', 'success');
+    } catch {
+      showToast(isZh ? '复制失败，请手动选中复制' : 'Copy failed', 'warning');
+    }
+  });
+
+  document.getElementById('geo-deep-fill-queries-btn')?.addEventListener('click', () => {
+    if (currentSuggestedQueries.length === 0) return;
+    window.dispatchEvent(
+      new CustomEvent('niux:geo-fill-visibility-queries', {
+        detail: { domain: currentDomain, queries: currentSuggestedQueries },
+      })
+    );
+    document.getElementById('geo-visibility-check-panel')?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'start',
+    });
+    showToast(
+      isZh ? `已带入 ${currentSuggestedQueries.length} 条无偏盲测词至可见度实测面板` : `Loaded ${currentSuggestedQueries.length} blind-test queries`,
+      'info'
+    );
+  });
+
+  window.addEventListener('niux:geo-active-audit', (e: Event) => {
+    const custom = e as CustomEvent<{ domain?: string; audit?: any }>;
+    renderDeepReportCard(custom.detail || null);
+  });
+
+  const initialGeoState = (window as any).__NIUX_GEO_ACTIVE_STATE__;
+  if (initialGeoState) {
+    renderDeepReportCard(initialGeoState);
+  }
+</script>

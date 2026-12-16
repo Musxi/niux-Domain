@@ -6,6 +6,7 @@ import EmptyState from '../../components/ui/EmptyState.astro';
 import FormActionBar from '../../components/ui/FormActionBar.astro';
 import Modal from '../../components/ui/Modal.astro';
 import { ServerStore } from '../../lib/server/store';
+import { formatBeijingDate } from '../../lib/time';
 
 const user = Astro.locals.user;
 const config = await ServerStore.getConfig(Astro.locals.env);
@@ -63,8 +64,16 @@ const computeDomainMeta = (dom: typeof myDomains[number]) => {
 
 const domainMetaList = myDomains.map(computeDomainMeta);
 const expiringDomainMetas = domainMetaList.filter((m) => m.canSelfRenew);
+
+const orderTypeLabelMap: Record<string, string> = {
+  domain_purchase: '域名注册',
+  plan_upgrade: '套餐升级',
+  brokerage_deal: '经纪成交',
+  geo_subscription: 'GEO 订阅',
+  geo_credits: '积分充值',
+};
 const sampleApiDomain = myDomains[0]?.fullAddress || 'app.niux.com';
-const siteOrigin = Astro.locals.origin || 'https://niux.com';
+const siteOrigin = Astro.locals.origin || Astro.url.origin;
 ---
 
 <UserLayout
@@ -288,7 +297,7 @@ const siteOrigin = Astro.locals.origin || 'https://niux.com';
                 <div class="flex items-center justify-between py-2.5 text-xs">
                   <div>
                     <div class="font-mono font-semibold text-text-main">{ord.domainName}</div>
-                    <div class="text-text-muted tabular-nums">{ord.orderType} · {ord.createdAt.split('T')[0]}</div>
+                    <div class="text-text-muted tabular-nums">{orderTypeLabelMap[ord.orderType] || ord.orderType} · {formatBeijingDate(ord.createdAt)}</div>
                   </div>
                   <span class="font-mono font-semibold tabular-nums text-text-main">${ord.amount} {ord.currency}</span>
                 </div>

@@ -136,6 +136,7 @@ const titleHeading = (c.domainDetailsTitle || 'Why {domain}?').replace('{domain}
           id="offer-buyer-email"
           name="buyerEmail"
           type="email"
+          autocomplete="email"
           required
           value={user?.email || ''}
           class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main focus:border-primary focus:outline-none"

@@ -1,5 +1,6 @@
 ---
 import type { BandAuthPublicConfig, BandFeedPublicConfig } from '../../types';
+import { DEFAULT_FEED_SITE_ID, FEED_SITE_ID_HINT, FEED_SITE_ID_PATTERN, isFeedSiteId } from '../../lib/bandFeedSite';
 import Alert from '../ui/Alert.astro';
 import Button from '../ui/Button.astro';
 
@@ -9,6 +10,15 @@ interface Props {
 }
 
 const { bandAuth, bandFeed } = Astro.props;
+
+let issuerPath = '';
+try {
+  issuerPath = new URL(bandAuth.issuer).pathname;
+} catch (err) {
+  issuerPath = '';
+}
+const issuerIsFallbackPath = issuerPath.startsWith('/t/');
+const fallbackWarningHidden = !(issuerIsFallbackPath && bandAuth.loginMode === 'headless');
 ---
 
 <div class="space-y-6" id="band-integrations-root">
@@ -22,8 +32,8 @@ const { bandAuth, bandFeed } = Astro.props;
             id="band-auth-badge"
             class={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${
               bandAuth.configured
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                ? 'bg-success/10 text-success'
+                : 'bg-warning/10 text-warning'
             }`}
           >
             {bandAuth.configured ? '已配置' : '待配置'}
@@ -37,8 +47,8 @@ const { bandAuth, bandFeed } = Astro.props;
               : '当前生效：同域反代 (/api/auth/band)'}
           </span>
         </div>
-        <p class="mt-1 text-xs text-text-muted">
-          对接 <span class="font-mono">auth.api.band</span> 多租户用户池（OAuth 2.1 + PKCE S256），支持自建 NIUX Headless 登录页（<span class="font-mono">/login</span>）、同根域直连 / 同域反代切换与 Back-Channel Logout。
+        <p class="mt-1 text-xs leading-relaxed text-text-muted">
+          对接 <span class="font-mono">auth.api.band</span> 多租户用户池（OAuth 2.1 + PKCE S256），支持站点内 <span class="font-mono">@band-auth/web</span> 弹窗（UI、流程与文案由 SDK 提供，<span class="font-mono">/login</span> 仅作 302 启动入口）与白标托管页直跳，并提供同根域直连 / 同域反代切换与 Back-Channel Logout。本页登录形态需与 Auth 应用控制台的 <span class="font-mono">loginUiMode</span> 对齐（具体取值以 Auth 控制台文档为准）。
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -56,15 +66,22 @@ const { bandAuth, bandFeed } = Astro.props;
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="space-y-1.5">
         <label for="ba-issuer" class="block text-xs font-medium text-text-main">
-          Issuer 基地址（自定义域名或 /t/&#123;tenant&#125; 路径）
+          Issuer 基地址（自定义域名或 /t/&#123;tenant&#125; 兜底路径）
         </label>
         <input
           id="ba-issuer"
           type="url"
           value={bandAuth.issuer}
           placeholder="https://auth.niux.com 或 https://auth.api.band/t/niux"
+          aria-describedby="ba-issuer-hint ba-issuer-fallback-warning"
           class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
         />
+        <p id="ba-issuer-hint" class="text-xs leading-relaxed text-text-muted">
+          自定义认证域名支持托管页直跳、嵌入、弹窗与自建页，并支持 Passkey 与同根域 SSO；平台兜底路径 <span class="font-mono">/t/&#123;tenant&#125;</span> 仅支持托管页直跳（hosted），默认关闭 Passkey。
+        </p>
+        <p id="ba-issuer-fallback-warning" role="status" hidden={fallbackWarningHidden} class="text-xs leading-relaxed text-error">
+          /t/ 兜底路径仅支持托管页直跳（hosted），不支持站点内弹窗（@band-auth/web），且默认关闭 Passkey。请改用自定义认证域名，或把登录形态切换为托管页直跳。
+        </p>
       </div>
 
       <div class="space-y-1.5">
@@ -91,7 +108,7 @@ const { bandAuth, bandFeed } = Astro.props;
 
       <div class="space-y-1.5">
         <label for="ba-client-secret" class="block text-xs font-medium text-text-main">
-          Client Secret {bandAuth.hasClientSecret && <span class="text-emerald-600 font-normal">（已保存，留空不修改）</span>}
+          Client Secret {bandAuth.hasClientSecret && <span class="text-success font-normal">（已保存，留空不修改）</span>}
         </label>
         <input
           id="ba-client-secret"
@@ -103,22 +120,27 @@ const { bandAuth, bandFeed } = Astro.props;
       </div>
 
       <div class="space-y-1.5">
-        <label for="ba-login-mode" class="block text-xs font-medium text-text-main">默认登录 UI 模式</label>
+        <label for="ba-login-mode" class="block text-xs font-medium text-text-main">
+          预期登录形态（需与 Auth 应用控制台 loginUiMode 对齐）
+        </label>
         <select
           id="ba-login-mode"
           class="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
         >
           <option value="headless" selected={bandAuth.loginMode === 'headless'}>
-            档位 ③：NIUX 自建 Headless 登录页 (/login)
+            站点内弹窗（@band-auth/web · /login 为 302 启动入口）
           </option>
           <option value="oidc" selected={bandAuth.loginMode === 'oidc'}>
-            档位 ①：标准 OIDC 托管页跳转 (/api/auth/oidc/login)
+            白标托管页直跳（/api/auth/oidc/login）
           </option>
         </select>
+        <p class="text-xs leading-relaxed text-text-muted">
+          此处只记录站点采用的登录形态，实际展示由 Auth 控制台的 <span class="font-mono">loginUiMode</span> 决定（取值以 Auth 控制台文档为准）；若采用站点内弹窗或浏览器跨域直连，需按 Auth 控制台要求配置 Allowed CORS Origins。
+        </p>
       </div>
 
       <div class="space-y-1.5">
-        <label for="ba-transport-mode" class="block text-xs font-medium text-text-main">Headless API 通信通道</label>
+        <label for="ba-transport-mode" class="block text-xs font-medium text-text-main">站点内弹窗 API 通信通道</label>
         <select
           id="ba-transport-mode"
           class="h-10 w-full rounded-lg border border-border bg-background px-3 text-xs text-text-main focus:border-primary focus:outline-none"
@@ -133,6 +155,9 @@ const { bandAuth, bandFeed } = Astro.props;
             强制浏览器直连 Issuer（需绑定同根域并配置 Allowed CORS Origins）
           </option>
         </select>
+        <p class="text-xs leading-relaxed text-text-muted">
+          站点内弹窗（@band-auth/web）与同源 BFF 桥接使用；托管页直跳（hosted）不需要 CORS 或该通道。路径以 <span class="font-mono">/t/</span> 开头时固定走同域反代。
+        </p>
       </div>
 
       <div class="space-y-1.5 md:col-span-2">
@@ -158,8 +183,11 @@ const { bandAuth, bandFeed } = Astro.props;
     <!-- Copyable Endpoints for Band Auth Console -->
     <div class="rounded-lg border border-border bg-background/60 p-4 space-y-2.5">
       <div class="text-xs font-semibold text-text-main">
-        请在 Band Auth 应用控制台登记以下配置项（启用自建 UI 时需设置 <code class="font-mono">loginUiMode = "custom"</code>）：
+        请在 Band Auth 应用控制台登记以下配置项：
       </div>
+      <p class="text-xs leading-relaxed text-text-muted">
+        <code class="font-mono">loginUiMode</code> 需与站点接入形态一致（取值以 Auth 控制台文档为准）：站点内弹窗的 UI 与流程全部由 <code class="font-mono">@band-auth/web</code> 提供，<code class="font-mono">/login</code> 仅作 302 启动入口；白标托管页直跳使用 <code class="font-mono">/api/auth/oidc/login</code>。Redirect URI、Post Logout Redirect URI 与 Back-Channel Logout 必须登记；hosted 模式不需要 Allowed CORS Origins，浏览器跨域直连或弹窗形态才需要。
+      </p>
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 text-xs">
         <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
           <div class="truncate">
@@ -169,6 +197,19 @@ const { bandAuth, bandFeed } = Astro.props;
           <button
             type="button"
             data-copy-text={bandAuth.redirectUri}
+            class="shrink-0 text-primary hover:underline font-medium"
+          >
+            复制
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <div class="truncate">
+            <span class="text-text-muted mr-1.5">Post Logout Redirect URI:</span>
+            <code class="font-mono text-text-main">{bandAuth.postLogoutRedirectUri}</code>
+          </div>
+          <button
+            type="button"
+            data-copy-text={bandAuth.postLogoutRedirectUri}
             class="shrink-0 text-primary hover:underline font-medium"
           >
             复制
@@ -189,7 +230,7 @@ const { bandAuth, bandFeed } = Astro.props;
         </div>
         <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
           <div class="truncate">
-            <span class="text-text-muted mr-1.5">Custom Login URL:</span>
+            <span class="text-text-muted mr-1.5">Custom Login URL（/login 302 启动入口，兼容外部登记）:</span>
             <code class="font-mono text-text-main">{bandAuth.customLoginUrl}</code>
           </div>
           <button
@@ -202,7 +243,7 @@ const { bandAuth, bandFeed } = Astro.props;
         </div>
         <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2">
           <div class="truncate">
-            <span class="text-text-muted mr-1.5">Allowed CORS Origins:</span>
+            <span class="text-text-muted mr-1.5">Allowed CORS Origins（仅浏览器跨域需要）:</span>
             <code class="font-mono text-text-main">{bandAuth.allowedCorsOrigins}</code>
           </div>
           <button
@@ -224,20 +265,20 @@ const { bandAuth, bandFeed } = Astro.props;
     <div class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
       <div>
         <div class="flex items-center gap-2">
-          <h2 class="text-base font-semibold text-text-main">Band Feed · 免费 AI 模型代理与内容中台</h2>
+          <h2 class="text-base font-semibold text-text-main">Band Feed · 开源情报与 GEO</h2>
           <span
             id="band-feed-badge"
-            class={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${
+            class={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${
               bandFeed.configured
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                ? 'bg-success/10 text-success'
+                : 'bg-warning/10 text-warning'
             }`}
           >
-            {bandFeed.hasServiceBinding ? 'Service Binding 已绑定' : bandFeed.configured ? 'HTTPS 已配置' : '待配置'}
+            {!isFeedSiteId(bandFeed.siteId) ? '请修正 Site ID' : !bandFeed.configured ? '待配置' : bandFeed.hasServiceBinding ? 'Service Binding 已配置' : 'HTTPS 已配置'}
           </span>
         </div>
         <p class="mt-1 text-xs text-text-muted">
-          复用 <span class="font-mono">feed.api.band</span> 的多渠道免费 AI 池（<span class="font-mono">text.fast</span> / <span class="font-mono">text.quality</span>）与 Webhook 投递接口，供后续 GitHub 热门项目重构与租户自建信源使用。
+          保存后可自检连接。前往<a href="/admin/intelligence" class="text-primary hover:underline">开源情报总览</a>同步投递、查看积压和重试失败回执。自检通过不代表投递已同步。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -245,7 +286,7 @@ const { bandAuth, bandFeed } = Astro.props;
           /v1/selfcheck 自检
         </Button>
         <Button type="button" id="band-feed-ai-btn" variant="secondary" size="sm" icon="smart_toy">
-          测试免费 AI
+          测试 AI 连接
         </Button>
         <Button type="button" id="band-feed-save-btn" variant="primary" size="sm" icon="save">
           保存 Feed 配置
@@ -273,14 +314,23 @@ const { bandAuth, bandFeed } = Astro.props;
           id="bf-site-id"
           type="text"
           value={bandFeed.siteId}
-          placeholder="niux.com"
+          placeholder={DEFAULT_FEED_SITE_ID}
+          required
+          pattern={FEED_SITE_ID_PATTERN.source}
+          title={FEED_SITE_ID_HINT}
+          maxlength="32"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="bf-site-hint bf-site-warning"
           class="h-10 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs text-text-main focus:border-primary focus:outline-none"
         />
+        <p id="bf-site-hint" class="text-xs leading-relaxed text-text-muted">{FEED_SITE_ID_HINT} 请与 Feed 后台保持一致，切换站点后收件箱和同步进度会随之切换。</p>
+        <p id="bf-site-warning" role="status" hidden={isFeedSiteId(bandFeed.siteId)} class="text-xs text-error">当前 Site ID 无效。请填写 Feed 站点标识并保存，不要填写域名。</p>
       </div>
 
       <div class="space-y-1.5">
         <label for="bf-token" class="block text-xs font-medium text-text-main">
-          Tenant Token {bandFeed.hasToken && <span class="text-emerald-600 font-normal">({bandFeed.tokenMasked})</span>}
+          Tenant Token {bandFeed.hasToken && <span class="text-success font-normal">({bandFeed.tokenMasked})</span>}
         </label>
         <input
           id="bf-token"
@@ -293,7 +343,7 @@ const { bandAuth, bandFeed } = Astro.props;
 
       <div class="space-y-1.5">
         <label for="bf-webhook-secret" class="block text-xs font-medium text-text-main">
-          Webhook Secret {bandFeed.hasWebhookSecret && <span class="text-emerald-600 font-normal">（已配置）</span>}
+          Webhook Secret {bandFeed.hasWebhookSecret && <span class="text-success font-normal">（已配置）</span>}
         </label>
         <input
           id="bf-webhook-secret"
@@ -307,7 +357,7 @@ const { bandAuth, bandFeed } = Astro.props;
 
     <label class="flex items-center gap-2.5 text-xs text-text-main cursor-pointer">
       <input id="bf-ai-enabled" type="checkbox" checked={bandFeed.aiEnabled} class="rounded border-border" />
-      <span>启用 Band Feed 免费 AI 代理重构（未启用或配额冷却时自动降级展示原生内容）</span>
+      <span>启用 Band Feed AI 模型代理。关闭后仍可同步开源情报。</span>
     </label>
 
     <div class="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-4 py-2.5 text-xs">
@@ -324,12 +374,14 @@ const { bandAuth, bandFeed } = Astro.props;
       </button>
     </div>
 
-    <div id="band-feed-check-output" class="hidden rounded-lg border border-border bg-background p-4 text-xs font-mono space-y-1"></div>
+    <p class="text-xs leading-relaxed text-text-muted">Webhook 验签并保存通知后返回 202。原始内容完全相同的重复通知只去重，不唤醒同步；同一通知 ID 内容变化会更新通知并唤醒同步，改关联其他投递会拒绝。验签通过的来源每分钟最多 120 次，超限返回 429 并附带 Retry-After。定时同步和手动同步均不依赖 Webhook。</p>
+    <div id="band-feed-check-output" role="status" class="hidden rounded-lg border border-border bg-background p-4 text-xs font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"></div>
   </div>
 </div>
 
 <script>
   import { apiFetch, hideInlineAlert, setButtonLoading, showInlineAlert, showToast } from '../../scripts/ui';
+  import { isFeedSiteId } from '../../lib/bandFeedSite';
 
   document.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -357,6 +409,22 @@ const { bandAuth, bandFeed } = Astro.props;
       clearAdminSubsCheckbox.checked = false;
     }
   });
+
+  const issuerInput = document.getElementById('ba-issuer') as HTMLInputElement | null;
+  const loginModeSelect = document.getElementById('ba-login-mode') as HTMLSelectElement | null;
+  const fallbackWarning = document.getElementById('ba-issuer-fallback-warning');
+  function updateFallbackWarning() {
+    if (!fallbackWarning) return;
+    let pathname = '';
+    try {
+      pathname = new URL(issuerInput?.value.trim() || '').pathname;
+    } catch {
+      pathname = '';
+    }
+    fallbackWarning.hidden = !(pathname.startsWith('/t/') && loginModeSelect?.value === 'headless');
+  }
+  issuerInput?.addEventListener('input', updateFallbackWarning);
+  loginModeSelect?.addEventListener('change', updateFallbackWarning);
 
   saveAuthBtn?.addEventListener('click', async () => {
     hideInlineAlert('band-auth-alert');
@@ -423,11 +491,11 @@ const { bandAuth, bandFeed } = Astro.props;
       if (authOut) {
         authOut.classList.remove('hidden');
         authOut.innerHTML = r.ok
-          ? `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ OIDC Discovery & JWKS 自检通过</div>
+          ? `<div class="text-success font-semibold">✓ OIDC Discovery & JWKS 自检通过</div>
              <div>Issuer: ${r.issuer}</div>
              <div>Algorithms: ${(r.algorithms || []).join(', ') || 'none'} | Key IDs: ${(r.keyIds || []).join(', ') || '-'}</div>
              <div>Auth Endpoint: ${r.authorizationEndpoint || '-'}</div>`
-          : `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ 自检未通过: ${r.error || 'Unknown error'}</div>`;
+          : `<div class="text-error font-semibold">✕ 自检未通过: ${r.error || 'Unknown error'}</div>`;
       }
     } catch (err: any) {
       showInlineAlert('band-auth-alert', err?.message || '自检请求失败');
@@ -440,15 +508,37 @@ const { bandAuth, bandFeed } = Astro.props;
   const checkFeedBtn = document.getElementById('band-feed-check-btn') as HTMLButtonElement | null;
   const testAiBtn = document.getElementById('band-feed-ai-btn') as HTMLButtonElement | null;
   const feedOut = document.getElementById('band-feed-check-output');
+  const siteInput = document.querySelector<HTMLInputElement>('#bf-site-id')!;
+  const siteWarning = document.getElementById('bf-site-warning')!;
+  const feedInputs = [...document.querySelectorAll<HTMLInputElement>('[id^="bf-"]')];
+  const feedHint = document.createElement('p');
+  feedHint.className = 'text-xs text-text-muted';
+  feedHint.textContent = '配置尚未保存，请保存后再自检或测试 AI 连接。';
+  feedHint.hidden = true;
+  feedOut?.before(feedHint);
+  function updateFeedControls() {
+    siteWarning.hidden = siteInput.validity.valid;
+    const dirty = feedInputs.some(el => el.type === 'checkbox' ? el.checked !== el.defaultChecked : el.value !== el.defaultValue);
+    feedHint.hidden = !dirty;
+    if (checkFeedBtn) checkFeedBtn.disabled = dirty || !siteWarning.hidden;
+    if (testAiBtn) testAiBtn.disabled = dirty || !siteWarning.hidden;
+    feedOut?.classList.add('hidden');
+  }
+  feedInputs.forEach(input => input.addEventListener('input', updateFeedControls));
+  updateFeedControls();
 
   saveFeedBtn?.addEventListener('click', async () => {
     hideInlineAlert('band-feed-alert');
+    siteInput.value = siteInput.value.trim();
+    updateFeedControls();
+    if (!siteInput.reportValidity()) return;
     setButtonLoading(saveFeedBtn, true, '保存中...');
+    feedInputs.forEach(input => input.disabled = true);
     try {
       const payload: Record<string, unknown> = {
         action: 'save_feed',
         baseUrl: (document.getElementById('bf-base-url') as HTMLInputElement).value.trim(),
-        siteId: (document.getElementById('bf-site-id') as HTMLInputElement).value.trim(),
+        siteId: siteInput.value,
         aiEnabled: (document.getElementById('bf-ai-enabled') as HTMLInputElement).checked,
       };
       const token = (document.getElementById('bf-token') as HTMLInputElement).value.trim();
@@ -456,16 +546,29 @@ const { bandAuth, bandFeed } = Astro.props;
       const whSecret = (document.getElementById('bf-webhook-secret') as HTMLInputElement).value.trim();
       if (whSecret) payload.webhookSecret = whSecret;
 
-      await apiFetch('/api/admin/band-integrations', {
+      const { bandFeed } = await apiFetch<{ bandFeed: import('../../types').BandFeedPublicConfig }>('/api/admin/band-integrations', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      const badge = document.getElementById('band-feed-badge')!;
+      const validSite = isFeedSiteId(bandFeed.siteId);
+      badge.textContent = !validSite ? '请修正 Site ID' : !bandFeed.configured ? '待配置' : bandFeed.hasServiceBinding ? 'Service Binding 已配置' : 'HTTPS 已配置';
+      badge.className = `inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-mono font-medium ${validSite && bandFeed.configured
+        ? 'bg-success/10 text-success'
+        : 'bg-warning/10 text-warning'}`;
+      feedInputs.forEach(input => {
+        if (input.type === 'checkbox') input.defaultChecked = input.checked;
+        else if (input.type === 'password') input.value = '';
+        else input.defaultValue = input.value;
+      });
+      updateFeedControls();
       showToast('Band Feed 配置已保存', 'success');
     } catch (err: any) {
       const msg = err?.message || '保存失败';
       showInlineAlert('band-feed-alert', msg);
       showToast(msg, 'error');
     } finally {
+      feedInputs.forEach(input => input.disabled = false);
       setButtonLoading(saveFeedBtn, false);
     }
   });
@@ -481,11 +584,26 @@ const { bandAuth, bandFeed } = Astro.props;
       const r = data.result;
       if (feedOut) {
         feedOut.classList.remove('hidden');
-        feedOut.innerHTML = r.ok
-          ? `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ Band Feed /v1/selfcheck 正常 (${r.via})</div>
-             <div>Tenant: ${r.tenant || '-'} | Site ID: ${r.siteId || '-'}</div>
-             <div>Scopes: ${(r.scopes || []).join(', ') || '-'}</div>`
-          : `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ 自检未通过 (${r.via}): ${r.error || 'Unknown error'}</div>`;
+        if (r.ok) {
+          const fmtNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '-');
+          const quota = r.quota
+            ? `今日已用 ${fmtNum(r.quota.dailyUsed)} / 上限 ${fmtNum(r.quota.dailyLimit)} · 剩余 ${fmtNum(r.quota.remaining)}`
+            : '-';
+          const lines = [
+            `自检通过 (${r.via})`,
+            `平台版本：${r.platformVersion || '-'}`,
+            `租户：${r.tenant || '-'} · Site ID: ${r.siteId || '-'}`,
+            `权限：${(r.scopes || []).join(', ') || '-'}`,
+            `额度：${quota}`,
+            `来源数：${fmtNum(r.sourcesCount)}`,
+          ];
+          if (Array.isArray(r.warnings) && r.warnings.length) {
+            lines.push(`建议：\n- ${r.warnings.join('\n- ')}`);
+          }
+          feedOut.textContent = lines.join('\n');
+        } else {
+          feedOut.textContent = `自检未通过 (${r.via})：${r.error || '未知错误'}`;
+        }
       }
     } catch (err: any) {
       showInlineAlert('band-feed-alert', err?.message || '自检请求失败');
@@ -507,9 +625,7 @@ const { bandAuth, bandFeed } = Astro.props;
       );
       if (feedOut) {
         feedOut.classList.remove('hidden');
-        feedOut.innerHTML = `<div class="text-emerald-600 dark:text-emerald-400 font-semibold">✓ 免费 AI 代理 (text.fast) 调用成功 (${data.via})</div>
-          <div>Model: ${data.model || 'text.fast'}</div>
-          <div class="break-all">Response: ${data.content || ''}</div>`;
+        feedOut.textContent = `AI 调用成功 (${data.via})\n模型：${data.model || 'text.fast'}\n响应：${data.content || ''}`;
       }
       showToast('Band Feed AI 连通测试成功', 'success');
     } catch (err: any) {
@@ -517,7 +633,7 @@ const { bandAuth, bandFeed } = Astro.props;
       showInlineAlert('band-feed-alert', msg);
       if (feedOut) {
         feedOut.classList.remove('hidden');
-        feedOut.innerHTML = `<div class="text-rose-600 dark:text-rose-400 font-semibold">✕ AI 测试失败: ${msg}</div>`;
+        feedOut.textContent = `AI 测试失败：${msg}`;
       }
     } finally {
       setButtonLoading(testAiBtn, false);

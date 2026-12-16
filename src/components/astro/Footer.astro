@@ -14,7 +14,7 @@ const { config, zones, lang } = Astro.props;
 const localeContent = config.content[lang];
 const footerLinks = (localeContent.footerLinks || []).filter((l) => l.enabled !== false);
 const activeZones = zones.filter((z) => z.allowRegistration).slice(0, 6);
-const siteName = config.branding.siteName || 'NIUX';
+const siteName = config.branding.siteName || 'NiuX';
 ---
 
 <footer class="border-t border-border bg-surface">
@@ -107,6 +107,9 @@ const siteName = config.branding.siteName || 'NIUX';
     <div class="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
       <p>{config.branding.copyright}</p>
       <div class="flex items-center gap-4">
+        <a href="mailto:musxi.y@gmail.com" class="hover:text-text-main transition">
+          {lang === 'zh' ? '联系我们' : 'Contact'}
+        </a>
         <a href={localizedPath('/report', lang)} class="inline-flex items-center gap-1 hover:text-error transition">
           <span class="material-symbols-outlined text-[14px]" aria-hidden="true">flag</span>
           <span>{lang === 'zh' ? '违规举报' : 'Report Abuse'}</span>

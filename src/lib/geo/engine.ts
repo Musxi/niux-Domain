@@ -1,9 +1,12 @@
+import { buildDefaultCrawlerPolicy, generateRobotsTxt, type GeoAssetKey } from './assets';
 import type {
   GeoAuditIssue,
   GeoAuditSnapshot,
+  GeoDeepAuditReport,
   GeoDimensionKey,
   GeoDomainComparison,
   GeoEngineStatus,
+  GeoHostedDeliveryStatus,
   GeoLiftSimulation,
   GeoProbeStage,
 } from '../../types';
@@ -11,6 +14,11 @@ import {
   GEO_DIMENSION_REGISTRY,
   GEO_ENGINE_REGISTRY,
 } from './registry';
+import {
+  parseHtmlForGeo,
+  parseLlmsTxtSpec,
+  type ParsedGeoHtmlSignals,
+} from './htmlParser';
 
 export interface ValidatedTargetUrl {
   ok: true;
@@ -32,11 +40,16 @@ const PRIVATE_IPV4_PATTERNS = [
   /^169\.254\./,
   /^192\.168\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
-  /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./,
+  /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./, // CGNAT 100.64.0.0/10
+  /^198\.1[89]\./, // Benchmark / testing 198.18.0.0/15
+  /^192\.0\.2\./,
+  /^198\.51\.100\./,
+  /^203\.0\.113\./,
+  /^(22[4-9]|23\d|24\d|25[0-5])\./,
 ];
 
-function isBlockedHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+export function isBlockedHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!host) return true;
   if (
     host === 'localhost' ||
@@ -46,11 +59,15 @@ function isBlockedHost(hostname: string): boolean {
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
     host.endsWith('.localhost') ||
-    host.endsWith('.arpa')
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.arpa') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.corp') ||
+    host.endsWith('.intranet')
   ) {
     return true;
   }
-  // IPv6 private/link-local ranges (fc00::/7, fe80::/10, ::ffff:...)
+  // IPv6 literals, including IPv4-mapped (::ffff:..., 0:0:0:0:0:ffff:...) and ULA/link-local
   if (host.includes(':')) {
     if (
       host.startsWith('fc') ||
@@ -59,14 +76,19 @@ function isBlockedHost(hostname: string): boolean {
       host.startsWith('fe9') ||
       host.startsWith('fea') ||
       host.startsWith('feb') ||
-      host.startsWith('::ffff:')
+      host.includes('::ffff:') ||
+      host.includes(':ffff:')
     ) {
       return true;
     }
-    return true; // Reject raw IPv6 literals for SSRF safety
+    return true; // Reject all raw IPv6 literals for SSRF safety
   }
-  // Numeric IPv4 check
-  if (/^\d+(\.\d+){3}$/.test(host)) {
+  // Integer / hex / octal IPv4 obfuscations (e.g. 2130706433, 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+    return true;
+  }
+  // Dotted numeric IPv4 check (including private/CGNAT/198.18/octal)
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){1,3}$/i.test(host)) {
     if (PRIVATE_IPV4_PATTERNS.some((re) => re.test(host))) {
       return true;
     }
@@ -126,6 +148,15 @@ export function validateAndNormalizeTargetUrl(
 
   if (!isExplicitAllowedSelf && isBlockedHost(parsed.hostname)) {
     return { ok: false, error: '安全限制：禁止探测内网地址、回环地址或无效主机名。' };
+  }
+
+  if (
+    !isExplicitAllowedSelf &&
+    parsed.port !== '' &&
+    parsed.port !== '80' &&
+    parsed.port !== '443'
+  ) {
+    return { ok: false, error: '安全限制：仅允许探测标准 Web 端口（80 / 443）。' };
   }
 
   parsed.hash = '';
@@ -201,43 +232,304 @@ export function parseRobotsTxt(raw: string): ParsedRobotsTxt {
   return { raw, groups, sitemaps };
 }
 
+function webLocation(value: string): URL | null {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\\<>\u0000-\u001f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password || url.hash ? null : url;
+  } catch {
+    return null;
+  }
+}
+
+// Some sites return their SPA or an error template even as HTTP 200 text/plain.
+const HTML_DOCUMENT = /<!--|<!doctype\s+html\b|<\/?[a-z][a-z0-9-]*(?:\s|\/?>)/i;
+
+export function inspectRobotsTxt(raw: string) {
+  const robots = parseRobotsTxt(typeof raw === 'string' && raw.length <= 512 * 1024 && !HTML_DOCUMENT.test(raw) ? raw : '');
+  robots.sitemaps = robots.sitemaps.filter(value => webLocation(value) !== null);
+  return robots;
+}
+
+/** Validate every entry, retaining only the requested sample. This is not XSD validation. */
+export function inspectSitemapXml(xml: string, expectedHost: string, maxLocations = 0) {
+  const raw = xml;
+  if (!expectedHost || typeof raw !== 'string' || !raw || raw.length > 2 * 1024 * 1024 || /<!DOCTYPE\b|<!\[CDATA\[/i.test(raw)) return null;
+
+  type Node = {
+    name: string;
+    local: string;
+    uri: string;
+    namespaces: Record<string, string>;
+    type: 'root' | 'entry' | 'field' | 'extension';
+    field?: 'loc' | 'lastmod' | 'priority' | 'changefreq';
+    text: string;
+    hasLoc?: boolean;
+    hasLastmod?: boolean;
+    priority?: boolean;
+    changefreq?: boolean;
+  };
+  const locations: string[] = [];
+  const seenLocations = new Set<string>();
+  const stack: Node[] = [];
+  let kind: 'urlset' | 'sitemapindex' | undefined;
+  let rootNamespace = '';
+  let entryCount = 0;
+  let lastmodCount = 0;
+  let cursor = 0;
+  let rootClosed = false;
+  let xmlDeclarationSeen = false;
+  const expected = expectedHost.toLowerCase();
+
+  const fail = (): never => { throw new Error('Invalid sitemap structure'); };
+  const appendText = (text: string) => {
+    if (!text) return;
+    decode(text);
+    const parent = stack[stack.length - 1];
+    if (!parent) {
+      if (text.trim()) fail();
+      return;
+    }
+    if (parent.type === 'field') {
+      parent.text += text;
+      if (parent.text.length > 4096) fail();
+    } else if (parent.type !== 'extension' && text.trim()) {
+      fail();
+    }
+  };
+  const decode = (text: string) => {
+    if (/&(?!amp;|lt;|gt;|quot;|apos;|#(?:x[0-9a-f]+|\d+);)/i.test(text)) fail();
+    return text.replace(/&(?:amp|lt|gt|quot|apos|#(?:x[0-9a-f]+|\d+));/gi, (entity) => {
+      const name = entity.slice(1, -1).toLowerCase();
+      if (name === 'amp') return '&';
+      if (name === 'lt') return '<';
+      if (name === 'gt') return '>';
+      if (name === 'quot') return '"';
+      if (name === 'apos') return "'";
+      const code = name.startsWith('#x')
+        ? Number.parseInt(name.slice(2), 16)
+        : Number.parseInt(name.slice(1), 10);
+      return Number.isSafeInteger(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : fail();
+    });
+  };
+  const parseTag = (source: string) => {
+    const selfClosing = /\/\s*$/.test(source);
+    const body = source.replace(/\/\s*$/, '').trim();
+    const match = /^([A-Za-z_][A-Za-z0-9_.:-]*)([\s\S]*)$/.exec(body);
+    if (!match) throw new Error('Invalid sitemap tag');
+    const name = match[1];
+    if (name.includes(':') && name.split(':').some(part => !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(part))) fail();
+    const attrs: Record<string, string> = {};
+    let rest = match[2].trim();
+    while (rest) {
+      const attr = /^([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(["'])([\s\S]*?)\2/.exec(rest);
+      if (!attr) throw new Error('Invalid sitemap attribute');
+      if (Object.prototype.hasOwnProperty.call(attrs, attr[1])) fail();
+      attrs[attr[1]] = decode(attr[3]);
+      rest = rest.slice(attr[0].length).trim();
+    }
+    const parts = name.split(':');
+    if (parts.length > 2) fail();
+    return { name, local: parts.at(-1)!, prefix: parts.length === 2 ? parts[0] : '', attrs, selfClosing };
+  };
+  const closeNode = (name: string) => {
+    const node = stack[stack.length - 1];
+    if (!node || node.name !== name) fail();
+    if (node.type === 'field') {
+      const value = decode(node.text).trim();
+      const entry = stack[stack.length - 2];
+      if (!entry || entry.type !== 'entry') fail();
+      if (node.field === 'loc') {
+        const url = webLocation(value);
+        if (entry.hasLoc || value.length >= 2048) fail();
+        if (!url) throw new Error('Invalid sitemap URL');
+        if (url.host.toLowerCase() !== expected) fail();
+        entry.hasLoc = true;
+        if (locations.length < Math.max(0, Math.floor(maxLocations))) {
+          const href = url.href;
+          if (!seenLocations.has(href)) {
+            seenLocations.add(href);
+            locations.push(href);
+          }
+        }
+      } else if (node.field === 'lastmod') {
+        const date = value.slice(0, 10);
+        if (entry.hasLastmod || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value) ||
+            !Number.isFinite(Date.parse(value)) || new Date(date).toISOString().slice(0, 10) !== date) fail();
+        entry.hasLastmod = true;
+        lastmodCount++;
+      } else if (node.field === 'priority') {
+        if (entry.priority || !/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(value)) fail();
+        entry.priority = true;
+      } else if (node.field === 'changefreq') {
+        if (entry.changefreq || !/^(?:always|hourly|daily|weekly|monthly|yearly|never)$/.test(value)) fail();
+        entry.changefreq = true;
+      }
+    } else if (node.type === 'entry') {
+      if (!node.hasLoc || ++entryCount > 50_000) fail();
+    } else if (node.type === 'root') {
+      if (rootClosed) fail();
+      rootClosed = true;
+    }
+    stack.pop();
+  };
+  try {
+    while (cursor < raw.length) {
+      const open = raw.indexOf('<', cursor);
+      if (open < 0) {
+        appendText(raw.slice(cursor));
+        cursor = raw.length;
+        break;
+      }
+      appendText(raw.slice(cursor, open));
+      if (raw.startsWith('<!--', open)) {
+        const end = raw.indexOf('-->', open + 4);
+        if (end < 0 || raw.slice(open + 4, end).includes('--')) fail();
+        cursor = end + 3;
+        continue;
+      }
+      if (raw.startsWith('<?', open)) {
+        const end = raw.indexOf('?>', open + 2);
+        if (end < 0 || stack.length || rootClosed || xmlDeclarationSeen ||
+            !/^<\?xml(?:\s|$)/i.test(raw.slice(open, end + 2))) fail();
+        xmlDeclarationSeen = true;
+        cursor = end + 2;
+        continue;
+      }
+      if (raw.startsWith('</', open)) {
+        const end = raw.indexOf('>', open + 2);
+        if (end < 0) fail();
+        const name = raw.slice(open + 2, end).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(name)) fail();
+        closeNode(name);
+        cursor = end + 1;
+        continue;
+      }
+      if (raw.startsWith('<!', open)) fail();
+      const end = (() => {
+        let quote = '';
+        for (let i = open + 1; i < raw.length; i++) {
+          const char = raw[i];
+          if (quote) {
+            if (char === quote) quote = '';
+          } else if (char === '"' || char === "'") {
+            quote = char;
+          } else if (char === '>') {
+            return i;
+          }
+        }
+        return -1;
+      })();
+      if (end < 0) fail();
+      const tag = parseTag(raw.slice(open + 1, end));
+      const parent = stack[stack.length - 1];
+      const namespaces = { ...(parent?.namespaces ?? { xml: 'http://www.w3.org/XML/1998/namespace' }) };
+      for (const [name, value] of Object.entries(tag.attrs)) {
+        if (name === 'xmlns') namespaces[''] = value;
+        else if (name.startsWith('xmlns:')) namespaces[name.slice(6)] = value;
+      }
+      const uri = tag.prefix ? namespaces[tag.prefix] : namespaces[''] || '';
+      if (tag.prefix && !uri) fail();
+      const extension = parent?.type === 'extension' || Boolean(uri && uri !== rootNamespace);
+      if (!parent) {
+        if (rootClosed || (tag.local !== 'urlset' && tag.local !== 'sitemapindex')) fail();
+        if (uri && uri !== 'http://www.sitemaps.org/schemas/sitemap/0.9') fail();
+        rootNamespace = uri;
+        kind = tag.local as 'urlset' | 'sitemapindex';
+        stack.push({ name: tag.name, local: tag.local, uri, namespaces, type: 'root', text: '' });
+      } else if (parent.type === 'extension') {
+        stack.push({ name: tag.name, local: tag.local, uri, namespaces, type: 'extension', text: '' });
+      } else if (parent.type === 'root') {
+        const expectedEntry = kind === 'urlset' ? 'url' : 'sitemap';
+        if (uri !== rootNamespace || tag.local !== expectedEntry) fail();
+        stack.push({ name: tag.name, local: tag.local, uri, namespaces, type: 'entry', text: '' });
+      } else if (parent.type === 'entry') {
+        if (extension) {
+          stack.push({ name: tag.name, local: tag.local, uri, namespaces, type: 'extension', text: '' });
+        } else {
+          const allowed = uri === rootNamespace && (tag.local === 'loc' || tag.local === 'lastmod' ||
+            (kind === 'urlset' && (tag.local === 'priority' || tag.local === 'changefreq')));
+          if (!allowed) fail();
+          const field = tag.local as Node['field'];
+          if ((field === 'loc' && parent.hasLoc) || (field === 'lastmod' && parent.hasLastmod)) fail();
+          stack.push({ name: tag.name, local: tag.local, uri, namespaces, type: 'field', field, text: '' });
+        }
+      } else {
+        fail();
+      }
+      cursor = end + 1;
+      if (tag.selfClosing) closeNode(tag.name);
+    }
+    if (stack.length || !rootClosed || !kind || entryCount === 0) return null;
+    return { kind, entryCount, lastmodCount, locations };
+  } catch {
+    return null;
+  }
+}
+
+function matchRobotsWildcardCore(core: string, path: string, requireEnd: boolean): boolean {
+  if (!requireEnd && core.length === 0) return true;
+  let p = 0;
+  let s = 0;
+  let starP = -1;
+  let starS = 0;
+
+  while (s < path.length) {
+    if (p < core.length && core[p] === '*') {
+      if (!requireEnd && p === core.length - 1) return true;
+      starP = p++;
+      starS = s;
+    } else if (p < core.length && core[p] === path[s]) {
+      p++;
+      s++;
+      if (!requireEnd && p === core.length) return true;
+    } else if (starP !== -1) {
+      p = starP + 1;
+      s = ++starS;
+    } else {
+      return false;
+    }
+  }
+  while (p < core.length && core[p] === '*') p++;
+  return p === core.length;
+}
+
 function matchRobotsPath(pattern: string, path: string): number {
   if (!pattern) return -1;
-  // Simplified prefix / wildcard matcher per RFC 9309
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*');
-  const anchored = pattern.endsWith('$') ? `^${escaped.slice(0, -2)}$` : `^${escaped}`;
-  try {
-    const re = new RegExp(anchored);
-    if (re.test(path)) {
-      return pattern.replace(/\*/g, '').length;
-    }
-  } catch {
-    if (path.startsWith(pattern)) return pattern.length;
+  // RFC 9309 Section 2.2.2: longest match wins using raw pattern length (including * and $)
+  const requireEnd = pattern.endsWith('$');
+  const rawCore = requireEnd ? pattern.slice(0, -1) : pattern;
+  if (!rawCore.includes('*')) {
+    return (requireEnd ? path === rawCore : path.startsWith(rawCore)) ? pattern.length : -1;
   }
-  return -1;
+  const collapsedCore = rawCore.replace(/\*+/g, '*');
+  return matchRobotsWildcardCore(collapsedCore, path, requireEnd) ? pattern.length : -1;
+}
+
+function normalizeRobotsProductToken(agent: string): string {
+  // RFC 9309 Section 2.2.1: case-insensitive exact product token (strip optional /version suffix)
+  return agent.trim().toLowerCase().split('/')[0].trim();
 }
 
 /**
- * Evaluates whether a specific crawler bot can access `path` (default '/').
+ * Evaluates whether a specific crawler bot can access `path` (default '/') using strict RFC 9309 exact product token matching.
  */
-export function evaluateCrawlerAccess(
-  parsed: ParsedRobotsTxt,
-  botName: string,
-  path = '/'
-): { allowed: boolean; explicitRule: boolean; matchedAgent: string } {
-  const botLower = botName.toLowerCase();
+export function rulesForCrawler(parsed: ParsedRobotsTxt, botName: string) {
+  const botToken = normalizeRobotsProductToken(botName);
   const specificGroups = parsed.groups.filter((g) =>
-    g.agents.some((a) => a === botLower || (a !== '*' && botLower.includes(a)))
+    g.agents.some((a) => a !== '*' && normalizeRobotsProductToken(a) === botToken)
   );
   const wildcardGroups = parsed.groups.filter((g) => g.agents.includes('*'));
 
-  const targetGroups = specificGroups.length > 0 ? specificGroups : wildcardGroups;
-  if (targetGroups.length === 0) {
-    return { allowed: true, explicitRule: false, matchedAgent: 'implicit-allow' };
-  }
+  return {
+    groups: specificGroups.length > 0 ? specificGroups : wildcardGroups,
+    explicitRule: specificGroups.length > 0,
+  };
+}
 
+export function isPathAllowed(targetGroups: RobotsGroupRule[], path: string): boolean {
   let bestAllow = -1;
   let bestDisallow = -1;
 
@@ -253,191 +545,33 @@ export function evaluateCrawlerAccess(
     }
   }
 
-  const allowed = bestDisallow < 0 || bestAllow >= bestDisallow;
+  return bestDisallow < 0 || bestAllow >= bestDisallow;
+}
+
+export function evaluateCrawlerAccess(
+  parsed: ParsedRobotsTxt,
+  botName: string,
+  path = '/'
+): { allowed: boolean; explicitRule: boolean; matchedAgent: string } {
+  const { groups, explicitRule } = rulesForCrawler(parsed, botName);
   return {
-    allowed,
-    explicitRule: specificGroups.length > 0,
-    matchedAgent: specificGroups.length > 0 ? botName : '*',
+    allowed: isPathAllowed(groups, path),
+    explicitRule,
+    matchedAgent: explicitRule ? botName : groups.length ? '*' : 'implicit-allow',
   };
 }
 
-export interface ExtractedHtmlSignals {
-  title: string;
-  description: string;
-  canonical: string;
-  lang: string;
-  hasHreflang: boolean;
-  ogTitle: string;
-  ogDescription: string;
-  ogImage: string;
-  twitterCard: string;
-  h1Count: number;
-  h2Count: number;
-  h3Count: number;
-  headings: string[];
-  schemaTypes: string[];
-  hasFaqPattern: boolean;
-  wordCount: number;
-  links: Array<{ text: string; href: string }>;
-}
-
-function stripTags(input: string): string {
-  return input
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function decodeBasicEntities(str: string): string {
-  return str
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .trim();
-}
-
-function extractMetaContent(html: string, attrName: 'name' | 'property', value: string): string {
-  const re1 = new RegExp(
-    `<meta[^>]*\\b${attrName}=["']${value}["'][^>]*\\bcontent=["']([^"']*)["'][^>]*>`,
-    'i'
-  );
-  const re2 = new RegExp(
-    `<meta[^>]*\\bcontent=["']([^"']*)["'][^>]*\\b${attrName}=["']${value}["'][^>]*>`,
-    'i'
-  );
-  const match = html.match(re1) || html.match(re2);
-  return match ? decodeBasicEntities(match[1]) : '';
-}
-
-function collectSchemaTypes(node: unknown, out: Set<string>): void {
-  if (!node) return;
-  if (Array.isArray(node)) {
-    for (const item of node) collectSchemaTypes(item, out);
-    return;
-  }
-  if (typeof node === 'object') {
-    const rec = node as Record<string, unknown>;
-    const t = rec['@type'];
-    if (typeof t === 'string' && t.trim()) {
-      out.add(t.trim());
-    } else if (Array.isArray(t)) {
-      for (const item of t) {
-        if (typeof item === 'string' && item.trim()) out.add(item.trim());
-      }
-    }
-    if (rec['@graph']) collectSchemaTypes(rec['@graph'], out);
-  }
-}
+export type ExtractedHtmlSignals = ParsedGeoHtmlSignals;
 
 /**
- * Deterministic regex-based HTML semantic signal extractor (edge-safe, zero heavy DOM parser deps).
+ * ReDoS-safe high-SNR HTML semantic signal extractor backed by htmlParser.ts.
  */
-export function extractHtmlSignals(html: string, baseUrl: string): ExtractedHtmlSignals {
-  const safeHtml = typeof html === 'string' ? html : '';
-  const titleMatch = safeHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? decodeBasicEntities(stripTags(titleMatch[1])) : '';
-
-  const description = extractMetaContent(safeHtml, 'name', 'description');
-  const ogTitle = extractMetaContent(safeHtml, 'property', 'og:title');
-  const ogDescription = extractMetaContent(safeHtml, 'property', 'og:description');
-  const ogImage = extractMetaContent(safeHtml, 'property', 'og:image');
-  const twitterCard = extractMetaContent(safeHtml, 'name', 'twitter:card');
-
-  const canonicalMatch =
-    safeHtml.match(/<link[^>]*\brel=["']canonical["'][^>]*\bhref=["']([^"']+)["'][^>]*>/i) ||
-    safeHtml.match(/<link[^>]*\bhref=["']([^"']+)["'][^>]*\brel=["']canonical["'][^>]*>/i);
-  const canonical = canonicalMatch ? canonicalMatch[1].trim() : '';
-
-  const langMatch = safeHtml.match(/<html[^>]*\blang=["']([^"']+)["'][^>]*>/i);
-  const lang = langMatch ? langMatch[1].trim() : '';
-
-  const hasHreflang = /<link[^>]*\bhreflang=["'][^"']+["'][^>]*>/i.test(safeHtml);
-
-  const h1Matches = [...safeHtml.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/gi)];
-  const h2Matches = [...safeHtml.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/gi)];
-  const h3Matches = [...safeHtml.matchAll(/<h3[^>]*>([\s\S]*?)<\/h3>/gi)];
-
-  const headings = [...h1Matches, ...h2Matches]
-    .map((m) => decodeBasicEntities(stripTags(m[1])))
-    .filter((s) => s.length >= 2)
-    .slice(0, 12);
-
-  // Extract Schema.org JSON-LD types
-  const schemaSet = new Set<string>();
-  const ldMatches = [
-    ...safeHtml.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi),
-  ];
-  for (const m of ldMatches) {
-    try {
-      const parsed = JSON.parse(m[1].trim());
-      collectSchemaTypes(parsed, schemaSet);
-    } catch {
-      // Ignore malformed JSON-LD blocks
-    }
-  }
-
-  const bodyText = stripTags(safeHtml);
-  // Count words (Latin words + CJK characters)
-  const latinWords = (bodyText.match(/[a-zA-Z0-9]+/g) || []).length;
-  const cjkChars = (bodyText.match(/[\u4e00-\u9fff]/g) || []).length;
-  const wordCount = latinWords + cjkChars;
-
-  const hasFaqPattern =
-    schemaSet.has('FAQPage') ||
-    /(常见问题|FAQ|Q&A|为什么|如何|怎么)/i.test(headings.join(' ') + ' ' + bodyText.slice(0, 1600));
-
-  // Extract internal links for llms.txt & sitemap.xml generation
-  const links: Array<{ text: string; href: string }> = [];
-  const seenHref = new Set<string>();
-  let origin = '';
-  try {
-    origin = new URL(baseUrl).origin;
-  } catch {
-    origin = '';
-  }
-  const anchorMatches = [...safeHtml.matchAll(/<a[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
-  for (const m of anchorMatches) {
-    if (links.length >= 12) break;
-    const rawHref = m[1].trim();
-    if (!rawHref || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) {
-      continue;
-    }
-    try {
-      const resolved = new URL(rawHref, origin || baseUrl);
-      if (origin && resolved.origin !== origin) continue;
-      const cleanHref = `${resolved.origin}${resolved.pathname}`;
-      if (seenHref.has(cleanHref)) continue;
-      seenHref.add(cleanHref);
-      const text = decodeBasicEntities(stripTags(m[2])).slice(0, 60) || resolved.pathname;
-      links.push({ text, href: cleanHref });
-    } catch {
-      // Ignore bad href
-    }
-  }
-
-  return {
-    title,
-    description,
-    canonical,
-    lang,
-    hasHreflang,
-    ogTitle,
-    ogDescription,
-    ogImage,
-    twitterCard,
-    h1Count: h1Matches.length,
-    h2Count: h2Matches.length,
-    h3Count: h3Matches.length,
-    headings,
-    schemaTypes: [...schemaSet],
-    hasFaqPattern,
-    wordCount,
-    links,
-  };
+export function extractHtmlSignals(
+  html: string,
+  baseUrl: string,
+  headers?: { xRobotsTag?: string }
+): ExtractedHtmlSignals {
+  return parseHtmlForGeo(html, baseUrl, headers);
 }
 
 export interface EvaluateGeoSeoInput {
@@ -453,12 +587,35 @@ export interface EvaluateGeoSeoInput {
   robotsTxt: string;
   llmsTxt: string;
   sitemapXml: string;
+  fetchedUrl?: string;
+  xRobotsTag?: string;
   hasIndexNowKey?: boolean;
   hasHostedAssets?: boolean;
   hostedVersion?: number;
+  hostedDeliveryStatus?: GeoHostedDeliveryStatus;
+  deepReport?: GeoDeepAuditReport;
+  extraIssues?: GeoAuditIssue[];
   stages: GeoProbeStage[];
   creditsSpent: number;
   createdAt?: string;
+}
+
+/** One interpretation for stages, deep path selection and scores. Only pass complete bodies. */
+export function inspectGeoDiscovery(
+  input: Pick<EvaluateGeoSeoInput, 'targetUrl' | 'robotsTxt' | 'llmsTxt' | 'sitemapXml'>,
+  maxLocations = 0
+) {
+  const parsedRobots = inspectRobotsTxt(input.robotsTxt);
+  const hasRobotsTxt = parsedRobots.groups.some(group =>
+    group.agents.some(agent => /^(?:\*|[a-z0-9][a-z0-9._+-]*)$/i.test(agent))
+  );
+  // llmstxt.org requires a project H1; summary, sections and links are optional.
+  const llms = typeof input.llmsTxt === 'string' && input.llmsTxt.length <= 65_536 ? input.llmsTxt.trimStart() : '';
+  const hasLlmsTxt = /^#[ \t]+\S/.test(llms) && !HTML_DOCUMENT.test(llms);
+  const parsedLlms = parseLlmsTxtSpec(hasLlmsTxt ? llms : '');
+  const llmsSpec = hasLlmsTxt ? { ...parsedLlms, exists: true } : parsedLlms;
+  const sitemap = inspectSitemapXml(input.sitemapXml, new URL(input.targetUrl).host, maxLocations);
+  return { parsedRobots, hasRobotsTxt, llmsSpec, hasLlmsTxt, sitemap };
 }
 
 export function scoreToGrade(score: number): 'A+' | 'A' | 'B' | 'C' | 'D' {
@@ -469,25 +626,101 @@ export function scoreToGrade(score: number): 'A+' | 'A' | 'B' | 'C' | 'D' {
   return 'D';
 }
 
-/**
- * Pure, deterministic GEO + SEO scoring engine driven strictly by GEO_DIMENSION_REGISTRY & GEO_ENGINE_REGISTRY.
- */
-export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapshot {
-  const htmlSignals = extractHtmlSignals(input.html, input.targetUrl);
-  const parsedRobots = parseRobotsTxt(input.robotsTxt);
-  const hasRobotsTxt = Boolean(input.robotsTxt && input.robotsTxt.trim().length > 10);
-  const hasLlmsTxt = Boolean(input.llmsTxt && input.llmsTxt.trim().length > 40);
-  const hasSitemapXml = Boolean(
-    input.sitemapXml && /<urlset|<sitemapindex/i.test(input.sitemapXml)
-  );
-  const hasLlmsStructure =
-    hasLlmsTxt && /^#\s+.+/m.test(input.llmsTxt) && /https?:\/\//.test(input.llmsTxt);
+function allowsEngine(parsedRobots: ParsedRobotsTxt, eng: typeof GEO_ENGINE_REGISTRY[number], targetPath: string) {
+  const primaryEval = evaluateCrawlerAccess(parsedRobots, eng.primaryBot, targetPath);
+  // Explicit Disallow on the primary retrieval bot cannot be bypassed by secondaryBots
+  const secondaryAllowed =
+    !(primaryEval.explicitRule && !primaryEval.allowed) &&
+    Boolean(eng.secondaryBots?.some((b) => evaluateCrawlerAccess(parsedRobots, b, targetPath).allowed));
+  return primaryEval.allowed || secondaryAllowed;
+}
+
+function aggregateScores(
+  dimensionScores: GeoAuditSnapshot['dimensionScores'],
+  isHttpReachable: boolean,
+  htmlSignals: Pick<GeoAuditSnapshot['signals'], 'noindexDetected' | 'isJsShell' | 'wordCount'>,
+  allowedCount: number
+) {
+  // Weighted composite scores from GEO_DIMENSION_REGISTRY
+  let overallWeighted = 0;
+  let geoWeighted = 0;
+  let geoWeightSum = 0;
+  let seoWeighted = 0;
+  let seoWeightSum = 0;
+
+  for (const dim of GEO_DIMENSION_REGISTRY) {
+    const val = dimensionScores[dim.key];
+    overallWeighted += val * (dim.weight / 100);
+    if (dim.category === 'geo') {
+      geoWeighted += val * dim.weight;
+      geoWeightSum += dim.weight;
+    } else {
+      seoWeighted += val * dim.weight;
+      seoWeightSum += dim.weight;
+    }
+  }
+
+  let overallScore = Math.min(100, Math.max(0, Math.round(overallWeighted)));
+  let geoScore = Math.min(100, Math.max(0, Math.round(geoWeightSum > 0 ? geoWeighted / geoWeightSum : overallScore)));
+  let seoScore = Math.min(100, Math.max(0, Math.round(seoWeightSum > 0 ? seoWeighted / seoWeightSum : overallScore)));
+
+  // Accessibility Gate Caps (prevent unreachable / noindex / fully blocked / severe SPA shell sites from scoring high)
+  const gateCapsApplied: string[] = [];
+  if (!isHttpReachable) {
+    overallScore = Math.min(overallScore, 25);
+    geoScore = Math.min(geoScore, 25);
+    seoScore = Math.min(seoScore, 25);
+    gateCapsApplied.push('http_unreachable_cap_25');
+  }
+  if (htmlSignals.noindexDetected) {
+    overallScore = Math.min(overallScore, 35);
+    seoScore = Math.min(seoScore, 35);
+    gateCapsApplied.push('noindex_cap_35');
+  }
+  if (allowedCount === 0) {
+    overallScore = Math.min(overallScore, 45);
+    geoScore = Math.min(geoScore, 45);
+    gateCapsApplied.push('all_crawlers_blocked_cap_45');
+  }
+  if (htmlSignals.isJsShell && htmlSignals.wordCount < 80) {
+    geoScore = Math.min(geoScore, 45);
+    overallScore = Math.min(overallScore, 48);
+    gateCapsApplied.push('spa_js_shell_cap_48');
+  }
+  return { overallScore, geoScore, seoScore, gateCapsApplied };
+}
+
+// Bump when a score, gate or engine readiness rule changes. Persisted in payload_json.
+export const GEO_SCORING_VERSION = 3;
+
+export function sameScoringVersion(a: GeoAuditSnapshot, b: GeoAuditSnapshot): boolean {
+  return a.scoringVersion != null && a.scoringVersion === b.scoringVersion;
+}
+
+export function comparableAuditHistory(history: GeoAuditSnapshot[], active: GeoAuditSnapshot) {
+  return history.filter((audit) => audit.id === active.id || sameScoringVersion(audit, active));
+}
+
+export function evaluateGeoSeoAudit(
+  input: EvaluateGeoSeoInput,
+  signals?: ExtractedHtmlSignals,
+  discovery = inspectGeoDiscovery(input)
+): GeoAuditSnapshot {
+  const htmlSignals = signals ?? extractHtmlSignals(input.html, input.targetUrl, {
+    xRobotsTag: input.xRobotsTag,
+  });
+  const { parsedRobots, llmsSpec, hasRobotsTxt, hasLlmsTxt, sitemap } = discovery;
+  const hasSitemapXml = Boolean(sitemap);
+  const isHttpReachable = input.httpStatus >= 200 && input.httpStatus < 400;
 
   const issues: GeoAuditIssue[] = [];
+  if (Array.isArray(input.extraIssues) && input.extraIssues.length > 0) {
+    issues.push(...input.extraIssues);
+  }
 
   // 1. Technical SEO (0..100 normalized, registry weight = 25)
   let techScore = 0;
-  if (input.httpStatus >= 200 && input.httpStatus < 400) {
+  if (isHttpReachable) {
     techScore += 20;
     issues.push({
       id: 'seo_http_ok',
@@ -495,12 +728,12 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'technicalSeo',
       severity: 'passed',
       impactPoints: 0,
-      titleZh: `站点可正常访问 (HTTP ${input.httpStatus})`,
-      titleEn: `Site reachable (HTTP ${input.httpStatus})`,
-      detailZh: `首字节响应时间 ${input.ttfbMs}ms，满足国内外搜索引擎抓取基准。`,
-      detailEn: `TTFB ${input.ttfbMs}ms meets crawler latency baseline.`,
-      fixActionZh: '保持边缘节点稳定在线',
-      fixActionEn: 'Keep edge origin healthy',
+      titleZh: `本次 HTTP 状态检查通过 (${input.httpStatus})`,
+      titleEn: `HTTP status check passed (${input.httpStatus})`,
+      detailZh: `本次探测耗时 ${input.ttfbMs} 毫秒。收到 2xx 或 3xx 响应不代表平台已抓取正文。`,
+      detailEn: `The probe took ${input.ttfbMs} ms. A 2xx or 3xx response does not confirm that a platform fetched the content.`,
+      fixActionZh: '定期复测目标网址的响应状态',
+      fixActionEn: 'Recheck the target URL periodically',
     });
   } else {
     issues.push({
@@ -508,11 +741,11 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       category: 'seo',
       dimension: 'technicalSeo',
       severity: 'critical',
-      impactPoints: 10,
-      titleZh: '首页 HTTP 状态异常或无法连通',
-      titleEn: 'Homepage HTTP status unreachable',
-      detailZh: `探测返回状态码 ${input.httpStatus || 'TIMEOUT'}，搜索引擎无法抓取正文。`,
-      detailEn: `Probe returned status ${input.httpStatus || 'TIMEOUT'}.`,
+      impactPoints: 18,
+      titleZh: '目标网址未通过 HTTP 状态检查',
+      titleEn: 'Target URL failed the HTTP status check',
+      detailZh: `本次探测结果：${input.httpStatus || '未获取状态码'}。访问异常可能影响抓取，本次技术总分上限为 25 分。`,
+      detailEn: `Probe result: ${input.httpStatus || 'no status code'}. Access problems may affect crawling. This audit caps the overall score at 25.`,
       fixActionZh: '检查域名解析与源站 HTTPS 可达性',
       fixActionEn: 'Check DNS & origin HTTPS availability',
       fixTab: 'evaluate',
@@ -535,7 +768,6 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       fixActionZh: '补充精炼标题与品牌关键词',
       fixActionEn: 'Refine page <title> with brand keywords',
       fixTab: 'assets',
-      fixAssetKey: 'schema',
     });
   }
 
@@ -550,17 +782,31 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       impactPoints: 5,
       titleZh: htmlSignals.description ? 'Meta Description 摘要偏短或过长' : '缺失 Meta Description 描述',
       titleEn: htmlSignals.description ? 'Meta description length suboptimal' : 'Missing Meta Description',
-      detailZh: 'AI 搜索与传统搜索均高度依赖 Description 生成首屏答案摘要。',
-      detailEn: 'Both AI answer engines and search snippets rely on meta description.',
+      detailZh: '可用 Meta Description 概括页面内容。搜索平台会自行选择展示的摘要。',
+      detailEn: 'Use the meta description to summarize the page. Search platforms choose which snippet to display.',
       fixActionZh: '完善 50–155 字核心价值摘要',
       fixActionEn: 'Add concise 50-155 char value summary',
       fixTab: 'assets',
-      fixAssetKey: 'llms',
     });
   }
 
-  if (htmlSignals.canonical) {
+  if (htmlSignals.canonical && !htmlSignals.canonicalMismatch) {
     techScore += 15;
+  } else if (htmlSignals.canonical && htmlSignals.canonicalMismatch) {
+    issues.push({
+      id: 'seo_canonical_mismatch',
+      category: 'seo',
+      dimension: 'technicalSeo',
+      severity: 'warning',
+      impactPoints: 4,
+      titleZh: 'Canonical 规范链接待核对',
+      titleEn: 'Review the canonical URL',
+      detailZh: `未能将 ${htmlSignals.canonical} 解析为目标域名 ${input.domain} 下的 HTTP 或 HTTPS 网址。`,
+      detailEn: `Could not resolve ${htmlSignals.canonical} to an HTTP or HTTPS URL on ${input.domain}.`,
+      fixActionZh: '核对规范网址的格式和目标域名是否符合预期',
+      fixActionEn: 'Check the canonical URL format and intended host',
+      fixTab: 'evaluate',
+    });
   } else {
     issues.push({
       id: 'seo_canonical',
@@ -570,12 +816,11 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       impactPoints: 4,
       titleZh: '未声明 Canonical 规范链接',
       titleEn: 'Missing Canonical URL tag',
-      detailZh: '缺少 rel="canonical" 容易导致带参数 URL 权重分散，降低主域名排名集中度。',
-      detailEn: 'Missing rel="canonical" can dilute ranking equity across duplicate URLs.',
+      detailZh: '如果多个网址提供相同内容，可用 rel="canonical" 指明首选网址。',
+      detailEn: 'If several URLs serve the same content, use rel="canonical" to indicate the preferred URL.',
       fixActionZh: '在页面头部添加规范链接指向主域名',
       fixActionEn: 'Add rel="canonical" pointing to primary URL',
       fixTab: 'assets',
-      fixAssetKey: 'schema',
     });
   }
 
@@ -590,12 +835,11 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       impactPoints: 4,
       titleZh: 'OpenGraph 社交与聚合元数据不完整',
       titleEn: 'Incomplete OpenGraph metadata',
-      detailZh: '补全 og:title / og:description 可提升豆包、微信搜一搜与海外社交卡片理解度。',
-      detailEn: 'Completing og:title and og:description improves AI cards and social previews.',
+      detailZh: '补充 og:title / og:description 可为支持 Open Graph 的分享与预览提供页面元数据。',
+      detailEn: 'Use og:title and og:description to supply metadata for previews that support Open Graph.',
       fixActionZh: '补齐 OpenGraph 卡片元标签',
       fixActionEn: 'Add og:title & og:description tags',
       fixTab: 'assets',
-      fixAssetKey: 'schema',
     });
   }
 
@@ -618,24 +862,193 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
     });
   }
 
-  // 2. AI Corpus / llms.txt (0..100 normalized, registry weight = 25)
+  if (htmlSignals.noindexDetected) {
+    techScore = Math.max(0, techScore - 40);
+    issues.push({
+      id: 'seo_noindex_detected',
+      category: 'seo',
+      dimension: 'technicalSeo',
+      severity: 'critical',
+      impactPoints: 16,
+      titleZh: '页面或响应头中检测到 noindex 或 none',
+      titleEn: 'Detected noindex or none in page metadata or HTTP headers',
+      detailZh: '如果平台遵循这条指令，可能会将此页排除在索引之外。本次技术总分上限为 35 分。',
+      detailEn: 'Platforms that honor this directive may exclude the page from their index. This audit caps the overall score at 35.',
+      fixActionZh: '若希望此页被收录，请核对 meta 标签和 X-Robots-Tag 中的限制范围',
+      fixActionEn: 'If you want this page indexed, check the scope of the meta tags and X-Robots-Tag header',
+      fixTab: 'evaluate',
+    });
+  }
+
+  if (htmlSignals.noaiDetected) {
+    issues.push({
+      id: 'geo_noai_directive',
+      category: 'geo',
+      dimension: 'crawlerAccess',
+      severity: 'warning',
+      impactPoints: 5,
+      titleZh: '检测到 noai 或 noimageai 声明',
+      titleEn: 'Detected a noai or noimageai declaration',
+      detailZh: '各平台对这些声明的支持和处理方式可能不同，无法据此判断页面是否会被引用。',
+      detailEn: 'Support and interpretation vary by platform. These declarations alone do not predict citations.',
+      fixActionZh: '核对声明是否符合你对文字和图片的使用授权',
+      fixActionEn: 'Check that these declarations match your preferences for text and image use',
+      fixTab: 'evaluate',
+    });
+  }
+
+  // 2. AI Citability & Corpus (0..100 normalized, registry weight = 25)
+  // Technical extractability rubric; optional navigation files do not add points.
   let aiCorpusScore = 0;
+
+  // 2a. SSR Readability / Non-SPA Shell (20 pts)
+  if (!htmlSignals.isJsShell) {
+    aiCorpusScore += 20;
+  } else {
+    issues.push({
+      id: 'geo_js_shell',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'critical',
+      impactPoints: 14,
+      titleZh: '初始 HTML 正文较少，页面可能依赖 JavaScript 渲染',
+      titleEn: 'Limited text in initial HTML suggests JavaScript rendering',
+      detailZh: `本次提取到约 ${htmlSignals.wordCount} 个词，并检测到客户端渲染迹象。不执行 JavaScript 的工具可能只能读取部分内容。`,
+      detailEn: `The probe extracted about ${htmlSignals.wordCount} words and found signs of client-side rendering. Tools that skip JavaScript may miss content.`,
+      fixActionZh: '检查初始 HTML 是否包含关键正文，必要时使用 SSR 或静态生成',
+      fixActionEn: 'Check the initial HTML for key content and consider server-side rendering or static generation',
+      fixTab: 'assets',
+    });
+  }
+
+  // 2b. Core Clean Body Density (15 pts)
+  if (htmlSignals.wordCount >= 180) {
+    aiCorpusScore += 15;
+  } else if (htmlSignals.wordCount >= 80) {
+    aiCorpusScore += 7;
+    issues.push({
+      id: 'geo_content_density',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'warning',
+      impactPoints: 4,
+      titleZh: '主体有效正文偏薄，建议扩充事实描述',
+      titleEn: 'Moderate extractable body text density',
+      detailZh: `剥离导航与页脚后主体约 ${htmlSignals.wordCount} 词（参考阈值 >= 180 词）。补充清晰的产品定义与适用场景，便于理解页面主题；该技术信号不代表引用率提升。`,
+      detailEn: `Detected ~${htmlSignals.wordCount} clean body words (recommend >= 180).`,
+      fixActionZh: '在页面正文中补充产品定义和适用场景',
+      fixActionEn: 'Add a product description and use cases to the page body',
+      fixTab: 'assets',
+    });
+  } else {
+    issues.push({
+      id: 'geo_content_density',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'warning',
+      impactPoints: 6,
+      titleZh: '页面可抽取核心文本密度偏低',
+      titleEn: 'Low extractable factual text density',
+      detailZh: `剥离导航/脚本后当前有效词数仅约 ${htmlSignals.wordCount}，建议补充清晰的“产品是什么 / 适用场景 / 核心数据”事实段落。`,
+      detailEn: `Detected ~${htmlSignals.wordCount} clean words. Add clear factual summary sections.`,
+      fixActionZh: '在初始 HTML 中补充可核实的事实和数据',
+      fixActionEn: 'Include verifiable facts and figures in the initial HTML',
+      fixTab: 'assets',
+    });
+  }
+
+  // 2c. Q&A & Direct Answer Structure (15 pts)
+  if (htmlSignals.hasFaqPattern) {
+    aiCorpusScore += 15;
+  } else if (htmlSignals.hasDirectAnswerBlock) {
+    aiCorpusScore += 10;
+    issues.push({
+      id: 'geo_faq_pattern',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'warning',
+      impactPoints: 3,
+      titleZh: '建议补充清晰的问答 (FAQ) 正文',
+      titleEn: 'Add explicit Q&A / FAQ blocks for answer extraction',
+      detailZh: '页面已有基础摘要或列表。清楚的“问题 -> 直接结论”结构便于复核页面内容；实际来源是否命中需用同题盲测验证。',
+      detailEn: 'Clear Question -> Answer sections make page content easier to review; actual source coverage requires a blind test.',
+      fixActionZh: '生成 FAQPage JSON-LD 与问答语料',
+      fixActionEn: 'Generate FAQPage JSON-LD & Q&A corpus',
+      fixTab: 'assets',
+    });
+  } else {
+    issues.push({
+      id: 'geo_faq_pattern',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'warning',
+      impactPoints: 5,
+      titleZh: '缺少问答式 (FAQ) 与首屏直接结论结构',
+      titleEn: 'Missing Q&A / direct-answer summary blocks',
+      detailZh: '建议使用首屏 TL;DR 定义段、要点列表与“问题 -> 直接结论”格式，提升页面信息的可核对性。',
+      detailEn: 'Use a TL;DR definition, factual bullets, and Question -> Answer blocks to make page information easier to verify.',
+      fixActionZh: '补充首屏 TL;DR 结论并生成 FAQPage JSON-LD',
+      fixActionEn: 'Add a TL;DR summary and FAQPage JSON-LD',
+      fixTab: 'assets',
+    });
+  }
+
+  // 2d. Citability Factual Data & E-E-A-T Freshness/Author Signals (20 pts)
+  let citabilityPoints = 0;
+  if (htmlSignals.factDataCount >= 3) citabilityPoints += 10;
+  else if (htmlSignals.factDataCount >= 1) citabilityPoints += 5;
+  if (htmlSignals.hasFreshnessSignal) citabilityPoints += 5;
+  if (htmlSignals.hasAuthorSignal) citabilityPoints += 5;
+  aiCorpusScore += citabilityPoints;
+
+  if (citabilityPoints < 10) {
+    issues.push({
+      id: 'geo_citability_low',
+      category: 'geo',
+      dimension: 'aiCorpus',
+      severity: 'warning',
+      impactPoints: 5,
+      titleZh: '缺少可验证事实数据或 E-E-A-T 时效/署名信号',
+      titleEn: 'Low factual density or missing E-E-A-T freshness/author signals',
+      detailZh: `当前事实数据点 ${htmlSignals.factDataCount} 个，时间信号=${htmlSignals.hasFreshnessSignal ? '有' : '无'}，实体署名=${htmlSignals.hasAuthorSignal ? '有' : '无'}。补充可核验的具体参数、数据与日期能改善页面信息完整度；不据此推算引用增长。`,
+      detailEn: `Found ${htmlSignals.factDataCount} factual metrics, freshness=${htmlSignals.hasFreshnessSignal}, author=${htmlSignals.hasAuthorSignal}.`,
+      fixActionZh: '在正文补充可核验指标、对比表与 dateModified/Organization 署名',
+      fixActionEn: 'Add verifiable specs, data tables, and freshness/author metadata',
+      fixTab: 'assets',
+    });
+  }
+
+  // 2e. Check optional /llms.txt navigation without adding points to the technical score.
   if (hasLlmsTxt) {
-    aiCorpusScore += 45;
-    if (hasLlmsStructure) {
-      aiCorpusScore += 25;
+    if (llmsSpec.isSpecCompliant && llmsSpec.hasSummaryQuote) {
       issues.push({
         id: 'geo_llms_ok',
         category: 'geo',
         dimension: 'aiCorpus',
         severity: 'passed',
         impactPoints: 0,
-        titleZh: '已部署规范 /llms.txt AI 语料索引',
-        titleEn: 'Standard /llms.txt AI corpus detected',
-        detailZh: '符合 llmstxt.org 规范，包含标题摘要与核心页面索引，便于 ChatGPT / Perplexity / DeepSeek 精准引用。',
-        detailEn: 'Matches llmstxt.org format with title, summary, and curated URLs.',
-        fixActionZh: '定期随核心页面更新同步托管版本',
-        fixActionEn: 'Keep hosted /llms.txt updated with key pages',
+        titleZh: `已检测到 /llms.txt 导航文件（解析出 ${llmsSpec.llmsLinkCount} 条链接）`,
+        titleEn: `Detected /llms.txt navigation (${llmsSpec.llmsLinkCount} links parsed)`,
+        detailZh: `检测到 # 标题、> 摘要和网址标记${llmsSpec.hasOptionalSection ? '，以及 ## Optional 章节' : ''}。这项结构检查无法确认平台是否使用该文件。`,
+        detailEn: `Found a # heading, a > summary and a URL prefix${llmsSpec.hasOptionalSection ? ', plus an ## Optional section' : ''}. This structure check cannot confirm platform use.`,
+        fixActionZh: '定期随核心页面更新同步维护',
+        fixActionEn: 'Keep /llms.txt synchronized with core pages',
+      });
+    } else if (llmsSpec.isSpecCompliant) {
+      issues.push({
+        id: 'geo_llms_structure',
+        category: 'geo',
+        dimension: 'aiCorpus',
+        severity: 'warning',
+        impactPoints: 0,
+        titleZh: '/llms.txt 中未检测到以 > 开头的摘要',
+        titleEn: 'No > summary detected in /llms.txt',
+        detailZh: '可用一行摘要介绍站点，按需把辅助链接列在 ## Optional 下。',
+        detailEn: 'Consider a one-line site summary. You can group secondary links under ## Optional.',
+        fixActionZh: '在资产工坊补充站点摘要',
+        fixActionEn: 'Add a site summary in Asset Studio',
+        fixTab: 'assets',
+        fixAssetKey: 'llms',
       });
     } else {
       issues.push({
@@ -643,13 +1056,13 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
         category: 'geo',
         dimension: 'aiCorpus',
         severity: 'warning',
-        impactPoints: 6,
-        titleZh: '/llms.txt 缺少标准 Markdown 标题与链接目录',
-        titleEn: '/llms.txt lacks structured Markdown links',
-        detailZh: '建议包含 # 站点名称、> 核心定义 与 ## 核心文档链接列表。',
-        detailEn: 'Include # Title, > Summary quote, and ## curated page URLs.',
-        fixActionZh: '在资产工坊一键生成标准 /llms.txt',
-        fixActionEn: 'Generate standard /llms.txt in Asset Studio',
+        impactPoints: 0,
+        titleZh: '/llms.txt 中未检测到 # 标题或网址',
+        titleEn: 'Could not detect both a # heading and a URL in /llms.txt',
+        detailZh: '建议包含 # 站点名称、> 核心定义 与 - [Title](URL): Brief description 列表。',
+        detailEn: 'Include # Title, > Summary quote, and - [Title](URL): Brief description entries.',
+        fixActionZh: '在资产工坊生成 /llms.txt 导航文件',
+        fixActionEn: 'Generate /llms.txt navigation in Asset Studio',
         fixTab: 'assets',
         fixAssetKey: 'llms',
       });
@@ -659,79 +1072,58 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       id: 'geo_llms_missing',
       category: 'geo',
       dimension: 'aiCorpus',
-      severity: 'critical',
-      impactPoints: 16,
-      titleZh: '缺失 /llms.txt AI 语义索引文件',
-      titleEn: 'Missing /llms.txt AI corpus file',
-      detailZh: '部署 /llms.txt 是当前提升 ChatGPT、Perplexity、DeepSeek、Kimi 引用准确度最直接的 GEO 动作。',
-      detailEn: 'Publishing /llms.txt is the highest-leverage GEO action for AI citation accuracy.',
-      fixActionZh: '一键生成并边缘托管 /llms.txt',
-      fixActionEn: 'Generate & edge-host /llms.txt',
+      severity: 'warning',
+      impactPoints: 0,
+      titleZh: '本次未检测到可用的 /llms.txt（可选）',
+      titleEn: 'No usable /llms.txt detected in this check (optional)',
+      detailZh: '支持 /llms.txt 的工具可从中读取站点摘要和页面链接。此项不计分，也不能据此判断平台是否引用网站。',
+      detailEn: 'Tools that support /llms.txt can read a site summary and page links. This check carries no points and does not predict citations.',
+      fixActionZh: '按需生成 /llms.txt 导航文件',
+      fixActionEn: 'Generate /llms.txt navigation if needed',
       fixTab: 'assets',
       fixAssetKey: 'llms',
-    });
-  }
-
-  if (htmlSignals.wordCount >= 180) {
-    aiCorpusScore += 18;
-  } else {
-    issues.push({
-      id: 'geo_content_density',
-      category: 'geo',
-      dimension: 'aiCorpus',
-      severity: 'warning',
-      impactPoints: 5,
-      titleZh: '页面可抽取核心文本密度偏低',
-      titleEn: 'Low extractable factual text density',
-      detailZh: `当前有效词数约 ${htmlSignals.wordCount}，建议补充清晰的“产品是什么 / 适用场景 / 核心数据”事实段落。`,
-      detailEn: `Detected ~${htmlSignals.wordCount} words. Add clear factual summary sections.`,
-      fixActionZh: '通过 /llms-full.txt 补充完整事实语料',
-      fixActionEn: 'Supplement factual corpus via /llms-full.txt',
-      fixTab: 'assets',
-      fixAssetKey: 'llms',
-    });
-  }
-
-  if (htmlSignals.hasFaqPattern) {
-    aiCorpusScore += 12;
-  } else {
-    issues.push({
-      id: 'geo_faq_pattern',
-      category: 'geo',
-      dimension: 'aiCorpus',
-      severity: 'warning',
-      impactPoints: 4,
-      titleZh: '缺少问答式 (FAQ) 语义段落',
-      titleEn: 'Missing Q&A / FAQ answer blocks',
-      detailZh: '生成式 AI 引擎优先抽取“问题 -> 直接结论”格式，建议添加核心 FAQ。',
-      detailEn: 'Generative engines favor direct Question -> Answer blocks.',
-      fixActionZh: '生成 FAQPage JSON-LD 与问答语料',
-      fixActionEn: 'Generate FAQPage JSON-LD & Q&A corpus',
-      fixTab: 'assets',
-      fixAssetKey: 'schema',
     });
   }
 
   // 3. Entity & Schema JSON-LD (0..100 normalized, registry weight = 20)
+  // Honest scoring: strictly based on real JSON-LD detected in fetched HTML (no fake hasHostedAssets bonus).
   let schemaScore = 0;
-  const effectiveSchemaCount = htmlSignals.schemaTypes.length + (input.hasHostedAssets ? 2 : 0);
-  if (effectiveSchemaCount >= 2) {
-    schemaScore = 95;
-    issues.push({
-      id: 'geo_schema_ok',
-      category: 'geo',
-      dimension: 'entitySchema',
-      severity: 'passed',
-      impactPoints: 0,
-      titleZh: `已识别结构化实体 (${htmlSignals.schemaTypes.slice(0, 3).join(', ') || 'Edge Hosted JSON-LD'})`,
-      titleEn: `Structured Schema detected (${htmlSignals.schemaTypes.slice(0, 3).join(', ') || 'Edge Hosted'})`,
-      detailZh: '搜索引擎与大模型知识图谱可直接解析品牌实体、站点结构与问答数据。',
-      detailEn: 'Knowledge graphs and AI engines can parse site & organization entities directly.',
-      fixActionZh: '保持实体属性与站点更新一致',
-      fixActionEn: 'Keep Schema entity metadata synchronized',
-    });
-  } else if (effectiveSchemaCount === 1) {
-    schemaScore = 62;
+  const realSchemaCount = htmlSignals.schemaTypes.length;
+  if (realSchemaCount >= 2) {
+    schemaScore = Math.min(100, Math.round(78 + htmlSignals.schemaCompleteness * 0.22));
+    if (htmlSignals.schemaMissingFields.length > 0) {
+      issues.push({
+        id: 'geo_schema_incomplete',
+        category: 'geo',
+        dimension: 'entitySchema',
+        severity: 'warning',
+        impactPoints: 4,
+        titleZh: `未检测到部分建议的 Schema.org 属性 (${htmlSignals.schemaMissingFields.slice(0, 3).join(', ')})`,
+        titleEn: `Schema.org entities missing recommended properties (${htmlSignals.schemaMissingFields.slice(0, 3).join(', ')})`,
+        detailZh: `已识别 ${htmlSignals.schemaTypes.slice(0, 4).join(', ')}。请根据页面实际内容核对建议字段，展示方式由平台决定。`,
+        detailEn: `Detected ${htmlSignals.schemaTypes.slice(0, 4).join(', ')}. Check the suggested fields against the page. Platforms decide how to display it.`,
+        fixActionZh: '在资产工坊补充适用的 JSON-LD 属性',
+        fixActionEn: 'Add relevant JSON-LD properties in Asset Studio',
+        fixTab: 'assets',
+        fixAssetKey: 'schema',
+      });
+    } else {
+      issues.push({
+        id: 'geo_schema_ok',
+        category: 'geo',
+        dimension: 'entitySchema',
+        severity: 'passed',
+        impactPoints: 0,
+        titleZh: `已识别结构化实体 (${htmlSignals.schemaTypes.slice(0, 3).join(', ')})`,
+        titleEn: `Detected Schema.org entities (${htmlSignals.schemaTypes.slice(0, 3).join(', ')})`,
+        detailZh: '本次检查未发现建议字段缺失，未验证平台是否采用这些数据。',
+        detailEn: 'This check found no missing recommended fields. It did not verify whether platforms use the data.',
+        fixActionZh: '保持实体属性与站点更新一致',
+        fixActionEn: 'Keep Schema entity metadata synchronized',
+      });
+    }
+  } else if (realSchemaCount === 1) {
+    schemaScore = Math.min(72, Math.round(48 + htmlSignals.schemaCompleteness * 0.16));
     issues.push({
       id: 'geo_schema_partial',
       category: 'geo',
@@ -740,8 +1132,8 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       impactPoints: 8,
       titleZh: 'Schema.org JSON-LD 实体类型较单一',
       titleEn: 'Limited Schema.org JSON-LD entity types',
-      detailZh: `目前仅识别到 ${htmlSignals.schemaTypes[0]}，建议补充 Organization + FAQPage 提升品牌权威度。`,
-      detailEn: `Only ${htmlSignals.schemaTypes[0]} found. Add Organization & FAQPage entities.`,
+      detailZh: `目前仅识别到 ${htmlSignals.schemaTypes[0]}。可根据页面实际内容补充对应实体与属性；结构化数据本身不保证展示或引用。`,
+      detailEn: `Only ${htmlSignals.schemaTypes[0]} found. Add entities that accurately describe the page; structured data does not guarantee display or citations.`,
       fixActionZh: '在资产工坊扩展多实体 JSON-LD',
       fixActionEn: 'Expand multi-entity JSON-LD in Asset Studio',
       fixTab: 'assets',
@@ -753,12 +1145,12 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       id: 'geo_schema_missing',
       category: 'geo',
       dimension: 'entitySchema',
-      severity: 'critical',
+      severity: 'warning',
       impactPoints: 14,
       titleZh: '未检测到 Schema.org JSON-LD 结构化数据',
       titleEn: 'Missing Schema.org JSON-LD markup',
-      detailZh: '缺少实体声明会显著降低 Google AI Overviews、百度富媒体与大模型品牌识别率。',
-      detailEn: 'Missing JSON-LD hurts Google AI Overviews, Baidu rich results & LLM entity accuracy.',
+      detailZh: '未检测到 JSON-LD 实体声明。可补充准确的站点与组织信息；本项只是技术完整度检查，不表示任何平台的展示或引用门槛。',
+      detailEn: 'No JSON-LD was detected. Accurate structured data can provide supporting context, but is not a general crawling, ranking, or citation requirement.',
       fixActionZh: '一键生成 WebSite + Organization + FAQPage JSON-LD',
       fixActionEn: 'Generate WebSite + Organization + FAQPage JSON-LD',
       fixTab: 'assets',
@@ -767,54 +1159,69 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
   }
 
   // 4. AI Crawler Governance (0..100 normalized, registry weight = 15)
+  // Engine readiness estimates crawler access and extractable page content.
+  // Schema and discovery protocols remain separate supporting signals in the score.
+  const citabilityReady = !htmlSignals.isJsShell && htmlSignals.citabilityScore >= 45;
+  // A short page with strong factual/answer signals can still be technically
+  // extractable; word count alone must not turn a concise page into a shell.
+  const contentReady = !htmlSignals.isJsShell && (htmlSignals.wordCount >= 80 || citabilityReady);
+
+  const target = new URL(input.targetUrl);
+  const targetPath = target.pathname + target.search;
   const engines: GeoEngineStatus[] = GEO_ENGINE_REGISTRY.map((eng) => {
-    const primaryEval = evaluateCrawlerAccess(parsedRobots, eng.primaryBot);
-    const secondaryAllowed = eng.secondaryBots
-      ? eng.secondaryBots.some((b) => evaluateCrawlerAccess(parsedRobots, b).allowed)
-      : false;
-    const crawlerAllowed = primaryEval.allowed || secondaryAllowed;
-    const llmsReady = !eng.requiresLlmsTxt || hasLlmsTxt;
-    const schemaReady = !eng.requiresSchema || effectiveSchemaCount >= 1;
+    const crawlerAllowed = allowsEngine(parsedRobots, eng, targetPath);
+    const schemaReady = realSchemaCount >= 1;
     const pushSupported =
       eng.pushProtocol === 'indexnow'
-        ? Boolean(input.hasIndexNowKey || input.hasHostedAssets)
-        : eng.pushProtocol === 'baidu'
-          ? Boolean(hasSitemapXml)
-          : hasSitemapXml;
+        ? Boolean(input.hasIndexNowKey)
+        : eng.pushProtocol === 'sitemap'
+          ? hasSitemapXml
+          : false;
 
     let engineScore = 0;
-    if (crawlerAllowed) engineScore += 45;
-    if (llmsReady) engineScore += 25;
-    if (schemaReady) engineScore += 18;
-    if (pushSupported) engineScore += 12;
-
+    if (crawlerAllowed) engineScore += 40;
+    if (contentReady) engineScore += 25;
+    else if (!htmlSignals.isJsShell) engineScore += 10;
+    if (citabilityReady) engineScore += 15;
     let status: GeoEngineStatus['status'] = 'ready';
-    if (!crawlerAllowed) {
+    if (!isHttpReachable || htmlSignals.noindexDetected || !crawlerAllowed) {
       status = 'blocked';
-    } else if (engineScore < 80) {
+      engineScore = Math.min(engineScore, 35);
+    } else if (htmlSignals.isJsShell || engineScore < 80) {
       status = 'partial';
     }
 
-    let hintZh = '抓取与语料均已就绪，可持续监控引用变化';
-    let hintEn = 'Crawler and corpus ready; track ongoing citations';
-    if (!crawlerAllowed) {
-      hintZh = `robots.txt 阻止了 ${eng.primaryBot}，需放行检索爬虫`;
-      hintEn = `robots.txt blocks ${eng.primaryBot}; allow retrieval crawler`;
-    } else if (!llmsReady) {
-      hintZh = '建议部署 /llms.txt 提升该 AI 平台答案引用权重';
-      hintEn = 'Publish /llms.txt to boost citation readiness on this AI platform';
+    let hintZh = '抓取规则与页面内容通过技术检查；此结果不代表平台已收录或引用';
+    let hintEn = 'Crawl rules and page content passed this technical check; this does not confirm indexing or citations';
+    if (!isHttpReachable) {
+      hintZh = '目标网址未通过本次 HTTP 状态检查，请核对响应并复测';
+      hintEn = 'The target URL failed this HTTP check. Review the response and retest.';
+    } else if (htmlSignals.noindexDetected) {
+      hintZh = '检测到 noindex 或 none，可能影响适用平台的收录，请核对指令范围';
+      hintEn = 'Detected noindex or none. Check which platforms the directive applies to, as it may affect indexing.';
+    } else if (!crawlerAllowed) {
+      hintZh = `robots.txt 限制 ${eng.primaryBot} 抓取当前网址，请核对规则是否符合预期`;
+      hintEn = `robots.txt restricts ${eng.primaryBot} on this URL. Check whether the rule is intentional.`;
+    } else if (htmlSignals.isJsShell) {
+      hintZh = '正文可能依赖 JavaScript 渲染，请检查初始 HTML 是否包含关键内容';
+      hintEn = 'Content may depend on JavaScript. Check the initial HTML for key text.';
+    } else if (!contentReady) {
+      hintZh = '页面有效正文偏少，建议扩充事实定义与问答段落';
+      hintEn = 'Thin body copy; add clear factual summary & Q&A sections';
     } else if (!schemaReady) {
-      hintZh = '建议补充 Schema.org JSON-LD 增强品牌实体识别';
-      hintEn = 'Add Schema.org JSON-LD for stronger entity recognition';
-    } else if (!pushSupported) {
-      hintZh =
-        eng.pushProtocol === 'indexnow'
-          ? '配置 IndexNow 密钥并主动推送可加速秒级收录'
-          : '补充 sitemap.xml 并配合主动推送可加速收录';
-      hintEn =
-        eng.pushProtocol === 'indexnow'
-          ? 'Enable IndexNow push for rapid indexing'
-          : 'Add sitemap.xml & active submission to speed up indexing';
+      hintZh = '未检测到 Schema.org JSON-LD；这是辅助结构化信号，不是平台收录或引用门槛';
+      hintEn = 'No Schema.org JSON-LD detected; this is a supporting signal, not an indexing or citation requirement';
+    } else if (eng.pushProtocol !== 'none' && !pushSupported) {
+      hintZh = eng.pushProtocol === 'indexnow'
+        ? '尚未验证 IndexNow 密钥；提交更新通知不保证抓取或收录'
+        : eng.pushProtocol === 'sitemap'
+          ? '尚未检测到 XML Sitemap；站点地图用于页面发现，不保证抓取或收录'
+          : '百度站长提交状态不在此体检范围内';
+      hintEn = eng.pushProtocol === 'indexnow'
+        ? 'IndexNow key not verified; update notifications do not guarantee crawling or indexing'
+        : eng.pushProtocol === 'sitemap'
+          ? 'XML Sitemap not detected; a sitemap aids discovery but does not guarantee crawling or indexing'
+          : 'Baidu Webmaster submission status is outside this audit';
     }
 
     return {
@@ -825,7 +1232,7 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       crawlerBot: eng.primaryBot,
       status,
       crawlerAllowed,
-      llmsReady,
+      optionalLlmsTxtAvailable: hasLlmsTxt,
       schemaReady,
       pushSupported,
       score: engineScore,
@@ -845,10 +1252,10 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'crawlerAccess',
       severity: 'warning',
       impactPoints: 7,
-      titleZh: '缺失针对 AI 爬虫细粒度治理的 robots.txt',
-      titleEn: 'Missing AI-aware robots.txt policy',
-      detailZh: '显式放行 OAI-SearchBot、PerplexityBot、Baiduspider 与 Bytespider，同时按需管控训练爬虫。',
-      detailEn: 'Explicitly allow retrieval bots while optionally governing training bots.',
+      titleZh: '本次未检测到可用的 robots.txt',
+      titleEn: 'No usable robots.txt detected in this check',
+      detailZh: '请检查文件是否可访问、内容是否完整，按需分别设置检索和训练爬虫规则。',
+      detailEn: 'Check file access and contents. You can set separate rules for retrieval and training crawlers.',
       fixActionZh: '生成国内外 AI 爬虫精细化 robots.txt',
       fixActionEn: 'Generate AI-aware robots.txt in Asset Studio',
       fixTab: 'assets',
@@ -863,12 +1270,12 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'crawlerAccess',
       severity: 'critical',
       impactPoints: 12,
-      titleZh: `robots.txt 阻止了 ${blockedEngines.length} 个主流检索爬虫`,
-      titleEn: `robots.txt blocks ${blockedEngines.length} retrieval crawler(s)`,
-      detailZh: `受限引擎：${blockedEngines.map((b) => b.nameZh).join('、')}。放行检索爬虫是获得流量的先决条件。`,
+      titleZh: `当前网址有 ${blockedEngines.length} 项平台检查发现 robots.txt 抓取限制`,
+      titleEn: `Platform checks with robots.txt restrictions on this URL: ${blockedEngines.length}`,
+      detailZh: `受限引擎：${blockedEngines.map((b) => b.nameZh).join('、')}。若希望这些检索爬虫抓取页面，可检查并调整对应 robots.txt 规则。`,
       detailEn: `Blocked: ${blockedEngines.map((b) => b.nameEn).join(', ')}.`,
-      fixActionZh: '一键修复 robots.txt 放行检索爬虫',
-      fixActionEn: 'Fix robots.txt to allow retrieval crawlers',
+      fixActionZh: '按需调整 robots.txt 中的检索爬虫规则',
+      fixActionEn: 'Adjust retrieval rules in robots.txt if needed',
       fixTab: 'assets',
       fixAssetKey: 'robots',
     });
@@ -879,10 +1286,10 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'crawlerAccess',
       severity: 'passed',
       impactPoints: 0,
-      titleZh: '国内外 10 大检索爬虫已全面放行',
-      titleEn: 'All 10 global & domestic retrieval crawlers allowed',
-      detailZh: 'robots.txt 配置健康，国内外搜索与 AI 检索爬虫均可正常抓取。',
-      detailEn: 'robots.txt allows global & domestic retrieval engines cleanly.',
+      titleZh: '当前页面未发现检索爬虫限制',
+      titleEn: 'No crawler restrictions detected for the target page',
+      detailZh: '仅依据目标 URL 的 robots.txt 规则判断，其他路径可能采用不同规则。',
+      detailEn: 'This robots.txt check applies to the target URL. Other paths may have different rules.',
       fixActionZh: '按需在资产工坊微调训练爬虫开关',
       fixActionEn: 'Fine-tune training crawler toggles anytime',
     });
@@ -898,26 +1305,26 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'indexPush',
       severity: 'passed',
       impactPoints: 0,
-      titleZh: '已检测到有效 XML Sitemap 站点地图',
-      titleEn: 'Valid XML Sitemap detected',
-      detailZh: '支持 Google、Bing、百度与搜狗高效发现全部重点页面。',
-      detailEn: 'Enables fast page discovery across Google, Bing, Baidu & Sogou.',
-      fixActionZh: '发新页面后结合双通道主动推送',
-      fixActionEn: 'Combine with dual-channel push on new pages',
+      titleZh: '站点地图通过结构检查',
+      titleEn: 'Sitemap structure checked',
+      detailZh: '已检查根节点、条目和同主机网址。未抓取子地图，不能据此确认页面已被抓取或收录。',
+      detailEn: 'Checked the root, entries and same-host URLs. Child maps were not fetched. Crawling and indexing are unconfirmed.',
+      fixActionZh: '维护准确且可访问的站点地图',
+      fixActionEn: 'Keep the sitemap accurate and accessible',
     });
   } else {
     issues.push({
       id: 'seo_sitemap_missing',
       category: 'seo',
       dimension: 'indexPush',
-      severity: 'critical',
+      severity: 'warning',
       impactPoints: 10,
-      titleZh: '缺失 /sitemap.xml 站点地图',
-      titleEn: 'Missing /sitemap.xml',
-      detailZh: '没有 sitemap.xml 会显著拖慢新站与子域名被国内外搜索引擎发现的速度。',
-      detailEn: 'Missing sitemap.xml slows down discovery by search engines.',
-      fixActionZh: '一键生成并托管 /sitemap.xml',
-      fixActionEn: 'Generate & host /sitemap.xml',
+      titleZh: '本次未确认 /sitemap.xml 结构完整',
+      titleEn: 'Could not verify a complete sitemap at /sitemap.xml',
+      detailZh: '站点地图可帮助平台发现网址。本次检查不能确定平台是否已通过其他途径发现或收录页面。',
+      detailEn: 'Sitemaps can help platforms discover URLs. This check cannot tell whether they found or indexed the pages through other channels.',
+      fixActionZh: '检查站点地图的路径和内容，按需生成 /sitemap.xml',
+      fixActionEn: 'Check the sitemap path and contents, or generate /sitemap.xml if needed',
       fixTab: 'assets',
       fixAssetKey: 'sitemap',
     });
@@ -926,7 +1333,7 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
   if (parsedRobots.sitemaps.length > 0) {
     indexPushScore += 20;
   }
-  if (input.hasIndexNowKey || input.hasHostedAssets) {
+  if (input.hasIndexNowKey) {
     indexPushScore += 25;
   } else {
     issues.push({
@@ -935,53 +1342,40 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
       dimension: 'indexPush',
       severity: 'warning',
       impactPoints: 6,
-      titleZh: '尚未启用 IndexNow / 百度双通道主动推送',
-      titleEn: 'IndexNow / Baidu active push not configured',
-      detailZh: '启用免费 IndexNow 协议与百度主动推送可将收录等待周期从数天缩短至小时级。',
-      detailEn: 'Enabling free IndexNow & Baidu push accelerates indexing from days to hours.',
-      fixActionZh: '前往推送中心生成 IndexNow 密钥并一键推送',
-      fixActionEn: 'Open Push Hub to configure IndexNow & submit URLs',
+      titleZh: '尚未验证 IndexNow 密钥',
+      titleEn: 'IndexNow key not verified',
+      detailZh: '可通过 IndexNow 提交页面更新通知；是否抓取、收录及所需时间由接收平台决定。',
+      detailEn: 'IndexNow can submit page update notifications; recipient platforms control crawling, indexing, and timing.',
+      fixActionZh: '前往推送中心配置 IndexNow 密钥',
+      fixActionEn: 'Open Push Hub to configure an IndexNow key',
       fixTab: 'push',
     });
   }
 
   const dimensionScores: Record<GeoDimensionKey, number> = {
     technicalSeo: Math.min(100, Math.max(0, Math.round(techScore))),
-    aiCorpus: Math.min(100, Math.max(0, Math.round(aiCorpusScore))),
+    // Normalize the 70 available points so a strong site can reach 100
+    // without depending on an optional navigation file.
+    aiCorpus: Math.min(100, Math.max(0, Math.round((aiCorpusScore / 70) * 100))),
     entitySchema: Math.min(100, Math.max(0, Math.round(schemaScore))),
     crawlerAccess: Math.min(100, Math.max(0, Math.round(crawlerScore))),
     indexPush: Math.min(100, Math.max(0, Math.round(indexPushScore))),
   };
 
-  // Weighted composite scores from GEO_DIMENSION_REGISTRY
-  let overallWeighted = 0;
-  let geoWeighted = 0;
-  let geoWeightSum = 0;
-  let seoWeighted = 0;
-  let seoWeightSum = 0;
-
-  for (const dim of GEO_DIMENSION_REGISTRY) {
-    const val = dimensionScores[dim.key];
-    overallWeighted += val * (dim.weight / 100);
-    if (dim.category === 'geo') {
-      geoWeighted += val * dim.weight;
-      geoWeightSum += dim.weight;
-    } else {
-      seoWeighted += val * dim.weight;
-      seoWeightSum += dim.weight;
-    }
-  }
-
-  const overallScore = Math.min(100, Math.max(0, Math.round(overallWeighted)));
-  const geoScore = Math.min(100, Math.max(0, Math.round(geoWeightSum > 0 ? geoWeighted / geoWeightSum : overallScore)));
-  const seoScore = Math.min(100, Math.max(0, Math.round(seoWeightSum > 0 ? seoWeighted / seoWeightSum : overallScore)));
+  const { overallScore, geoScore, seoScore, gateCapsApplied } = aggregateScores(
+    dimensionScores, isHttpReachable, htmlSignals, allowedCount
+  );
 
   // Sort issues: critical first, then warning, then passed
   const sevOrder = { critical: 0, warning: 1, passed: 2 };
   issues.sort((a, b) => sevOrder[a.severity] - sevOrder[b.severity] || b.impactPoints - a.impactPoints);
 
+  const hostedDeliveryStatus: GeoHostedDeliveryStatus =
+    input.hostedDeliveryStatus || (input.hasHostedAssets ? 'live_verified' : 'not_hosted');
+
   return {
     id: input.id,
+    scoringVersion: GEO_SCORING_VERSION,
     ownerId: input.ownerId,
     domain: input.domain,
     targetUrl: input.targetUrl,
@@ -995,125 +1389,131 @@ export function evaluateGeoSeoAudit(input: EvaluateGeoSeoInput): GeoAuditSnapsho
     engines,
     issues,
     stages: input.stages,
+    hostedDeliveryStatus,
+    ...(gateCapsApplied.length > 0 ? { gateCapsApplied } : {}),
+    ...(input.deepReport ? { deepReport: input.deepReport } : {}),
     signals: {
       title: htmlSignals.title,
       description: htmlSignals.description,
       canonical: htmlSignals.canonical,
+      ...(input.fetchedUrl ? { fetchedUrl: input.fetchedUrl } : {}),
       lang: htmlSignals.lang,
       h1Count: htmlSignals.h1Count,
       h2Count: htmlSignals.h2Count,
       wordCount: htmlSignals.wordCount,
       schemaTypes: htmlSignals.schemaTypes,
       hasRobotsTxt,
+      hasSitemapDeclaration: parsedRobots.sitemaps.length > 0,
       hasLlmsTxt,
       hasSitemapXml,
       hasHostedAssets: Boolean(input.hasHostedAssets),
       hostedVersion: input.hostedVersion || 0,
       ttfbMs: input.ttfbMs,
       httpStatus: input.httpStatus,
+      isJsShell: htmlSignals.isJsShell,
+      noindexDetected: htmlSignals.noindexDetected,
+      canonicalMismatch: htmlSignals.canonicalMismatch,
+      citabilityScore: htmlSignals.citabilityScore,
+      factDataCount: htmlSignals.factDataCount,
+      hasFreshnessSignal: htmlSignals.hasFreshnessSignal,
+      hasAuthorSignal: htmlSignals.hasAuthorSignal,
+      llmsLinkCount: llmsSpec.llmsLinkCount,
+      hasOptionalSection: llmsSpec.hasOptionalSection,
     },
     creditsSpent: input.creditsSpent,
     createdAt: input.createdAt || new Date().toISOString(),
   };
 }
 
-/**
- * Interactive What-If Optimization Lift Simulator:
- * Computes projected score, 5-dimension uplift, engine ready jump & model-estimated citation/indexing gains.
- */
+// Only these findings have a measurable change in the generated artifacts.
+// An editor destination (fixAssetKey) is not evidence that an issue is fixed.
+export function forecastAsset(audit: GeoAuditSnapshot, issue: GeoAuditIssue): GeoAssetKey | undefined {
+  if (audit.scoringVersion !== GEO_SCORING_VERSION || issue.severity === 'passed') return;
+  switch (issue.id) {
+    case 'geo_robots_missing':
+    case 'geo_crawler_blocked': return 'robots';
+    // Edge injection skips existing JSON-LD. Adding fields to it needs a manual edit.
+    case 'geo_schema_missing': return audit.signals.httpStatus === 200 && !audit.signals.schemaTypes.length ? 'schema' : undefined;
+    case 'seo_sitemap_missing': return 'sitemap';
+  }
+}
+
 export function simulateRankingLift(
   audit: GeoAuditSnapshot,
-  selectedIssueIds?: string[]
+  selectedIssueIds?: string[],
+  crawlerPolicy?: Record<string, boolean>
 ): GeoLiftSimulation {
-  const actionable = audit.issues.filter((i) => i.severity !== 'passed' && i.impactPoints > 0);
-  const chosenSet = new Set(
-    selectedIssueIds && selectedIssueIds.length > 0
-      ? selectedIssueIds
-      : actionable.map((i) => i.id)
-  );
-  const selected = actionable.filter((i) => chosenSet.has(i.id));
+  const keys: GeoAssetKey[] = [];
+  for (const issue of audit.issues) {
+    if (selectedIssueIds && !selectedIssueIds.includes(issue.id)) continue;
+    const key = forecastAsset(audit, issue);
+    if (key) keys.push(key);
+  }
+  const sim = forecastAssets(audit, keys, crawlerPolicy);
+  if (selectedIssueIds) sim.selectedIssueIds = sim.selectedIssueIds.filter(id => selectedIssueIds.includes(id));
+  return sim;
+}
 
-  const dimensionBefore = { ...audit.dimensionScores };
+export function forecastAssets(
+  audit: GeoAuditSnapshot,
+  keys: readonly GeoAssetKey[],
+  crawlerPolicy?: Record<string, boolean>
+): GeoLiftSimulation {
   const dimensionAfter = { ...audit.dimensionScores };
-
-  for (const issue of selected) {
-    const dimMeta = GEO_DIMENSION_REGISTRY.find((d) => d.key === issue.dimension);
-    const weight = dimMeta?.weight || 20;
-    // Translate overall impactPoints into dimension points cleanly
-    const dimBoost = Math.round((issue.impactPoints / weight) * 100);
-    dimensionAfter[issue.dimension] = Math.min(100, dimensionAfter[issue.dimension] + dimBoost);
-  }
-
-  let projOverall = 0;
-  let projGeo = 0;
-  let geoW = 0;
-  let projSeo = 0;
-  let seoW = 0;
-
-  for (const dim of GEO_DIMENSION_REGISTRY) {
-    const v = dimensionAfter[dim.key];
-    projOverall += v * (dim.weight / 100);
-    if (dim.category === 'geo') {
-      projGeo += v * dim.weight;
-      geoW += dim.weight;
-    } else {
-      projSeo += v * dim.weight;
-      seoW += dim.weight;
-    }
-  }
-
-  const projectedScore = Math.min(99, Math.max(audit.overallScore, Math.round(projOverall)));
-  const projectedGeoScore = Math.min(99, Math.max(audit.geoScore, Math.round(geoW ? projGeo / geoW : projectedScore)));
-  const projectedSeoScore = Math.min(99, Math.max(audit.seoScore, Math.round(seoW ? projSeo / seoW : projectedScore)));
-  const scoreGain = projectedScore - audit.overallScore;
-
-  const currentReadyEngines = audit.engines.filter((e) => e.status === 'ready').length;
-  const fixesLlms = selected.some((i) => i.id === 'geo_llms_missing' || i.id === 'geo_llms_structure');
-  const fixesSchema = selected.some((i) => i.id === 'geo_schema_missing' || i.id === 'geo_schema_partial');
-  const fixesCrawler = selected.some((i) => i.id === 'geo_crawler_blocked' || i.id === 'geo_robots_missing');
-  const fixesPush = selected.some((i) => i.id === 'seo_sitemap_missing' || i.id === 'seo_push_ready');
-
-  const projectedReadyEngines = audit.engines.filter((e) => {
-    const crawlerOk = e.crawlerAllowed || fixesCrawler;
-    const llmsOk = e.llmsReady || fixesLlms;
-    const schemaOk = e.schemaReady || fixesSchema;
-    const pushOk = e.pushSupported || fixesPush;
-    const est = (crawlerOk ? 45 : 0) + (llmsOk ? 25 : 0) + (schemaOk ? 18 : 0) + (pushOk ? 12 : 0);
-    return crawlerOk && est >= 80;
-  }).length;
-
-  // Transparent rule-based model estimate (explicitly labeled in UI as model estimate)
-  const geoGain = Math.max(0, projectedGeoScore - audit.geoScore);
-  const seoGain = Math.max(0, projectedSeoScore - audit.seoScore);
-  const estimatedCitationLiftPct = Math.min(185, Math.round(geoGain * 1.65 + (fixesLlms ? 24 : 0)));
-  const estimatedIndexingSpeedupPct = Math.min(85, Math.round(seoGain * 0.9 + (fixesPush ? 28 : 0)));
-
-  return {
+  const currentReadyEngines = audit.engines.filter(e => e.status === 'ready').length;
+  const sim: GeoLiftSimulation = {
     currentScore: audit.overallScore,
-    projectedScore,
-    scoreGain,
+    projectedScore: audit.overallScore,
+    scoreGain: 0,
     currentGeoScore: audit.geoScore,
-    projectedGeoScore,
+    projectedGeoScore: audit.geoScore,
     currentSeoScore: audit.seoScore,
-    projectedSeoScore,
+    projectedSeoScore: audit.seoScore,
     currentReadyEngines,
-    projectedReadyEngines: Math.max(currentReadyEngines, projectedReadyEngines),
+    projectedReadyEngines: currentReadyEngines,
     totalEngines: audit.engines.length,
-    estimatedCitationLiftPct,
-    estimatedIndexingSpeedupPct,
-    selectedIssueIds: selected.map((s) => s.id),
-    dimensionBefore,
+    selectedIssueIds: [],
+    dimensionBefore: { ...audit.dimensionScores },
     dimensionAfter,
   };
+  if (audit.scoringVersion !== GEO_SCORING_VERSION || !keys.length) return sim;
+  const { signals } = audit;
+  for (const issue of audit.issues) {
+    const key = forecastAsset(audit, issue);
+    if (key && keys.includes(key)) sim.selectedIssueIds.push(issue.id);
+  }
+  // No invented HTML, body, IndexNow or visibility changes. For existing JSON-LD
+  // we cannot assume missing fields are repaired by adding a separate graph.
+  if (sim.selectedIssueIds.includes('geo_schema_missing')) dimensionAfter.entitySchema = 100;
+  if (keys.includes('sitemap') && !signals.hasSitemapXml) dimensionAfter.indexPush += 55;
+  const reachable = signals.httpStatus >= 200 && signals.httpStatus < 400;
+  let allowed = audit.engines.filter(e => e.crawlerAllowed).length;
+  if (keys.includes('robots')) {
+    const robots = parseRobotsTxt(generateRobotsTxt(audit.domain, buildDefaultCrawlerPolicy(crawlerPolicy)));
+    const target = new URL(audit.targetUrl);
+    allowed = GEO_ENGINE_REGISTRY.filter(eng => allowsEngine(robots, eng, target.pathname + target.search)).length;
+    dimensionAfter.crawlerAccess = Math.round(75 * allowed / GEO_ENGINE_REGISTRY.length) + 25;
+    if (signals.hasSitemapDeclaration === false) dimensionAfter.indexPush += 20;
+    sim.projectedReadyEngines = reachable && !signals.noindexDetected && !signals.isJsShell &&
+      (signals.citabilityScore ?? 0) >= 45 ? allowed : 0;
+  }
+  const projected = aggregateScores(dimensionAfter, reachable, signals, allowed);
+  sim.projectedScore = projected.overallScore;
+  sim.projectedGeoScore = projected.geoScore;
+  sim.projectedSeoScore = projected.seoScore;
+  sim.scoreGain = projected.overallScore - audit.overallScore;
+  return sim;
 }
 
 /**
- * Compares earliest baseline audit vs latest verified audit for tangible lift proof.
+ * Compare technical scores and readiness with the baseline. Improvements include blocked to partial.
  */
 export function compareBaselineVsLatest(
   baseline: GeoAuditSnapshot,
   latest: GeoAuditSnapshot
 ): GeoDomainComparison {
+  // A new rubric starts its own baseline, even for callers passing an older snapshot directly.
+  if (!sameScoringVersion(baseline, latest)) baseline = latest;
   const dimensionDeltas = {} as GeoDomainComparison['dimensionDeltas'];
   for (const dim of GEO_DIMENSION_REGISTRY) {
     const before = baseline.dimensionScores[dim.key] ?? 0;

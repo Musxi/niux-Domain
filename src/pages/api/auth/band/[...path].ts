@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { getBandAuthSettings } from '../../../../lib/server/bandConfig';
+import { appendRewrittenUpstreamCookies } from '../../../../lib/server/bandProxy';
 import { assertCsrf, errorJson } from '../../../../lib/server/http';
 import { isHttpsRequest } from '../../../../lib/server/security';
 
@@ -9,10 +10,17 @@ const ALLOWED_BAND_PROXY_EXACT = new Set([
   '/platform/login-methods',
   '/sign-out',
   '/get-session',
+  '/oauth2/authorize',
   '/oauth2/continue',
   '/send-verification-email',
   '/request-password-reset',
   '/reset-password',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/link-social',
+  '/platform/sso/discover',
 ]);
 
 const ALLOWED_BAND_PROXY_PREFIXES = [
@@ -22,6 +30,8 @@ const ALLOWED_BAND_PROXY_PREFIXES = [
   '/two-factor/',
   '/email-otp/',
   '/passkey/',
+  '/api-key/',
+  '/phone-number/',
 ] as const;
 
 function isAllowedBandProxyPath(rawSubPath: string): boolean {
@@ -41,35 +51,6 @@ const FORWARDED_REQUEST_HEADERS = [
   'x-turnstile-token',
   'x-step-up-code',
 ] as const;
-
-function rewriteUpstreamSetCookie(rawCookie: string, isHttps: boolean): string {
-  const parts = rawCookie
-    .split(';')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return rawCookie;
-
-  const [nameValue, ...attrs] = parts;
-  const nextAttrs: string[] = [];
-  for (const attr of attrs) {
-    const lower = attr.toLowerCase();
-    if (lower.startsWith('domain=')) continue;
-    if (lower.startsWith('path=')) continue;
-    if (lower === 'secure' && !isHttps) continue;
-    nextAttrs.push(attr);
-  }
-  nextAttrs.push('Path=/');
-  if (isHttps && !nextAttrs.some((a) => a.toLowerCase() === 'secure')) {
-    nextAttrs.push('Secure');
-  }
-  if (!nextAttrs.some((a) => a.toLowerCase().startsWith('samesite='))) {
-    nextAttrs.push('SameSite=Lax');
-  }
-  if (!nextAttrs.some((a) => a.toLowerCase() === 'httponly')) {
-    nextAttrs.push('HttpOnly');
-  }
-  return [nameValue, ...nextAttrs].join('; ');
-}
 
 /**
  * Same-origin reverse proxy for Band Auth Custom Headless UI (`/api/auth/band/*`).
@@ -150,18 +131,7 @@ const handleBandAuthProxy: APIRoute = async (ctx) => {
   responseHeaders.set('cache-control', 'no-store');
 
   const isHttps = isHttpsRequest(request);
-  const getSetCookie = (upstreamRes.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
-  if (typeof getSetCookie === 'function') {
-    const cookies: string[] = getSetCookie.call(upstreamRes.headers);
-    for (const c of cookies) {
-      responseHeaders.append('Set-Cookie', rewriteUpstreamSetCookie(c, isHttps));
-    }
-  } else {
-    const single = upstreamRes.headers.get('set-cookie');
-    if (single) {
-      responseHeaders.append('Set-Cookie', rewriteUpstreamSetCookie(single, isHttps));
-    }
-  }
+  appendRewrittenUpstreamCookies(upstreamRes.headers, responseHeaders, isHttps);
 
   // Convert upstream 3xx redirect into JSON { redirect: true, url } when requested by XHR/fetch client
   // so browser fetch() does not silently follow cross-origin redirects or swallow Set-Cookie headers.

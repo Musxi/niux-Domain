@@ -1,0 +1,26 @@
+---
+import TerminalLayout from '../../layouts/TerminalLayout.astro';
+import NewsTerminalView from '../../components/terminal/NewsTerminalView.astro';
+import { ServerStore } from '../../lib/server/store';
+import { getOssHomeData } from '../../lib/server/ossStore';
+
+const lang = 'en';
+const [config, oss] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
+]);
+const sourceNote = `News ${oss.newsSource === 'd1' ? 'feed snapshot' : 'seed snapshot'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+---
+
+<TerminalLayout
+  title="Open Source News"
+  description="Follow open-source projects worth self-hosting, release changes, maintenance signals and our assessment."
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  activeNav="news"
+  sourceNote={sourceNote}
+  ogType="article"
+>
+  <NewsTerminalView data={oss} lang={lang} />
+</TerminalLayout>

@@ -28,8 +28,8 @@ export const POST: APIRoute = async (ctx) => {
     return json(
       {
         error: isGlobalBudget
-          ? '今日举报通道已达平台处理上限，请稍后再试或发送邮件至 abuse@niux.com。'
-          : '提交过于频繁，请稍后再试或发送邮件至 abuse@niux.com。',
+          ? '今日举报通道已达平台处理上限，请稍后重试，或通过举报页面的安全联络入口反馈。'
+          : '提交过于频繁，请稍后再试，或通过举报页面的安全联络入口反馈。',
         reason: rl.reason,
       },
       isGlobalBudget ? 503 : 429,

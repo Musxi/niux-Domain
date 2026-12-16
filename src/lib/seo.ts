@@ -39,7 +39,7 @@ export function buildCanonicalAndAlternates(origin: string, pathname: string) {
 
 export function buildHomeJsonLd(origin: string, config: SystemConfig, lang: Language, faqs: GuideFaq[]) {
   const cleanOrigin = origin.replace(/\/+$/, '');
-  const siteName = config.branding.siteName || 'NIUX';
+  const siteName = config.branding.siteName || 'NiuX';
   const desc =
     lang === 'zh'
       ? config.content.zh.heroSubtitle

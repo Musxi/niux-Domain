@@ -1,19 +1,17 @@
 import type { APIRoute } from 'astro';
-import { resolveEffectiveApprovalPolicy, zoneToSlug } from '../lib/defaults';
+import { zoneToSlug } from '../lib/defaults';
 import { GUIDES_DATA } from '../lib/guides';
+import { getGeoPublicIndex, suffixApproval } from '../lib/server/geoPublicIndex';
 import { ServerStore } from '../lib/server/store';
 
 export const GET: APIRoute = async ({ locals }) => {
   const origin = locals.origin.replace(/\/+$/, '');
-  const [config, zones, domains] = await Promise.all([
+  const [config, { zones, domains }] = await Promise.all([
     ServerStore.getConfig(locals.env),
-    ServerStore.getZones(locals.env),
-    ServerStore.getDomains(locals.env, { marketplaceOnly: true }),
+    getGeoPublicIndex(locals.env, 'llms'),
   ]);
 
-  const activeZones = zones.filter((z) => z.allowRegistration);
-  const availMarket = domains.filter((d) => d.status === 'available');
-  const siteName = config.branding.siteName || 'NIUX';
+  const siteName = config.branding.siteName || 'NiuX';
 
   const lines: string[] = [
     `# ${siteName} — Multi-Suffix Subdomain & Edge DNS Platform`,
@@ -28,34 +26,41 @@ export const GET: APIRoute = async ({ locals }) => {
     `- **Edge Network**: Global Anycast edge DNS with automatic TLS 1.3 and millisecond Edge 302 redirects (including self-loop & private-IP protection).`,
     `- **Languages & Currencies**: Chinese root \`/\` (¥ CNY) and English \`/en/\` ($ USD).`,
     '',
-    '## Registrable Subdomain Suffixes',
-    ...activeZones.map((z) => {
-      const slug = zoneToSlug(z.fullAddress);
-      const { effectiveMode } = resolveEffectiveApprovalPolicy(z.fullAddress, config, zones);
-      const policyLabel = effectiveMode === 'manual' ? 'Manual Review' : 'Instant Auto-Sync';
-      return `- [.${z.fullAddress}](${origin}/suffix/${slug}) ([EN](${origin}/en/suffix/${slug})): ${z.description} (Policy: ${policyLabel}, Quota: ${z.registrationQuota || 'Open'})`;
-    }),
+    '## Core Navigation',
+    `- [NiuX](${origin}/): 免费二级域名与 DNS 管理`,
+    `- [Home](${origin}/en/): Free subdomains and DNS management`,
+    `- [GEO 与 SEO 诊断](${origin}/geo-studio): 了解网站体检、AI 可见度实测与托管服务`,
+    `- [GEO and SEO](${origin}/en/geo-studio): Website audits, AI visibility checks and hosting`,
+    `- [套餐与价格](${origin}/pricing): 人民币价格、积分与服务额度`,
+    `- [Plans and pricing](${origin}/en/pricing): USD pricing, credits and plan limits`,
+    `- [帮助中心](${origin}/help): 域名接入、GEO 与计费指南`,
+    `- [Help center](${origin}/en/help): DNS, GEO and billing guides`,
+    `- [域名市场](${origin}/marketplace): 浏览可选域名`,
+    `- [Marketplace](${origin}/en/marketplace): Browse available domain names`,
+    `- [开发者社区](${origin}/community): 项目展示与案例`,
+    `- [Developer community](${origin}/en/community): Projects and examples`,
     '',
     '## Help Center — GEO, SEO & DNS Guides',
-    ...GUIDES_DATA.en.map(
-      (g) =>
-        `- [${g.title}](${origin}/en/help/${g.slug}) ([中文](${origin}/help/${g.slug})): ${g.summary}`
-    ),
+    ...GUIDES_DATA.zh.map((g) => `- [${g.title}](${origin}/help/${g.slug}): ${g.summary}`),
+    ...GUIDES_DATA.en.map((g) => `- [${g.title}](${origin}/en/help/${g.slug}): ${g.summary}`),
     '',
-    '## Curated Marketplace Listings',
-    ...availMarket.slice(0, 12).map(
+    '## Registrable Subdomain Suffixes',
+    ...zones.flatMap((z) => {
+      const slug = zoneToSlug(z.fullAddress);
+      const effectiveMode = suffixApproval(z, config);
+      const policyLabel = effectiveMode === 'manual' ? 'Manual Review' : 'Instant Auto-Sync';
+      return [
+        `- [.${z.fullAddress}](${origin}/suffix/${slug}): ${z.description}`,
+        `- [.${z.fullAddress} (EN)](${origin}/en/suffix/${slug}): ${policyLabel}, quota: ${z.registrationQuota || 'Open'}`,
+      ];
+    }),
+    '',
+    '## Optional',
+    `- [Full knowledge base](${origin}/llms-full.txt): Extended guides and platform facts`,
+    ...domains.map(
       (d) =>
-        `- [${d.fullAddress}](${origin}/domain/${encodeURIComponent(d.fullAddress)}) — ${d.listingType === 'negotiate' ? 'Brokerage / Make Offer' : `$${d.salePrice} ${d.currency}`} — ${d.description}`
+        `- [${d.fullAddress}](${origin}/domain/${encodeURIComponent(d.fullAddress)}): ${d.listingType === 'negotiate' ? 'Brokerage / Make Offer' : `$${d.salePrice} ${d.currency}`} — ${d.description}`
     ),
-    '',
-    '## Core Navigation',
-    `- [Home (ZH)](${origin}/) | [Home (EN)](${origin}/en/)`,
-    `- [GEO & SEO Optimization Studio (ZH)](${origin}/geo-studio) | [EN](${origin}/en/geo-studio) — Zero-cost quick check, 10-engine Global & China visibility audits, edge-hosted llms.txt & AI robots.txt, and IndexNow/Baidu push`,
-    `- [Domain Marketplace](${origin}/marketplace) | [EN](${origin}/en/marketplace)`,
-    `- [Unified Pricing & Membership](${origin}/pricing) | [EN](${origin}/en/pricing)`,
-    `- [Help Center & GEO Docs](${origin}/help) | [EN](${origin}/en/help)`,
-    `- [Developer Community](${origin}/community) | [EN](${origin}/en/community)`,
-    `- [Full LLM Knowledge Dump](${origin}/llms-full.txt)`,
   ];
 
   return new Response(lines.join('\n'), {

@@ -1,20 +1,6 @@
 import type { APIRoute } from 'astro';
-import { assertCsrf, errorJson, json, readJsonBody, requireAdmin } from '../../../../lib/server/http';
+import { assertCsrf, errorJson, isValidCronBearer, json, readJsonBody, requireAdmin } from '../../../../lib/server/http';
 import { ServerStore } from '../../../../lib/server/store';
-
-function isValidCronBearer(request: Request, env: CloudflareEnv): boolean {
-  const expected = env.CRON_SECRET?.trim();
-  if (!expected) return false;
-  const auth = request.headers.get('Authorization') || '';
-  if (!auth.startsWith('Bearer ')) return false;
-  const provided = auth.slice(7).trim();
-  if (provided.length !== expected.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i += 1) {
-    diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i);
-  }
-  return diff === 0;
-}
 
 export const POST: APIRoute = async (ctx) => {
   const isCron = isValidCronBearer(ctx.request, ctx.locals.env);

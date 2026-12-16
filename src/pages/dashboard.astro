@@ -3,8 +3,9 @@ import UserLayout from '../layouts/UserLayout.astro';
 import Button from '../components/ui/Button.astro';
 import EmptyState from '../components/ui/EmptyState.astro';
 import { ServerStore } from '../lib/server/store';
-import { compareBaselineVsLatest } from '../lib/geo/engine';
+import { comparableAuditHistory, compareBaselineVsLatest } from '../lib/geo/engine';
 import { GEO_ACTION_META } from '../lib/geo/registry';
+import { formatBeijingDateTime } from '../lib/time';
 
 const user = Astro.locals.user;
 const config = await ServerStore.getConfig(Astro.locals.env);
@@ -38,8 +39,8 @@ const domainSummaries = Array.from(auditsByDomain.entries()).map(([domain, list]
   const sorted = [...list].sort(
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   );
-  const baseline = sorted[0];
   const latest = sorted[sorted.length - 1];
+  const baseline = comparableAuditHistory(sorted, latest)[0];
   const cmp = compareBaselineVsLatest(baseline, latest);
   return {
     domain,
@@ -291,9 +292,9 @@ const actionLabelMap: Record<string, string> = {
             <h2 class="text-sm font-semibold text-text-main">近期积分变动记录</h2>
             <a href="/dashboard/credits" class="text-xs font-medium text-primary hover:underline">完整账本 →</a>
           </div>
-          <div class="divide-y divide-border">
+          <div class="divide-y divide-border" id="overview-ledger-list">
             {myLedger.length === 0 ? (
-              <div class="p-6 text-center text-xs text-text-muted">
+              <div class="p-6 text-center text-xs text-text-muted" data-ledger-empty>
                 暂无积分变动记录，开始首次探测或领取免费月度积分后将在此展示。
               </div>
             ) : (
@@ -305,7 +306,7 @@ const actionLabelMap: Record<string, string> = {
                       {item.domain ? ` · ${item.domain}` : ''}
                     </div>
                     <div class="font-mono text-[11px] text-text-muted tabular-nums">
-                      {item.createdAt.slice(0, 16).replace('T', ' ')} · 余额 {item.balanceAfter}
+                      {formatBeijingDateTime(item.createdAt)} · 余额 {item.balanceAfter}
                     </div>
                   </div>
                   <span
@@ -414,7 +415,7 @@ const actionLabelMap: Record<string, string> = {
                     <td class="px-6 py-3.5 text-right">
                       <a
                         href={`/dashboard/geo?domain=${encodeURIComponent(dom.fullAddress)}`}
-                        class="inline-flex h-8 items-center gap-1 rounded-md bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary hover:text-white transition whitespace-nowrap"
+                        class="inline-flex h-8 items-center gap-1 rounded-md bg-primary/10 px-3 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition whitespace-nowrap"
                       >
                         首次体检 →
                       </a>
@@ -431,12 +432,63 @@ const actionLabelMap: Record<string, string> = {
 
 <script>
   import { apiFetch, setButtonLoading, showToast } from '../scripts/ui';
+  import { formatBeijingDateTime } from '../lib/time';
 
   const claimBtn = document.getElementById('overview-quick-claim-btn') as HTMLButtonElement | null;
+  const claimActionLabel: Record<string, string> = {
+    free_monthly_claim: '月度免费领取',
+    signup_bonus: '注册赠送',
+  };
+
+  function prependOverviewLedger(entry: {
+    action: string;
+    delta: number;
+    balanceAfter: number;
+    createdAt: string;
+    domain?: string | null;
+  }) {
+    const list = document.getElementById('overview-ledger-list');
+    if (!list || !entry) return;
+    list.querySelector('[data-ledger-empty]')?.remove();
+
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between gap-3 px-6 py-3 text-xs';
+
+    const main = document.createElement('div');
+    main.className = 'min-w-0';
+    const title = document.createElement('div');
+    title.className = 'font-medium text-text-main truncate';
+    title.textContent = `${claimActionLabel[entry.action] || entry.action}${entry.domain ? ` · ${entry.domain}` : ''}`;
+    const meta = document.createElement('div');
+    meta.className = 'font-mono text-[11px] text-text-muted tabular-nums';
+    meta.textContent = `${formatBeijingDateTime(entry.createdAt)} · 余额 ${entry.balanceAfter}`;
+    main.append(title, meta);
+
+    const delta = document.createElement('span');
+    delta.className = `font-mono font-semibold tabular-nums shrink-0 ${
+      entry.delta >= 0 ? 'text-success' : 'text-text-main'
+    }`;
+    delta.textContent = entry.delta >= 0 ? `+${entry.delta}` : String(entry.delta);
+
+    row.append(main, delta);
+    list.prepend(row);
+    while (list.children.length > 6) list.lastElementChild?.remove();
+  }
+
   claimBtn?.addEventListener('click', async () => {
     setButtonLoading(claimBtn, true, '领取中...');
     try {
-      const res = await apiFetch<{ granted: number; wallet: { totalPoints: number; monthlyPoints: number; permanentPoints: number } }>(
+      const res = await apiFetch<{
+        granted: number;
+        wallet: { totalPoints: number; monthlyPoints: number; permanentPoints: number };
+        ledgerEntry?: {
+          action: string;
+          delta: number;
+          balanceAfter: number;
+          createdAt: string;
+          domain?: string | null;
+        };
+      }>(
         '/api/geo/credits',
         {
           method: 'POST',
@@ -452,7 +504,12 @@ const actionLabelMap: Record<string, string> = {
       document.querySelectorAll('[data-user-layout-points]').forEach((el) => {
         el.textContent = String(res.wallet.totalPoints);
       });
-      claimBtn.remove();
+      if (res.ledgerEntry) prependOverviewLedger(res.ledgerEntry);
+      const topUpLink = document.createElement('a');
+      topUpLink.href = '/dashboard/credits';
+      topUpLink.className = 'text-primary hover:underline';
+      topUpLink.textContent = '充值 →';
+      claimBtn.replaceWith(topUpLink);
       showToast(`已成功领取本月免费积分 +${res.granted}！`, 'success');
     } catch (err: any) {
       showToast(err?.message || '领取失败', 'error');

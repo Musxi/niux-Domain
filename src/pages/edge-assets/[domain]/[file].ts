@@ -35,11 +35,15 @@ export const GET: APIRoute = async ({ params, locals }) => {
   } else if (file === 'schema.json') {
     body = hosted.schemaJsonLd;
     contentType = 'application/ld+json; charset=utf-8';
-  } else if (file === `${hosted.indexNowKey}.txt`) {
+  } else if (
+    hosted.indexNowKey &&
+    hosted.indexNowKey.length >= 8 &&
+    file === `${hosted.indexNowKey}.txt`
+  ) {
     body = hosted.indexNowKey;
   }
 
-  if (body === null) {
+  if (!body) {
     return new Response('Asset file not found.', { status: 404 });
   }
 
@@ -49,6 +53,7 @@ export const GET: APIRoute = async ({ params, locals }) => {
       'Content-Type': contentType,
       'Cache-Control': 'public, max-age=300',
       'X-NIUX-Edge-Asset': `v${hosted.version}`,
+      'Content-Security-Policy': "default-src 'none'; sandbox",
       'X-Content-Type-Options': 'nosniff',
     },
   });
