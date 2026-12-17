@@ -45,7 +45,7 @@ const blockHtml = list.map((p) => {
   const meta = `<span class="libTagV5">${esc(typesText(p))}</span>${p.env.map((e) => `<span class="libEnvTagV5">${esc(e)}</span>`).join('')}<span>${esc(p.snapshot.language)}</span>`;
   const langs = `<span class="langBar">${p.snapshot.langs.map((l) => `<i style="width:${l.pct}%"></i>`).join('')}</span>`;
   return `<article class="libBlockV5" data-nx-detail="${esc(p.slug)}" data-env="${esc(p.env.join('|'))}" data-types="${esc(categoryOf(p))}" tabindex="0" aria-label="${isEn ? 'Open project' : '查看项目'} ${esc(p.name)}">
-    ${thumbHtml(p, 'libBlockThumbV5', p.name)}
+    ${artOf(p) ? thumbHtml(p, 'libBlockThumbV5', p.name) : ''}
     <div class="libBlockBodyV5">
       <div class="libBlockTopV5"><h3><button type="button" data-nx-detail="${esc(p.slug)}">${esc(p.name)}</button></h3><span class="libStarsV5">★ ${esc(p.starsText)}</span></div>
       <div class="libBlockMetaV5">${meta}</div>

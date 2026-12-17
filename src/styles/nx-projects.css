@@ -10,8 +10,9 @@
 .viewTabsV5 { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--viz-bg); }
 .viewTabsV5 button { padding: 4px 10px; border-radius: 6px; color: var(--muted); font-size: 12px; }
 .viewTabsV5 button[aria-pressed='true'] { background: var(--nav-active-bg, color-mix(in srgb, var(--primary) 12%, var(--background))); color: var(--accent); font-weight: 680; }
-.libBlocksV5 { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
-.libBlockV5 { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); overflow: hidden; cursor: pointer; transition: border-color .16s, transform .16s; }
+/* 块状视图：瀑布流错落排布，无图卡片高度更矮、自然错位衔接 */
+.libBlocksV5 { columns: 3; column-gap: 14px; }
+.libBlockV5 { display: flex; flex-direction: column; min-width: 0; margin: 0 0 14px; break-inside: avoid; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); overflow: hidden; cursor: pointer; transition: border-color .16s, transform .16s; }
 .libBlockV5:hover { border-color: color-mix(in srgb, var(--primary) 42%, var(--line)); transform: translateY(-1px); }
 .libBlockThumbV5 { width: 100%; aspect-ratio: 16/9; border-bottom: 1px solid var(--line); border-radius: 0; }
 .libBlockBodyV5 { display: flex; flex: 1; flex-direction: column; gap: 7px; padding: 12px 14px 13px; }
@@ -42,5 +43,5 @@
 .libRowV5 > div { min-width: 0; }
 .libRowV5 > div b { display: block; font: 650 13px var(--display); }
 .libRowV5 > div small { display: block; color: var(--muted); font: 10px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 1040px) { .libStatsV5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 700px) { .libRowV5 { grid-template-columns: 44px minmax(0, 1fr); } }
+@media (max-width: 1040px) { .libStatsV5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .libBlocksV5 { columns: 2; } }
+@media (max-width: 700px) { .libRowV5 { grid-template-columns: 44px minmax(0, 1fr); } .libBlocksV5 { columns: 1; } }
