@@ -16,7 +16,7 @@ interface NavItem {
 interface Props {
   area?: 'public' | 'dashboard' | 'admin';
   active?: string;
-  user?: { id?: string; name?: string; email?: string; role?: string } | null;
+  user?: { id?: string; name?: string; email?: string; role?: string; plan?: string } | null;
   lang?: 'zh' | 'en';
   navItems?: NavItem[];
   walletPoints?: number;
@@ -126,9 +126,9 @@ const adminHref = '/admin';
       <>
         <div class="userHead">
           <span class="avatar">{(user.name || 'N').slice(0, 1).toUpperCase()}</span>
-          <div><b>{user.name || (isEn ? 'NiuX User' : 'NiuX 用户')}</b><small>{user.email || ''}</small></div>
+          <div><b>{user.name || (isEn ? 'NiuX User' : 'NiuX 用户')}</b><small>{user.role === 'admin' ? (isEn ? 'Administrator' : '管理员') : (isEn ? 'Signed in' : '已登录')}</small></div>
         </div>
-        <nav class="quickLinks" aria-label={isEn ? 'Quick links' : '快捷入口'}>
+        <nav class="quickLinks" role="menu" aria-label={isEn ? 'Quick links' : '快捷入口'}>
           {area === 'public' ? (
             <>
               <a href="/dashboard">{isEn ? 'Dashboard' : '控制台'}</a>

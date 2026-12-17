@@ -11,20 +11,26 @@ const migration008 = readFileSync(new URL('../db/migrations/008_geo_feed_referen
 const migration009 = readFileSync(new URL('../db/migrations/009_oss_project_library.sql', import.meta.url), 'utf8').trim();
 const migration010 = readFileSync(new URL('../db/migrations/010_oss_project_editorial_fields.sql', import.meta.url), 'utf8').trim();
 const migration011 = readFileSync(new URL('../db/migrations/011_oss_projects_seed.sql', import.meta.url), 'utf8').trim();
+const migration012 = readFileSync(new URL('../db/migrations/012_oss_gallery_and_editorial.sql', import.meta.url), 'utf8').trim();
+const migration013 = readFileSync(new URL('../db/migrations/013_oss_growth.sql', import.meta.url), 'utf8').trim();
 const progressColumn = 'has_more INTEGER CHECK (has_more IN (0, 1))';
-// 011 是追加到 schema.sql 末尾的最新迁移；依次剥离它和 010、009，再按既有 006–008 链校验。
-const schema010 = schema.trimEnd().slice(0, -migration011.length).trimEnd();
+// 013 是追加到 schema.sql 末尾的最新迁移；依次剥离它和历史迁移，再按既有 006–008 链校验。
+const schema012 = schema.trimEnd().slice(0, -migration013.length).trimEnd();
+const schema011 = schema012.slice(0, -migration012.length).trimEnd();
+const schema010 = schema011.slice(0, -migration011.length).trimEnd();
 const schema009 = schema010.slice(0, -migration010.length).trimEnd();
 const schema008 = schema009.slice(0, -migration009.length).trimEnd();
 const schema007 = schema008.slice(0, -migration008.length).trimEnd();
 const schema006 = schema007.replace(`,\n  ${progressColumn}`, '');
-if (!migration011 || !schema.trimEnd().endsWith(migration011) ||
+if (!migration013 || !schema.trimEnd().endsWith(migration013) ||
+    !migration012 || !schema012.endsWith(migration012) ||
+    !migration011 || !schema011.endsWith(migration011) ||
     !migration010 || !schema010.endsWith(migration010) ||
     !migration009 || !schema009.endsWith(migration009) ||
     !migration008 || !schema008.endsWith(migration008) ||
     !migration006 || !schema006.endsWith(migration006) || schema006 === schema007 ||
     migration007.replace(/^--.*$/gm, '').trim() !== `ALTER TABLE band_feed_sync_state ADD COLUMN ${progressColumn};`) {
-  throw new Error('Expected db/schema.sql to match migrations 006 through 011');
+  throw new Error('Expected db/schema.sql to match migrations 006 through 013');
 }
 const before006 = schema006.slice(0, -migration006.length);
 
@@ -150,7 +156,11 @@ function* knownSchemas(domains) {
     // SQLite stores different whitespace around the appended column. The
     // migration path must include 009 to reach current; without it, it is 008.
     const upgraded007 = `${schema006}\n${migration007}`;
-    yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}\n${migration010}\n${migration011}`, 'current', domains);
+    yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}\n${migration010}\n${migration011}\n${migration012}\n${migration013}`, 'current', domains);
+    yield* modernSchemas(schema012, '012', domains);
+    yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}\n${migration010}\n${migration011}\n${migration012}`, '012', domains);
+    yield* modernSchemas(schema011, '011', domains);
+    yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}\n${migration010}\n${migration011}`, '011', domains);
     yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}\n${migration010}`, '010', domains);
     yield* modernSchemas(`${upgraded007}\n${migration008}\n${migration009}`, '009', domains);
     yield* modernSchemas(`${upgraded007}\n${migration008}`, '008', domains);
@@ -225,11 +235,13 @@ function inspect(mode) {
   // Pre-006 layouts create the Feed tables directly from schema.sql.
   const versions = ['001', '002', '003', '004', '005'];
   const upgrades = state === '006' ? ['007']
-    : state === '009' ? ['010', '011']
-    : state === '010' ? ['011']
+    : state === '012' ? ['013']
+    : state === '009' ? ['010', '011', '012', '013']
+    : state === '010' ? ['011', '012', '013']
+    : state === '011' ? ['012', '013']
     : state.startsWith('modern-') ? ['003', '004', '005']
     : versions.includes(state) ? versions.slice(versions.indexOf(state) + 1) : [];
-  const completesViaMigrations = state === '009' || state === '010';
+  const completesViaMigrations = state === '009' || state === '010' || state === '011' || state === '012';
   const plan = state === 'current' ? [] : completesViaMigrations ? upgrades : [...upgrades, 'schema.sql'];
   console.error(`Planned SQL: ${plan.join(' -> ') || 'none'}`);
   console.log(`schema_state=${state}`);

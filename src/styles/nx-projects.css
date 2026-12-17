@@ -1,0 +1,46 @@
+/* v5 项目库：摘要卡、筛选工具栏、块状卡片与列表视图。零 raw hex。 */
+.libStatsV5 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.libStatsV5 > div { padding: 13px 15px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); }
+.libStatsV5 small { display: block; color: var(--muted); font: 10.5px var(--mono); }
+.libStatsV5 b { display: inline-block; margin-top: 4px; font: 680 22px/1.1 var(--mono); }
+.libStatsV5 span { margin-left: 5px; color: var(--muted); font-size: 11px; }
+.libToolbarV5 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.libToolbarRightV5 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.libToolbarRightV5 select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--viz-bg); color: var(--muted); font: 12px var(--mono); }
+.viewTabsV5 { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--viz-bg); }
+.viewTabsV5 button { padding: 4px 10px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+.viewTabsV5 button[aria-pressed='true'] { background: var(--nav-active-bg, color-mix(in srgb, var(--primary) 12%, var(--background))); color: var(--accent); font-weight: 680; }
+.libBlocksV5 { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.libBlockV5 { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); overflow: hidden; cursor: pointer; transition: border-color .16s, transform .16s; }
+.libBlockV5:hover { border-color: color-mix(in srgb, var(--primary) 42%, var(--line)); transform: translateY(-1px); }
+.libBlockThumbV5 { width: 100%; aspect-ratio: 16/9; border-bottom: 1px solid var(--line); border-radius: 0; }
+.libBlockBodyV5 { display: flex; flex: 1; flex-direction: column; gap: 7px; padding: 12px 14px 13px; }
+.libBlockTopV5 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.libBlockTopV5 h3 { font: 700 16px/1.35 var(--display); }
+.libBlockTopV5 h3 button:hover { color: var(--accent); }
+.libStarsV5 { color: var(--orange); font: 600 11px var(--mono); white-space: nowrap; }
+.libBlockMetaV5 { display: flex; flex-wrap: wrap; gap: 5px; color: var(--muted); font: 10px var(--mono); }
+.libTagV5, .libEnvTagV5 { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--accent); white-space: nowrap; }
+.libEnvTagV5 { color: var(--muted); }
+.libBlockBodyV5 > p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.libBlockBodyV5 .libViewV5 { color: var(--ink); }
+.libUpdateV5 { color: var(--muted); font: 10.5px/1.55 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.libBlockVizV5 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--muted); font: 10.5px var(--mono); }
+.libBlockVizV5 b { color: var(--ink); }
+.libBlockVizV5 .langBar { width: 36px; }
+.libActionsV5 { display: flex; flex-wrap: wrap; gap: 4px; }
+.libListV5 { display: flex; flex-direction: column; gap: 14px; }
+.libGroupV5 { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); }
+.libGroupV5 header { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.libGroupV5 header b { color: var(--accent); font: 680 13px var(--mono); }
+.libGroupV5 header span { color: var(--muted); font: 10.5px var(--mono); }
+.libRowV5 { display: grid; grid-template-columns: 44px minmax(0, 1fr) 46px auto; align-items: center; gap: 9px; padding: 8px 2px; border-bottom: 1px dashed var(--line); cursor: pointer; }
+.libRowV5:last-child { border-bottom: 0; }
+.libRowV5:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.libThumbV5 { width: 44px; height: 28px; border: 1px solid var(--line); border-radius: 4px; }
+.libThumbV5 .nx-fallback { padding: 3px; font-size: 10px; }
+.libRowV5 > div { min-width: 0; }
+.libRowV5 > div b { display: block; font: 650 13px var(--display); }
+.libRowV5 > div small { display: block; color: var(--muted); font: 10px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1040px) { .libStatsV5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .libRowV5 { grid-template-columns: 44px minmax(0, 1fr); } }

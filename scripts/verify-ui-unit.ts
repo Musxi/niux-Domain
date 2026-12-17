@@ -63,6 +63,9 @@ import {
   validateThemeSpecForWrite,
 } from '../src/lib/theme-spec.ts';
 import { rewriteUpstreamSetCookie } from '../src/lib/server/bandProxy.ts';
+import { buildOssOverview, deriveOssTypes, projectUpdateSummary, typeLabel } from '../src/lib/ossOverview.ts';
+import { resolveProjectArt, resolveProjectGallery } from '../src/lib/ossArt.ts';
+import { buildOssInsights, buildOssToday, formatRate, newsIsoDate, shanghaiDate, type OssStarWeek } from '../src/lib/ossInsights.ts';
 
 let passed = 0;
 const tests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -1701,6 +1704,113 @@ test('Band Auth proxy rewrites cookies safely for plain HTTP and keeps prefixed 
   const httpsCookie = rewriteUpstreamSetCookie('ba_session=abc; Path=/; Secure; SameSite=None; HttpOnly', true);
   assert.ok(httpsCookie.includes('SameSite=None'));
   assert.ok(httpsCookie.includes('Secure'));
+});
+
+test('v5 taxonomy is derived from tags/env without new data fields', () => {
+  assert.deepEqual(deriveOssTypes({ tags: ['Cloudflare Workers', 'D1'], env: ['Cloudflare'] }), ['cloud', 'dev']);
+  assert.deepEqual(deriveOssTypes({ tags: ['Docker Compose'], env: ['VPS'] }), ['selfhost']);
+  assert.deepEqual(deriveOssTypes({ tags: ['unknown-tag'], env: [] }), ['other']);
+  assert.equal(typeLabel('ai', 'en'), 'AI & Local Models');
+});
+
+test('v5 overview recomputes trends and eco board from supplied projects', () => {
+  const project = (slug: string, commits: number, weeks: number[], stars: number) => ({
+    slug, name: slug, tags: ['Docker'], env: ['VPS'],
+    snapshot: { stars, forks: 0, issues: 0, license: 'MIT', language: 'TypeScript', langs: [{ name: 'TypeScript', pct: 100 }], weeks, commits, activeWeeks: weeks.filter(Boolean).length, peak: Math.max(1, ...weeks), release: null, updated: '2026-12-15' },
+  });
+  const projects = [project('a', 10, Array.from({ length: 52 }, (_, i) => (i === 0 ? 4 : 0)), 20), project('b', 30, Array.from({ length: 52 }, (_, i) => (i === 0 ? 6 : 0)), 40)];
+  const overview = buildOssOverview(projects);
+  assert.equal(overview.trends.all.count, 2);
+  assert.equal(overview.trends.all.weeks[0], 10);
+  assert.equal(overview.eco.totalCommits, 40);
+  assert.equal(overview.ranking[0].slug, 'b');
+  assert.equal(overview.eco.envs[0].name, 'VPS');
+});
+
+test('v5 gallery resolves curated images, OG preview and honest fallback', () => {
+  const base = { name: 'Synthetic', repo: 'owner/repo', snapshot: { language: 'Go' } };
+  const curated = resolveProjectGallery({ ...base, art: '/images/a.webp', gallery: ['/images/b.webp', '/images/c.webp'] });
+  assert.deepEqual(curated.map((a) => a.src), ['/images/b.webp', '/images/c.webp']);
+  const preview = resolveProjectArt({ ...base });
+  assert.equal(preview.src, 'https://opengraph.githubassets.com/1/owner/repo');
+  assert.equal(preview.isExternal, true);
+  assert.deepEqual(resolveProjectGallery({ ...base, repo: '' }), []);
+});
+
+test('v5 update summary prefers latest dynamic news, then release, then snapshot', () => {
+  const p = {
+    slug: 'synthetic', name: 'Synthetic', tags: [], env: [],
+    snapshot: { stars: 1, forks: 0, issues: 0, license: '', language: 'Go', langs: [], weeks: Array.from({ length: 52 }, () => 0), commits: 0, activeWeeks: 0, peak: 0, release: { tag: 'v2', date: '2026-12-10' }, updated: '2026-12-15' },
+  };
+  assert.match(projectUpdateSummary(p, [{ relatedSlug: 'synthetic', headline: false, date: '12.14', title: 'Synthetic dynamic update' }]), /^更新 · Synthetic dynamic update · 12\.14$/);
+  assert.match(projectUpdateSummary(p, [{ relatedSlug: 'synthetic', headline: true, date: '12.01', title: 'Synthetic headline' }]), /^版本 · v2 发布 · 2026-12-10$/);
+  assert.equal(projectUpdateSummary({ ...p, snapshot: { ...p.snapshot, release: null } }, []), '快照 · 仓库活跃快照 · 2026-12-15');
+});
+
+test('oss growth insights enforce complete weeks, thresholds and single-category counting', () => {
+  const WEEK = 7 * 24 * 60 * 60;
+  const asOf = Math.floor(Date.UTC(2026, 11, 7, 0, 0, 0) / 1000);
+  const now = (asOf + WEEK) * 1000 + 1000;
+  const rows: OssStarWeek[] = [];
+  const addWeeks = (slug: string, values: number[]) => {
+    values.forEach((stars, index) => {
+      rows.push({ slug, weekStart: asOf - (values.length - 1 - index) * WEEK, starsAdded: stars });
+    });
+  };
+  const full = [10, 10, 10, 10, 15, 15, 15, 15];
+  for (const slug of ['ai-a', 'ai-b', 'ai-c', 'other-a', 'other-b', 'other-c']) addWeeks(slug, full);
+  addWeeks('ai-partial', [15, 15, 15, 15]);
+  addWeeks('cloud-small', [2, 2, 2, 2, 5, 5, 5, 5]);
+  rows.push({ slug: 'ai-a', weekStart: asOf + WEEK, starsAdded: 999 });
+  const projects = [
+    ...['ai-a', 'ai-b', 'ai-c', 'ai-partial'].map((slug) => ({ slug, category: 'ai' })),
+    { slug: 'cloud-small', category: 'cloud' },
+    ...['other-a', 'other-b', 'other-c'].map((slug) => ({ slug, category: 'other' })),
+  ];
+  const insights = buildOssInsights(projects, rows, now);
+  assert.equal(insights.window.asOfWeek, asOf);
+  assert.equal(insights.window.recentStartWeek, asOf - 3 * WEEK);
+  const ai = insights.categories.find((c) => c.key === 'ai')!;
+  assert.equal(ai.status, 'ok');
+  assert.equal(ai.recent4w, 180);
+  assert.equal(ai.prev4w, 120);
+  assert.equal(ai.rate, 0.5);
+  assert.equal(ai.projects, 4);
+  assert.equal(ai.eligibleProjects, 3);
+  assert.equal(ai.contributingProjects, 4);
+  const partial = insights.projectGrowth.find((p) => p.slug === 'ai-partial')!;
+  assert.equal(partial.status, 'insufficient_history');
+  assert.equal(partial.rate, null);
+  const cloud = insights.categories.find((c) => c.key === 'cloud')!;
+  assert.equal(cloud.status, 'insufficient_sample');
+  assert.equal(cloud.rate, null);
+  const small = insights.projectGrowth.find((p) => p.slug === 'cloud-small')!;
+  assert.equal(small.status, 'small_base');
+  const other = insights.categories.find((c) => c.key === 'other')!;
+  assert.equal(other.status, 'insufficient_sample');
+  assert.equal(other.rate, null);
+  assert.equal(formatRate(0.5), '+50.0%');
+  assert.equal(formatRate(null), '—');
+});
+
+test('oss today block uses Asia/Shanghai dates and keeps empty buckets empty', () => {
+  const now = Date.UTC(2026, 11, 17, 16, 30, 0);
+  assert.equal(shanghaiDate(now), '2026-12-18');
+  assert.equal(newsIsoDate({ publishedAt: '2026-12-17T20:00:00Z' }), '2026-12-18');
+  assert.equal(newsIsoDate({ year: '2026', date: '12.18' }), '2026-12-18');
+  const projects = [{ slug: 'p1', name: 'P1', snapshot: { release: { tag: 'v2', date: '2026-12-18' }, updated: '2026-12-18' } }];
+  const news = [
+    { publishedAt: '2026-12-17T20:00:00Z', title: 'Headline today', headline: true, relatedSlug: 'p1', source: 'Feed' },
+    { publishedAt: '2026-12-15T10:00:00Z', title: 'Old headline', headline: true, relatedSlug: 'p1', source: 'Feed' },
+  ];
+  const today = buildOssToday(projects, news, now);
+  assert.equal(today.date, '2026-12-18');
+  assert.deepEqual(today.headlines.map((item) => item.title), ['Headline today']);
+  assert.equal(today.releases.length, 1);
+  assert.equal(today.updates.length, 0);
+  const empty = buildOssToday(projects, [], Date.UTC(2026, 11, 20, 4, 0, 0));
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(empty.headlines, []);
 });
 
 console.log('Running L2 UI interaction controller unit tests...');for (const t of tests) {

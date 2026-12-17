@@ -541,6 +541,36 @@ test('Unified terminal shell, self-hosted fonts, theme contract, new routes and 
   }
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(shellScript), false, 'terminalShell.ts must not contain raw hex literals');
   assert.equal(/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(shellScript), false, 'terminalShell.ts must not contain empty catch blocks');
+
+  // v5 landing contracts: no hardcoded content, standard icon入口, no list lightbox.
+  for (const needle of ['nx-v5-shell.css', "import '../scripts/terminalV5'"]) {
+    assert.ok(terminalLayout.includes(needle), `TerminalLayout missing v5 wiring: ${needle}`);
+  }
+  for (const filePath of [
+    'src/pages/projects/index.astro', 'src/pages/en/projects/index.astro',
+    'src/components/terminal/ProjectsView.astro', 'src/scripts/terminalV5.ts',
+  ]) assert.ok(fs.existsSync(path.join(ROOT, filePath)), `Missing v5 file: ${filePath}`);
+  const sidebarSrc = fs.readFileSync(path.join(ROOT, 'src/components/terminal/Sidebar.astro'), 'utf-8');
+  assert.equal(sidebarSrc.includes('user.email'), false, 'Sidebar must not render plaintext email');
+  assert.ok(sidebarSrc.includes('role="menu"'), 'Sidebar account menu must expose role=menu');
+  const footerSrc = fs.readFileSync(path.join(ROOT, 'src/components/terminal/SiteFooter.astro'), 'utf-8');
+  assert.equal(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(footerSrc), false, 'SiteFooter must not expose a plaintext email address');
+  assert.ok(footerSrc.includes('data-source-note') && footerSrc.includes('class="to-top"'), 'SiteFooter must keep source note and back-to-top');
+  for (const file of [
+    'src/components/terminal/HomeTerminalView.astro',
+    'src/components/terminal/NewsTerminalView.astro',
+    'src/components/terminal/ProjectsView.astro',
+  ]) {
+    const view = fs.readFileSync(path.join(ROOT, file), 'utf-8');
+    assert.equal(view.includes('data-nx-lightbox'), false, `${file} must not expose list-page lightbox`);
+  }
+  for (const file of [
+    'src/scripts/terminalV5.ts', 'src/scripts/terminalHome.ts', 'src/scripts/terminalNews.ts',
+    'src/scripts/terminalLibrary.ts', 'src/scripts/terminalDetail.ts',
+  ]) {
+    const source = fs.readFileSync(path.join(ROOT, file), 'utf-8');
+    assert.equal(/'immich'|"immich"/.test(source), false, `${file} must not hardcode project slugs`);
+  }
 });
 
 test('All src files avoid raw hex color literals outside the theme contract JSON', () => {

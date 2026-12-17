@@ -152,6 +152,7 @@ interface DrawerEntry {
   context: string;
   title: string;
   body: string;
+  wide?: boolean;
   after?: (body: HTMLElement) => void;
 }
 
@@ -181,7 +182,7 @@ function closeDrawer(): void {
   if (!drawer || !overlay) return;
   overlay.hidden = true;
   drawer.hidden = true;
-  drawer.classList.remove('open', 'is-modal');
+  drawer.classList.remove('open', 'is-modal', 'nx-drawer--wide');
   drawer.setAttribute('aria-hidden', 'true');
   drawerEntries = [];
   syncBodyLock();
@@ -196,6 +197,7 @@ function renderDrawerTop(): void {
   if (!entry) { closeDrawer(); return; }
   drawerContext.textContent = entry.context;
   drawer.classList.toggle('is-modal', MODAL_KINDS.has(entry.kind));
+  drawer.classList.toggle('nx-drawer--wide', entry.wide === true);
   drawerBody.innerHTML = `<h2 tabindex="-1">${escapeHtml(entry.title)}</h2>${entry.body}`;
   if (backBtn) backBtn.hidden = drawerEntries.length <= 1;
   entry.after?.(drawerBody);
@@ -945,8 +947,8 @@ function bindLookup(): void {
   document.querySelectorAll<HTMLFormElement>('form#lookup').forEach((form) => {
     const input = form.querySelector<HTMLInputElement>('#prefix');
     const select = form.querySelector<HTMLSelectElement>('#suffix');
-    const errorEl = form.parentElement?.querySelector<HTMLElement>('[data-lookup-error]') ||
-      document.querySelector<HTMLElement>('[data-lookup-error]');
+    const errorEl = form.parentElement?.querySelector<HTMLElement>('[data-lookup-error], [data-domain-error]') ||
+      document.querySelector<HTMLElement>('[data-lookup-error], [data-domain-error]');
     if (!input) return;
     const clearError = () => {
       if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
@@ -1298,6 +1300,23 @@ function init(): void {
   bindNews();
   bindDetail();
 }
+
+// v5 视图复用同一套抽屉/灯箱/收藏状态，避免维护两套弹层。
+(window as Window & { NX_V5?: Record<string, unknown> }).NX_V5 = {
+  pushDrawer,
+  closeDrawer,
+  openLightbox,
+  escapeHtml,
+  isSaved: (slug: string) => saved.has(slug),
+  toggleSaved: (slug: string) => {
+    const next = !saved.has(slug);
+    if (next) saved.add(slug); else saved.delete(slug);
+    persistSaved();
+    syncSavedUi();
+    refreshSavedDrawer();
+    return next;
+  },
+};
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', init);

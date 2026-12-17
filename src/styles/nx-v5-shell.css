@@ -1,0 +1,109 @@
+/* v5 壳层补充：账户菜单、标准图标入口、面包屑、紧凑页脚、宽抽屉与图集基础。
+   颜色全部来自 ThemeSpec 变量，零 raw hex。 */
+
+/* 账户区：进入控制台直达 + 紧凑个人卡 + 弹出菜单 */
+.railDirect { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 11px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--accent); font-size: 13px; font-weight: 650; }
+.railDirect:hover { background: var(--nav-active-bg, color-mix(in srgb, var(--primary) 12%, var(--background))); }
+.railDirect svg { width: 17px; height: 17px; flex: none; }
+.personCard { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: var(--nav-radius); background: var(--viz-bg); text-align: left; color: var(--ink); }
+.personCard:hover { border-color: color-mix(in srgb, var(--primary) 42%, var(--line)); }
+.personAvatar { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font: 700 12px var(--mono); }
+.personMeta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.personMeta b { display: block; font-size: 12.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.personMeta small { display: block; color: var(--muted); font: 10px var(--mono); white-space: nowrap; }
+.personChev { width: 13px; height: 13px; margin-left: auto; color: var(--muted); flex: none; }
+.accountMenu { position: absolute; z-index: 40; bottom: 16px; left: calc(100% - 12px); width: 214px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 12px 36px var(--shadow-color); animation: nx-menu-in .16s ease-out; }
+.accountMenu[hidden] { display: none; }
+.accountMenu a, .accountMenu button, .accountMenu .menuMeta { display: flex; align-items: center; width: 100%; padding: 8px 10px; border-radius: 6px; color: var(--ink); font-size: 12.5px; text-align: left; }
+.accountMenu a:hover, .accountMenu button:hover { background: var(--paper); color: var(--accent); }
+.accountMenu .menuAdmin { color: var(--accent); font-weight: 650; }
+.accountMenu .menuMeta { color: var(--muted); font: 11px var(--mono); justify-content: space-between; }
+.accountMenu .signOut { color: var(--orange); border-top: 1px solid var(--line); margin-top: 4px; border-radius: 0; }
+@keyframes nx-menu-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+body.rail-collapsed .railDirect span, body.rail-collapsed .personMeta, body.rail-collapsed .personChev { display: none; }
+body.rail-collapsed .railDirect, body.rail-collapsed .personCard { justify-content: center; padding: 8px 4px; }
+body.rail-collapsed .accountMenu { left: calc(100% + 14px); bottom: 4px; }
+
+/* 面板标题栏标准图标按钮与面包屑 */
+.panelIconLink { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border: 1px solid var(--line); border-radius: 7px; background: var(--viz-bg); color: var(--muted); transition: color .15s, border-color .15s, background .15s; }
+.panelIconLink:hover { color: var(--accent); border-color: color-mix(in srgb, var(--primary) 50%, var(--line)); background: var(--nav-active-bg, color-mix(in srgb, var(--primary) 12%, var(--background))); }
+.panelIconLink svg { width: 15px; height: 15px; }
+.crumbs { display: flex; align-items: center; gap: 7px; padding-top: 6px; color: var(--muted); font: 11.5px var(--mono); }
+.crumbs a { color: var(--accent); }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs .crumbSep { color: var(--line); }
+
+/* 紧凑页脚覆盖旧版大 Logo 结构 */
+.siteFooter .footer-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 18px 0 22px; }
+.siteFooter .footer-intro p, .siteFooter .footer-bottom, .siteFooter .footer-logo { display: none; }
+.footerBrandMini { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.footerBrandMini svg { width: 16px; height: 18px; fill: currentColor; stroke: none; }
+.footerContact { color: var(--muted); }
+.footerContact:hover { color: var(--accent); }
+
+/* 宽详情抽屉：桌面约 2/3，两栏 + 图集瀑布流 */
+.nx-drawer--wide { width: min(960px, 66vw); }
+.pdBody { padding: 18px 22px 26px; }
+.pdLayout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .95fr); gap: 22px; align-items: start; }
+.pdMain { min-width: 0; }
+.pdMain .eyebrow { margin-bottom: 6px; font-size: 10.5px; }
+.pdMain h2 { margin: 0 0 8px; font: 760 23px/1.42 var(--display); letter-spacing: -.02em; }
+.pdLead { color: var(--muted); font-size: 13.5px; line-height: 1.78; }
+.pdMain h3 { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 8px; font-size: 13.5px; }
+.pdCount { color: var(--muted); font: 10.5px var(--mono); font-weight: 400; }
+.pdGallery { columns: 2; column-gap: 10px; }
+.pdTile { break-inside: avoid; margin: 0 0 10px; }
+.pdShotTile figcaption { margin-top: 4px; color: var(--muted); font: 10px var(--mono); }
+.pdShot { position: relative; display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--viz-bg); cursor: zoom-in; }
+.pdShot img { display: block; width: 100%; height: auto; }
+.pdShot .nx-fallback { position: absolute; inset: 0; display: none; }
+.pdShot.is-fallback { aspect-ratio: 16 / 10; }
+.pdShot.is-fallback img { display: none; }
+.pdShot.is-fallback .nx-fallback { display: flex; }
+.pdCard { break-inside: avoid; margin: 0 0 10px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: linear-gradient(155deg, color-mix(in srgb, var(--primary) 7%, var(--card)), var(--viz-bg) 58%); }
+.pdCard > small { display: block; color: var(--accent); font: 650 10px var(--mono); letter-spacing: .04em; }
+.pdCard > b { display: block; margin: 5px 0 1px; font: 680 24px/1.1 var(--mono); }
+.pdCard > em { display: block; color: var(--muted); font: 10.5px var(--mono); font-style: normal; line-height: 1.55; }
+.pdChart { margin-top: 8px; }
+.pdChart svg { display: block; width: 100%; height: 94px; overflow: visible; }
+.pdCard--square { display: flex; flex-direction: column; gap: 7px; min-height: 178px; }
+.pdBig { display: block; font: 700 20px/1.2 var(--display); }
+.pdEnvRow { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+.pdEnvRow span { padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--muted); font: 10px var(--mono); }
+.pdUpdate { display: block; margin: 6px 0 9px; color: var(--ink); font: 11px/1.6 var(--mono); }
+.pdMetrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pdMetrics span { display: flex; flex-direction: column; gap: 1px; }
+.pdMetrics b { font: 650 12.5px var(--mono); overflow-wrap: anywhere; }
+.pdMetrics small { color: var(--muted); font: 10px var(--mono); }
+.pdSide { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pdPanel { padding: 13px 14px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--card-bg); }
+.pdPanel h4 { margin: 0 0 9px; color: var(--accent); font: 650 11px var(--mono); letter-spacing: .04em; }
+.pdFacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.pdFacts span { display: flex; flex-direction: column; gap: 1px; }
+.pdFacts b { font: 650 14px var(--mono); }
+.pdFacts small { color: var(--muted); font: 10px var(--mono); }
+.pdActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pdActions .nx-act, .pdActions .nx-cta { padding: 4px 8px; font-size: 11.5px; }
+.pdRelated { display: flex; flex-direction: column; gap: 10px; }
+.pdRelated button { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--viz-bg); text-align: left; }
+.pdRelated button:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
+.pdRelated small { color: var(--muted); font: 10px var(--mono); }
+.pdEmpty { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.miniSpark { display: inline-flex; align-items: flex-end; gap: 0; width: 46px; height: 13px; overflow: hidden; }
+.miniSpark i { flex: 1; min-width: 0; background: var(--accent); opacity: .62; }
+.langBar { display: inline-flex; width: 100%; height: 6px; overflow: hidden; border-radius: 99px; background: var(--paper); }
+.langBar i { display: block; height: 100%; background: var(--accent); opacity: .8; }
+.nx-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--viz-bg); color: var(--muted); font-size: 11.5px; }
+.nx-act:hover { color: var(--accent); border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
+.nx-act[aria-pressed='true'] { color: var(--accent); border-color: color-mix(in srgb, var(--primary) 45%, var(--line)); }
+.nx-thumb { position: relative; display: block; overflow: hidden; border-radius: var(--thumb-radius); background: var(--viz-bg); }
+.nx-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.nx-fallback { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: flex-end; gap: 2px; padding: 10px; color: var(--accent); font: 600 12px/1.4 var(--mono); }
+.pdShot.nx-thumb img { height: auto; object-fit: initial; }
+.nx-thumb.is-fallback img { display: none; }
+.nx-thumb.is-fallback .nx-fallback { display: flex; }
+
+@media (max-width: 1150px) { .pdLayout { grid-template-columns: 1fr; } .pdSide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .nx-drawer--wide { width: 100%; } .pdSide { display: flex; } }
+@media (max-width: 700px) { .pdGallery { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .accountMenu { animation: none; } }

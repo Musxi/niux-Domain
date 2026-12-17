@@ -13,9 +13,11 @@ import {
   OSS_PROJECT_SEED,
   OSS_SEED_SNAPSHOT_DATE,
   type OssNewsItem,
+  type OssCategory,
   type OssProject,
   type OssSnapshot,
 } from '../ossSeed';
+import type { OssStarWeek } from '../ossInsights';
 
 export type DataSource = 'd1' | 'seed';
 
@@ -27,6 +29,7 @@ export interface OssProjectView extends OssProject {
 
 export interface OssNewsView extends OssNewsItem {
   year: string;
+  publishedAt?: string;
   source_kind: DataSource;
 }
 
@@ -37,6 +40,7 @@ export interface OssHomeData {
   projectsSource: DataSource;
   newsSource: DataSource;
   snapshotDate: string;
+  starWeeks: OssStarWeek[];
   degraded?: string;
 }
 
@@ -61,8 +65,9 @@ export const formatStars = (n: number): string => {
 type ProjectRow = {
   slug: string; name: string; display_name: string | null; desc: string | null; headline: string | null;
   repo: string; repo_url: string; docs_url: string | null; action_label: string | null; needs: string;
-  intro: string; view: string; art: string | null; tags_json: string; env_json: string; cloud: number;
+  intro: string; view: string; art: string | null; gallery_json: string | null; tags_json: string; env_json: string; cloud: number;
   try_url: string | null; model_url: string | null; status: string; display_order: number;
+  category: string | null;
 };
 
 type SnapshotRow = {
@@ -106,7 +111,7 @@ const seedNews = (): OssNewsView[] =>
 async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
   const projectResult = await db.prepare(
     `SELECT slug, name, display_name, desc, headline, repo, repo_url, docs_url, action_label,
-            needs, intro, view, art, tags_json, env_json, cloud, try_url, model_url, status, display_order
+            needs, intro, view, art, gallery_json, tags_json, env_json, cloud, try_url, model_url, status, display_order, category
      FROM oss_projects WHERE status = 'active' ORDER BY display_order ASC`,
   ).all<ProjectRow>();
 
@@ -140,6 +145,7 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
     const name = row.display_name || row.name;
     return {
       slug: row.slug,
+      category: (row.category || 'other') as OssCategory,
       name,
       desc: row.desc || name,
       headline: row.headline || row.name,
@@ -156,6 +162,7 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
       tryUrl: row.try_url ?? undefined,
       modelUrl: row.model_url ?? undefined,
       art: row.art ?? undefined,
+      gallery: parseJson<string[]>(row.gallery_json, []),
       order: row.display_order,
       snapshot,
       starsText: formatStars(snapshot.stars),
@@ -168,6 +175,7 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
 type NewsRow = {
   delivery_id: string; change_seq: number; revision: number; lifecycle: string;
   delivery_json: string | null; source_names_json: string | null; published_at: string | null;
+  headline: number; badge: string | null; opinion: string | null; note: string | null;
 };
 
 /** feed 投递字段；只取展示所需，正文不复制，标题/摘要来自 feed 的改写结果。 */
@@ -178,6 +186,44 @@ interface FeedDelivery {
   publishedAt?: string;
   tags?: string[];
   relatedSlug?: string;
+  content?: {
+    title?: string;
+    summary?: string;
+    body?: string;
+    seo?: { keywords?: unknown };
+  };
+  citations?: Array<{ url?: string; label?: string }>;
+  clocks?: { publishedAt?: string; capturedAt?: string };
+}
+
+const asString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+const normalizeDelivery = (payload: FeedDelivery) => {
+  const content = payload.content && typeof payload.content === 'object' ? payload.content : null;
+  const title = asString(content?.title) || asString(payload.title);
+  const summary = asString(content?.summary) || asString(content?.body) || asString(payload.summary);
+  const citations = Array.isArray(payload.citations) ? payload.citations : [];
+  const citationUrl = citations.map((item) => asString(item?.url)).find(Boolean) ?? '';
+  const url = asString(payload.url) || citationUrl;
+  const publishedAt =
+    asString(payload.clocks?.publishedAt) ||
+    asString(payload.clocks?.capturedAt) ||
+    asString(payload.publishedAt);
+  const keywords = Array.isArray(content?.seo?.keywords)
+    ? content.seo.keywords.filter((item): item is string => typeof item === 'string')
+    : [];
+  const tags = Array.isArray(payload.tags) ? payload.tags : keywords;
+  const citationLabel = asString(citations.find((item) => asString(item?.label))?.label);
+  return { title, summary, url, publishedAt, tags, citationLabel };
+};
+
+function classifyHeadline(flag: number, tags: string[], title: string): { headline: boolean; badge: string } {
+  const text = `${tags.join(' ')} ${title}`.toLowerCase();
+  if (flag === 1) return { headline: true, badge: '编辑精选' };
+  if (/新项目|new project|launch|首次开源|开源.*引擎/.test(text)) return { headline: true, badge: '新项目' };
+  if (/重大|major|breaking|大更新|新增.*语言|runtime/.test(text)) return { headline: true, badge: '大更新' };
+  if (/基金|fund|governance|治理|生态|ecosystem/.test(text)) return { headline: true, badge: '生态看点' };
+  return { headline: false, badge: '' };
 }
 
 function mapTopic(tags: string[]): OssNewsItem['topic'] {
@@ -195,7 +241,7 @@ async function readNewsFromD1(db: D1Database, siteId: string | undefined): Promi
   // 运营点「忽略新闻」才置 ignored（不采用）。头条只取未忽略、非撤回项。
   const result = await db.prepare(
     `SELECT r.delivery_id, i.change_seq, r.revision, r.lifecycle, r.delivery_json, r.source_names_json,
-            r.received_at AS published_at
+            r.received_at AS published_at, i.headline, i.badge, i.opinion, i.note
      FROM band_feed_inbox i
      JOIN band_feed_revisions r ON r.site_id = i.site_id AND r.seq = i.change_seq
      WHERE i.site_id = ? AND i.news_status = 'pending' AND i.lifecycle != 'withdrawn'
@@ -209,37 +255,54 @@ async function readNewsFromD1(db: D1Database, siteId: string | undefined): Promi
   const out: OssNewsView[] = [];
   for (const row of result.results) {
     const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
-    if (!payload || !payload.title) continue;
+    if (!payload) continue;
+    const normalized = normalizeDelivery(payload);
+    if (!normalized.title) continue;
     const sources = parseJson<string[]>(row.source_names_json, []);
-    const tags = Array.isArray(payload.tags) ? payload.tags : [];
-    const published = payload.publishedAt || row.published_at || '';
+    const published = normalized.publishedAt || row.published_at || '';
+    const classified = classifyHeadline(row.headline || 0, normalized.tags, normalized.title);
     out.push({
-      topic: mapTopic(tags),
+      topic: mapTopic(normalized.tags),
       year: published.slice(0, 4) || OSS_SEED_SNAPSHOT_DATE.slice(0, 4),
+      publishedAt: /^\d{4}-\d{2}-\d{2}/.test(published) ? published.slice(0, 10) : undefined,
       date: published.slice(5, 10).replace('-', '.'),
-      source: sources[0] || 'Feed',
-      title: payload.title,
-      url: payload.url || '#',
+      source: sources[0] || normalized.citationLabel || 'Feed',
+      title: normalized.title,
+      url: normalized.url || '#',
       relatedSlug: payload.relatedSlug,
-      brief: payload.summary || '',
-      note: payload.summary || '',
-      opinion: '',
+      brief: normalized.summary,
+      note: asString(row.note) || normalized.summary,
+      opinion: asString(row.opinion) || asString(row.note) || normalized.summary,
+      headline: classified.headline,
+      badge: asString(row.badge) || classified.badge,
       source_kind: 'd1',
     });
   }
-  return out;
+  return out.sort((a, b) => `${b.year}-${b.date}`.localeCompare(`${a.year}-${a.date}`));
+}
+
+async function readStarWeeksFromD1(db: D1Database): Promise<OssStarWeek[]> {
+  const result = await db.prepare(
+    `SELECT slug, week_start, stars_added FROM oss_star_weeks ORDER BY week_start ASC, slug ASC`,
+  ).all<{ slug: string; week_start: number; stars_added: number }>();
+  if (!result.success) {
+    throw new Error(`oss_star_weeks query failed: ${result.error || 'unknown error'}`);
+  }
+  return result.results.map((row) => ({ slug: row.slug, weekStart: Number(row.week_start), starsAdded: Number(row.stars_added) }));
 }
 
 export async function getOssHomeData(env: CloudflareEnv): Promise<OssHomeData> {
   let d1Projects: OssProjectView[] = [];
   let d1News: OssNewsView[] = [];
+  let d1StarWeeks: OssStarWeek[] = [];
   let degraded: string | undefined;
 
   if (env.DB) {
     try {
-      [d1Projects, d1News] = await Promise.all([
+      [d1Projects, d1News, d1StarWeeks] = await Promise.all([
         readProjectsFromD1(env.DB),
         readNewsFromD1(env.DB, env.BAND_FEED_SITE_ID),
+        readStarWeeksFromD1(env.DB),
       ]);
     } catch (error) {
       degraded = 'D1 读取失败，已回退种子快照';
@@ -254,7 +317,10 @@ export async function getOssHomeData(env: CloudflareEnv): Promise<OssHomeData> {
   const source: DataSource = projectsSource === 'd1' || newsSource === 'd1' ? 'd1' : 'seed';
   const snapshotDate = projects.find((p) => p.snapshotDate)?.snapshotDate || OSS_SEED_SNAPSHOT_DATE;
 
-  return { projects, news, source, projectsSource, newsSource, snapshotDate, degraded };
+  return {
+    projects, news, source, projectsSource, newsSource, snapshotDate,
+    starWeeks: projectsSource === 'd1' ? d1StarWeeks : [], degraded,
+  };
 }
 
 /** 详情页：单项目按 slug 取（D1 优先，种子兜底）。 */

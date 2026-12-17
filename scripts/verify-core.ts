@@ -557,11 +557,55 @@ test('ossStore reads projects and feed news from real D1 schema without degradin
        VALUES ('niux', 'del_test', ?, 1, 'active', 'pending')`,
     ).run(seq);
 
+    const nestedDelivery = {
+      id: 'del_nested',
+      runId: 'run_test',
+      tenantId: 'tenant_test',
+      clusterId: 'cluster_test',
+      kind: 'news.article',
+      content: {
+        schemaVersion: 1,
+        title: 'GitHub 热门项目头条',
+        summary: '来自 Feed 的真实投递结构',
+        body: '正文内容',
+        coverImageUrl: null,
+        keyFacts: [],
+        seo: { keywords: ['ai'] },
+      },
+      citations: [
+        { url: 'https://github.com/example/project', label: 'GitHub Daily Trending Repositories', capturedAt: '2026-12-17T04:00:00Z' },
+      ],
+      clocks: { observedAt: null, capturedAt: '2026-12-17T04:00:00Z', publishedAt: '2026-12-17T04:37:36.020Z' },
+      lifecycle: 'active',
+      conflict: {},
+      extensions: {},
+      revision: 1,
+    };
+    sqlite.prepare(
+      `INSERT INTO band_feed_revisions
+       (site_id, change_id, sync_id, delivery_id, op, revision, lifecycle, superseded, delivery_json, source_names_json)
+       VALUES ('niux', 'chg_nested', 'sync_test', 'del_nested', 'upsert', 1, 'active', 0, ?, '["GitHub Daily Trending Repositories"]')`,
+    ).run(JSON.stringify(nestedDelivery));
+    const { seq: nestedSeq } = sqlite.prepare("SELECT seq FROM band_feed_revisions WHERE site_id = 'niux' AND change_id = 'chg_nested'").get() as { seq: number };
+    sqlite.prepare(
+      `INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status)
+       VALUES ('niux', 'del_nested', ?, 1, 'active', 'pending')`,
+    ).run(nestedSeq);
+
     const data = await getOssHomeData(env);
     assert.equal(data.degraded, undefined);
     assert.equal(data.projectsSource, 'd1');
     assert.equal(data.newsSource, 'd1');
-    assert.equal(data.news[0]?.title, '测试头条');
+    assert.equal(data.news[0]?.title, 'GitHub 热门项目头条');
+    assert.equal(data.news[0]?.brief, '来自 Feed 的真实投递结构');
+    assert.equal(data.news[0]?.url, 'https://github.com/example/project');
+    assert.equal(data.news[0]?.source, 'GitHub Daily Trending Repositories');
+    assert.equal(data.news[0]?.date, '12.17');
+    assert.equal(data.news[0]?.topic, 'ai');
+    assert.equal(data.news[1]?.title, '测试头条');
+    assert.ok(data.news[0].date >= data.news[1].date, 'news must be sorted by normalized date descending');
+    assert.equal(typeof data.news[0]?.headline, 'boolean');
+    assert.equal(typeof data.news[0]?.badge, 'string');
   } finally {
     sqlite.close();
   }

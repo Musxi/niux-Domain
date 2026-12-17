@@ -1,151 +1,209 @@
 ---
 /**
- * V16 首页：项目货架 + 开源头条栏 + 开发者域名/GEO 双 Tab。
- * 数据由页面从 ossStore 注入（D1 优先、种子降级），客户端不写死项目常量。
- * 壳层（侧栏/顶栏/页脚/抽屉）由 TerminalLayout 提供；
- * 交互（筛选/展开/收藏/双Tab/详情抽屉/搜索/移动抽屉）见 src/scripts/terminalShell.ts。
+ * 首页：按设计稿恢复的今日焦点 / 今日项目动态 / 今日新项目 + 原有开发者域名与 GEO 双 Tab。
+ * 今日内容按北京时间汇总；当天无内容时展示明确标注的最近快照，不把旧闻标成今天。
  */
 import type { OssHomeData } from '../../lib/server/ossStore';
 import { serializeTerminalClientData } from '../../lib/terminalClientData';
+import { buildOssRecent, buildOssToday } from '../../lib/ossInsights';
 
-interface Props {
-  data: OssHomeData;
-}
-const { data } = Astro.props;
-const { projects, news } = data;
-
-const clientData = serializeTerminalClientData(data, 'zh');
-
-const envOptions = ['全部', ...Array.from(new Set(projects.flatMap((p) => p.env)))];
-const digestTopics = [
-  { key: 'all', label: '最新' },
-  { key: 'pick', label: '精选' },
-  { key: 'updates', label: '项目更新' },
-  { key: 'ai', label: 'AI' },
-  { key: 'community', label: '开源生态' },
-];
-const matchesTopic = (n: (typeof news)[number], topic: string): boolean =>
-  topic === 'all' ? true : topic === 'pick' ? Boolean(n.editorial || n.topic === 'ai' || n.topic === 'feature') : n.topic === topic;
-const digestCounts = Object.fromEntries(digestTopics.map((t) => [t.key, news.filter((n) => matchesTopic(n, t.key)).length]));
-const digestInitialCount = Math.min(5, digestCounts.all);
-const digestHasMore = news.length > 5;
+interface Props { data: OssHomeData; lang?: 'zh' | 'en' }
+const { data, lang = 'zh' } = Astro.props;
+const isEn = lang === 'en';
+const clientData = serializeTerminalClientData(data, lang);
+const today = buildOssToday(data.projects, data.news, Date.now());
+const recent = today.items.length ? null : buildOssRecent(data.projects, data.news, Date.now());
+const visible = recent || today;
+const newsHref = isEn ? '/en/news' : '/news';
+const projectName = (slug: string) => data.projects.find((p) => p.slug === slug)?.name || '';
+const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
+const updateItems = [...visible.updates, ...visible.releases];
+const focusLabel = recent ? (isEn ? 'Focus items' : '焦点内容') : (isEn ? 'Today’s focus' : '今日焦点');
+const updatesLabel = recent ? (isEn ? 'Project activity' : '项目动态') : (isEn ? 'Project updates' : '今日项目动态');
+const projectsLabel = recent ? (isEn ? 'Project picks' : '项目速览') : (isEn ? 'New projects today' : '今日新项目');
+const emptyFocus = isEn ? 'No curated headlines today yet.' : '今天暂无新的精选头条。';
+const emptyUpdates = isEn ? 'No live project updates today yet.' : '今天暂无新的项目动态。';
+const featuredProjects = data.projects.slice(0, 3);
 ---
 
-<div class="nx-home" data-nx-home>
+<div class="nx-home nx-home-v5" data-nx-home data-nx-lang={lang}>
   <header class="hero compact">
-    <p class="eyebrow">项目介绍 · 开源头条 · 开发者域名</p>
-    <h1>从选项目到部署上线，<br />一站式拥有自己的开源服务。</h1>
-    <p class="heroSub">NiuX 帮你找到值得部署的开源项目，讲清它解决什么问题、适合谁、部署前要准备什么；开源头条跟进版本与维护动态，开发者域名与 GEO 检测优化帮你发布和曝光，让项目真正跑在自己的设备或云账号上。</p>
+    <p class="eyebrow">{isEn ? 'Projects · Open Source News · Developer Domains' : '项目介绍 · 开源头条 · 开发者域名'}</p>
+    <h1>{isEn
+      ? 'From picking a project to launching it, get your own open-source service in one place.'
+      : <>从选项目到部署上线，<br />一站式拥有自己的开源服务。</>}</h1>
+    <p class="heroSub">{isEn
+      ? 'NiuX helps you find open-source projects worth deploying, explains what they solve and what you need before launch; Open Source News tracks releases and maintenance, while developer domains and GEO audits help you publish and get discovered.'
+      : 'NiuX 帮你找到值得部署的开源项目，讲清它解决什么问题、适合谁、部署前要准备什么；开源头条跟进版本与维护动态，开发者域名与 GEO 检测优化帮你发布和曝光，让项目真正跑在自己的设备或云账号上。'}</p>
   </header>
 
-  <div class="homeGrid">
-    <section id="projects" class="introSection" aria-labelledby="projectsTitle">
-      <div class="sectionHead">
-        <div>
-          <h2 id="projectsTitle">开源项目介绍 <span class="sectionCount">共 {projects.length} 个</span></h2>
-          <p>编辑整理的说明与 NiuX 观点；GitHub 数据只作简短注脚，完整数据在项目详情。</p>
-        </div>
-        <label class="sorter">
-          <svg aria-hidden="true"><use href="#nx-filter"></use></svg>
-          <span id="envLabel">全部环境</span>
-          <svg class="chev" aria-hidden="true"><use href="#nx-down"></use></svg>
-          <select id="filters" aria-label="按部署方式筛选">
-            {envOptions.map((env) => <option value={env}>{env === '全部' ? '全部环境' : env}</option>)}
-          </select>
-        </label>
+  {data.degraded && <p class="degradedBannerV5" role="status">{isEn ? `Data source degraded: ${data.degraded}. Showing the last verified snapshot.` : `数据读取降级：${data.degraded}，当前展示最近一次可用快照。`}</p>}
+
+  <div id="today">
+    <div class="homeIntro">
+      <div>
+        <h2>{recent ? (isEn ? 'Recently updated' : '最近更新') : (isEn ? 'Today’s updates' : '今日更新')}<span class="dayMeta">{visible.date}</span></h2>
+        <p>{recent
+          ? (isEn
+              ? `No new items on ${today.date} (Asia/Shanghai); showing the latest snapshot from ${visible.date}, not labelled as today.`
+              : `北京时间 ${today.date} 暂无新增内容；以下为最近一次可用快照（${visible.date}），不标作今日。`)
+          : (isEn ? 'Only today’s latest items appear here; the project library now lives in Open Source News.' : '只展示当天最新内容；项目库已收拢到「开源头条」。')}</p>
       </div>
-      <div id="shelf" class="introList" aria-live="polite"></div>
-      <button type="button" id="more" aria-expanded="false"></button>
+      <a class="moreLink" href={`${newsHref}#library`}>{isEn ? 'See trends & project library in Open Source News →' : '去开源头条看趋势与项目库 →'}</a>
+    </div>
+
+    <section class="block" id="todayFocus" data-today-kind="headlines" aria-labelledby="todayFocusTitle">
+      <div class="blockHead">
+        <div><h2 id="todayFocusTitle">{focusLabel}<span>{visible.headlines.length} {isEn ? 'items' : '条'}</span></h2></div>
+        <span class="meta">{isEn ? `Curated · ${visible.date}` : `编辑精选 · ${visible.date}`}</span>
+      </div>
+      {visible.headlines.length ? (
+        <div class="feature-grid">
+          {visible.headlines.map((item) => {
+            const pName = item.projectName || projectName(item.slug);
+            return (
+              <button type="button" class="feature" data-v5-news={Number(item.index)}>
+                <div class="metaRow">
+                  <span class="kicker">{esc(item.source || 'NiuX')}</span>
+                  {item.badge && <><span>·</span><span>{esc(item.badge)}</span></>}
+                  <span>·</span><span>{esc(item.date)}</span>
+                  {pName && <><span>·</span><span>{esc(pName)}</span></>}
+                </div>
+                <h3>{esc(item.title)}</h3>
+                {item.brief && <p>{esc(item.brief)}</p>}
+                {item.opinion && <div class="why"><b>{isEn ? 'Why read' : '为什么值得看'}</b>{esc(item.opinion)}</div>}
+              </button>
+            );
+          })}
+        </div>
+      ) : <p class="todayEmptyV5">{emptyFocus}</p>}
     </section>
 
-    <aside class="newsRail" aria-labelledby="digestTitle">
-      <div class="newsRailHead">
-        <div><p class="eyebrow">编辑筛选 · 来源可查</p><h2 id="digestTitle">开源头条</h2></div>
-        <a class="moreLink" href="/news">全部头条 →</a>
+    <section class="block" data-today-kind="updates" aria-labelledby="todayUpdatesTitle">
+      <div class="blockHead">
+        <div><h2 id="todayUpdatesTitle">{updatesLabel}<span>{updateItems.length} {isEn ? 'items' : '条'}</span></h2></div>
+        <span class="meta">{isEn ? 'Releases & maintenance' : '版本与维护动态'}</span>
       </div>
-      <div id="digestTopics" class="digestTopics" role="group" aria-label="头条分类">
-        {digestTopics.map((t) => (
-          <button type="button" data-nx-digest-topic={t.key} aria-pressed={t.key === 'all' ? 'true' : 'false'}>{t.label}<span class="topicCount">{digestCounts[t.key]}</span></button>
-        ))}
+      {updateItems.length ? (
+        <div class="itemList">
+          {updateItems.map((item) => {
+            const pName = item.projectName || projectName(item.slug);
+            const attrs = item.kind === 'release'
+              ? { 'data-nx-detail': item.slug }
+              : { 'data-v5-news': String(Number(item.index)) };
+            return (
+              <button type="button" class="item" {...attrs}>
+                <span class="idx">{esc(item.kind === 'release' ? (isEn ? 'REL' : '版本') : item.date)}</span>
+                <div class="body">
+                  <h3>{esc(item.title)}</h3>
+                  {item.brief && <p>{esc(item.brief)}</p>}
+                </div>
+                <div class="right"><b>{item.kind === 'release' ? (isEn ? 'Release' : '版本发布') : (isEn ? 'Update' : '项目动态')}</b>{esc(pName || item.source || item.slug)}</div>
+              </button>
+            );
+          })}
+        </div>
+      ) : <p class="todayEmptyV5">{emptyUpdates}</p>}
+    </section>
+
+    <section class="block" data-today-kind="projects" aria-labelledby="todayNewTitle">
+      <div class="blockHead">
+        <div><h2 id="todayNewTitle">{projectsLabel}<span>{data.projects.length} {isEn ? 'projects' : '个'}</span></h2></div>
+        <a href={`${newsHref}#library`}>{isEn ? 'Project library lives in Open Source News →' : '项目库收拢在开源头条 →'}</a>
       </div>
-      <p id="digestSummary" class="feedSummary railSummary">{news.length ? `当前分类 ${news.length} 条 · 已显示 ${digestInitialCount} 条` : '当前分类 0 条'}</p>
-      <div id="digest" class="railList"></div>
-      <button type="button" class="expand" id="digestMore" aria-expanded="false" hidden={!digestHasMore}>{`加载更多（还剩 ${Math.max(0, news.length - digestInitialCount)} 条）↓`}</button>
-      <div class="railNote">
-        <b>项目介绍与头条怎么分工</b>
-        <p>项目介绍回答“它是什么、适合谁、怎么开始”；开源头条记录版本变化、维护动态与我们的判断。两者互补，不重复。</p>
-      </div>
-    </aside>
+      {featuredProjects.length ? (
+        <div class="itemList">
+          {featuredProjects.map((project, index) => (
+            <button type="button" class="item" data-nx-detail={project.slug}>
+              <span class="idx">{String(index + 1).padStart(2, '0')}</span>
+              <div class="body">
+                <h3>{esc(project.name)}</h3>
+                <p>{esc(project.desc || project.lead)}</p>
+                <div class="tags">
+                  {project.tags.slice(0, 3).map((tag) => <span class="tag">{esc(tag)}</span>)}
+                  {project.snapshot.license && <span class="tag">{esc(project.snapshot.license)}</span>}
+                </div>
+              </div>
+              <div class="right"><b>{esc(project.starsText || `${project.snapshot.stars} ★`)}</b>{isEn ? 'Snapshot' : '项目收录'}</div>
+            </button>
+          ))}
+        </div>
+      ) : <p class="todayEmptyV5">{isEn ? 'No projects available yet.' : '暂无项目数据。'}</p>}
+    </section>
+
+    <p class="todayNoteV5">{isEn
+      ? `Snapshot date ${data.snapshotDate} · news items come from curated feed or seed baseline; releases and projects come from repository snapshots.`
+      : `快照日期 ${data.snapshotDate} · 头条与动态来自精选 Feed 或种子基线；版本发布与项目信息来自仓库快照。`}</p>
   </div>
 
   <section id="domains" class="serviceWrap" aria-labelledby="serviceTitle">
     <div class="sectionHead">
       <div>
-        <p class="eyebrow">上线之后</p>
-        <h2 id="serviceTitle">开发者域名与 GEO</h2>
-        <p>从同一个网站地址出发：给项目一个易记入口，再让 AI 读懂并引用你的项目。</p>
+        <p class="eyebrow">{isEn ? 'AFTER LAUNCH' : '上线之后'}</p>
+        <h2 id="serviceTitle">{isEn ? 'Developer domains & GEO' : '开发者域名与 GEO'}</h2>
+        <p>{isEn ? 'Start from one site address: give your project an easy entry point, then help AI understand and cite it.' : '从同一个网站地址出发：给项目一个易记入口，再让 AI 读懂并引用你的项目。'}</p>
       </div>
     </div>
     <div class="servicePanel">
-      <div class="svcTabs" role="tablist" aria-label="开发者服务">
-        <button type="button" role="tab" id="tab-domain" aria-controls="svc-domain" aria-selected="true" data-nx-svc="domain">开发者域名</button>
-        <button type="button" role="tab" id="tab-geo" aria-controls="svc-geo" aria-selected="false" data-nx-svc="geo" tabindex="-1">GEO 检测与优化</button>
-        <span class="svcHint">都从同一个域名开始</span>
+      <div class="svcTabs" role="tablist" aria-label={isEn ? 'Developer services' : '开发者服务'}>
+        <button type="button" role="tab" id="tab-domain" aria-controls="svc-domain" aria-selected="true" data-nx-svc="domain">{isEn ? 'Developer domains' : '开发者域名'}</button>
+        <button type="button" role="tab" id="tab-geo" aria-controls="svc-geo" aria-selected="false" data-nx-svc="geo" tabindex="-1">{isEn ? 'GEO audit & optimization' : 'GEO 检测与优化'}</button>
+        <span class="svcHint">{isEn ? 'Both start from the same domain' : '都从同一个域名开始'}</span>
       </div>
       <div class="svcBody" id="svc-domain" role="tabpanel" aria-labelledby="tab-domain">
         <div class="svcCopy">
-          <h3>给已上线的项目一个易记地址</h3>
-          <p>查询名称不预留，未验证不跳转。提交申请前需要验证 NiuX 账号与网站管理权，审核期间占用 1 个免费名额；审核通过后才启用 302 跳转。</p>
+          <h3>{isEn ? 'Give a live project an easy-to-remember address' : '给已上线的项目一个易记地址'}</h3>
+          <p>{isEn ? 'Searching a name does not reserve it; nothing redirects until verification. Before applying you need a verified NiuX account and site control; a free slot is held during review, and the 302 redirect is enabled only after approval.' : '查询名称不预留，未验证不跳转。提交申请前需要验证 NiuX 账号与网站管理权，审核期间占用 1 个免费名额；审核通过后才启用 302 跳转。'}</p>
           <ol class="svcFlow">
-            <li><b>查询名称</b><span>选择后缀，确认是否可申请</span></li>
-            <li><b>验证归属</b><span>核对账号与网站管理权</span></li>
-            <li><b>人工审核</b><span>通过后启用公开跳转</span></li>
+            <li><b>{isEn ? 'Search a name' : '查询名称'}</b><span>{isEn ? 'Choose a suffix and check availability' : '选择后缀，确认是否可申请'}</span></li>
+            <li><b>{isEn ? 'Verify ownership' : '验证归属'}</b><span>{isEn ? 'Confirm account and site control' : '核对账号与网站管理权'}</span></li>
+            <li><b>{isEn ? 'Manual review' : '人工审核'}</b><span>{isEn ? 'Enable the public redirect after approval' : '通过后启用公开跳转'}</span></li>
           </ol>
-          <div class="svcLinks"><a href="/register">我的域名与 DNS →</a><a href="/help">申请条件</a></div>
+          <div class="svcLinks"><a href="/register">{isEn ? 'My domains & DNS →' : '我的域名与 DNS →'}</a><a href={isEn ? '/en/help' : '/help'}>{isEn ? 'Requirements' : '申请条件'}</a></div>
         </div>
         <div class="svcAction">
           <svg id="globe-ring" aria-hidden="true" viewBox="-110 -110 220 220"></svg>
-          <h4>查一个开发者域名</h4>
+          <h4>{isEn ? 'Check a developer domain' : '查一个开发者域名'}</h4>
           <form id="lookup" class="lookupForm" novalidate>
-            <input aria-label="域名前缀" id="prefix" placeholder="studio" maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
-            <select id="suffix" aria-label="选择域名后缀"><option>.niux.com</option><option>.dev.niux.com</option><option>.vip.niux.com</option></select>
-            <button type="submit">查域名</button>
+            <input aria-label={isEn ? 'Domain prefix' : '域名前缀'} id="prefix" placeholder="studio" maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <select id="suffix" aria-label={isEn ? 'Domain suffix' : '选择域名后缀'}><option>.niux.com</option><option>.dev.niux.com</option><option>.vip.niux.com</option></select>
+            <button type="submit">{isEn ? 'Check' : '查域名'}</button>
           </form>
           <p class="nx-formError" data-lookup-error hidden></p>
-          <p class="conditions"><span>查询不预留名称，未验证不跳转。</span></p>
+          <p class="conditions"><span>{isEn ? 'Searching does not reserve a name; nothing redirects until verified.' : '查询不预留名称，未验证不跳转。'}</span></p>
         </div>
       </div>
       <div class="svcBody" id="svc-geo" role="tabpanel" aria-labelledby="tab-geo" hidden>
         <div class="svcCopy">
-          <h3>让 AI 读懂、引用并推荐你的项目</h3>
-          <p>提交项目现有的域名或公开网址即可。先检查项目介绍和文档是否方便 AI 抓取与理解，再按结果优化页面结构、事实来源与常见问答，最后用同一组问题复测 AI 回答有没有引用你的内容。</p>
+          <h3>{isEn ? 'Make AI understand, cite and recommend your project' : '让 AI 读懂、引用并推荐你的项目'}</h3>
+          <p>{isEn ? 'Submit your existing domain or public URL. We check whether your intro and docs are crawlable and understandable, improve page structure, facts and FAQs, then retest whether AI answers cite your content.' : '提交项目现有的域名或公开网址即可。先检查项目介绍和文档是否方便 AI 抓取与理解，再按结果优化页面结构、事实来源与常见问答，最后用同一组问题复测 AI 回答有没有引用你的内容。'}</p>
           <ol class="svcFlow">
-            <li><b>检测</b><span>页面能否抓取、结构是否清晰、来源是否可核对</span></li>
-            <li><b>优化</b><span>补齐标题、摘要、FAQ 与可引用的事实来源</span></li>
-            <li><b>复测</b><span>同模型同问题，对比 AI 引用变化</span></li>
+            <li><b>{isEn ? 'Audit' : '检测'}</b><span>{isEn ? 'Crawlability, clear structure, checkable sources' : '页面能否抓取、结构是否清晰、来源是否可核对'}</span></li>
+            <li><b>{isEn ? 'Optimize' : '优化'}</b><span>{isEn ? 'Titles, summaries, FAQs and citable sources' : '补齐标题、摘要、FAQ 与可引用的事实来源'}</span></li>
+            <li><b>{isEn ? 'Retest' : '复测'}</b><span>{isEn ? 'Same model and questions, compare citations' : '同模型同问题，对比 AI 引用变化'}</span></li>
           </ol>
-          <div class="svcChecks"><span>抓取与站点地图</span><span>标题与结构化信息</span><span>可引用的事实来源</span><span>AI 回答来源核对</span></div>
-          <div class="svcLinks"><a href="/geo-studio">查看检测与优化步骤 →</a></div>
+          <div class="svcChecks"><span>{isEn ? 'Crawl & sitemap' : '抓取与站点地图'}</span><span>{isEn ? 'Titles & structured data' : '标题与结构化信息'}</span><span>{isEn ? 'Citable sources' : '可引用的事实来源'}</span><span>{isEn ? 'AI citation check' : 'AI 回答来源核对'}</span></div>
+          <div class="svcLinks"><a href={isEn ? '/en/geo-studio' : '/geo-studio'}>{isEn ? 'See audit & optimization steps →' : '查看检测与优化步骤 →'}</a></div>
         </div>
         <div class="svcAction geoIntro">
           <form id="geoForm" class="geoForm" novalidate>
-            <h4>先检测你的项目网址</h4>
+            <h4>{isEn ? 'Audit your project URL first' : '先检测你的项目网址'}</h4>
             <div class="geoField">
-              <input id="geoUrl" name="domain" type="text" inputmode="url" placeholder="https://your-project.example" aria-label="项目网址" autocomplete="off" spellcheck="false" required />
-              <button type="submit">开始检测</button>
+              <input id="geoUrl" name="domain" type="text" inputmode="url" placeholder="https://your-project.example" aria-label={isEn ? 'Project URL' : '项目网址'} autocomplete="off" spellcheck="false" required />
+              <button type="submit">{isEn ? 'Start audit' : '开始检测'}</button>
             </div>
             <p class="nx-formError" data-geo-error hidden></p>
           </form>
           <div class="geoSteps">
-            <div><small>01 检查</small><b>AI 能抓到你的项目介绍吗？</b><p>核对抓取规则、站点地图与公开文档。</p></div>
-            <div><small>02 优化</small><b>页面是否说清“是什么、适合谁”？</b><p>改写标题与摘要，补充安装要求与常见问题。</p></div>
-            <div><small>03 复测</small><b>AI 回答引用了哪个网址？</b><p>用相同问题和模型再测，区分“提到项目名”与“引用你的文档”。</p></div>
+            <div><small>{isEn ? '01 CHECK' : '01 检查'}</small><b>{isEn ? 'Can AI crawl your project intro?' : 'AI 能抓到你的项目介绍吗？'}</b><p>{isEn ? 'Check crawl rules, sitemap and public docs.' : '核对抓取规则、站点地图与公开文档。'}</p></div>
+            <div><small>{isEn ? '02 OPTIMIZE' : '02 优化'}</small><b>{isEn ? 'Does the page say what it is and who it is for?' : '页面是否说清“是什么、适合谁”？'}</b><p>{isEn ? 'Rewrite titles and summaries, add setup requirements and FAQs.' : '改写标题与摘要，补充安装要求与常见问题。'}</p></div>
+            <div><small>{isEn ? '03 RETEST' : '03 复测'}</small><b>{isEn ? 'Which URL do AI answers cite?' : 'AI 回答引用了哪个网址？'}</b><p>{isEn ? 'Retest with the same questions and model; separate mentions from citations.' : '用相同问题和模型再测，区分“提到项目名”与“引用你的文档”。'}</p></div>
           </div>
-          <p class="note">检测与优化在 GEO 工作台完成，提交后自动带入该网址。</p>
+          <p class="note">{isEn ? 'Audit and optimization happen in the GEO workbench; your URL is filled in automatically.' : '检测与优化在 GEO 工作台完成，提交后自动带入该网址。'}</p>
         </div>
       </div>
     </div>
   </section>
-</div>
 
-<script type="application/json" id="nx-home-data" set:html={clientData} />
+  <script type="application/json" id="nx-home-data" set:html={clientData} />
+</div>

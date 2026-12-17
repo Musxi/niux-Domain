@@ -26,6 +26,10 @@ const migrations = [
 const migration009 = read('db/migrations/009_oss_project_library.sql').trim();
 const migration010 = read('db/migrations/010_oss_project_editorial_fields.sql').trim();
 const migration011 = read('db/migrations/011_oss_projects_seed.sql').trim();
+const migration012 = read('db/migrations/012_oss_gallery_and_editorial.sql').trim();
+const migration012Path = 'db/migrations/012_oss_gallery_and_editorial.sql';
+const migration013 = read('db/migrations/013_oss_growth.sql').trim();
+const migration013Path = 'db/migrations/013_oss_growth.sql';
 
 test('manual only, opt-in writes and verification, shared maintenance lock, no expressions in shell', () => {
   assert.deepEqual(Object.keys(init.on), ['workflow_dispatch']);
@@ -42,7 +46,12 @@ test('manual only, opt-in writes and verification, shared maintenance lock, no e
   const maintenanceRun = maintenance.jobs.maintain.steps.find(step => step.run).run;
   assert.match(maintenanceRun, /POST "\$\{BASE_URL\}\/api\/admin\/oss\/sync"/);
   assert.match(maintenanceRun, /Authorization: Bearer \$\{CRON_SECRET\}/);
-  assert.match(maintenanceRun, /OSS snapshot sync failed/);
+  assert.match(maintenanceRun, /OSS snapshot batch failed/);
+  assert.match(maintenanceRun, /\/api\/admin\/oss\/discover/);
+  assert.match(maintenanceRun, /date -u \+%u/);
+  assert.match(maintenanceRun, /date -u \+%H/);
+  assert.match(maintenanceRun, /Invalid OSS sync response fields/);
+  assert.match(maintenanceRun, /reported failed or pending stages/);
   assert.equal(job.env.DB_NAME, '${{ inputs.database }}');
   assert.match(job.env.SCHEMA_QUERY, /^SELECT\b[^;]*\bFROM sqlite_master\b[^;]*$/);
   assert.equal(inspect.id, 'inspect');
@@ -236,6 +245,8 @@ test('009 and 010 finish through explicit editorial and seed migrations without 
   for (const sql of plan(db009, '009', [
     'db/migrations/010_oss_project_editorial_fields.sql',
     'db/migrations/011_oss_projects_seed.sql',
+    migration012Path,
+    migration013Path,
   ])) db009.exec(sql);
   plan(db009, 'current', []);
   assert.deepEqual({ ...db009.prepare(
@@ -251,16 +262,27 @@ test('009 and 010 finish through explicit editorial and seed migrations without 
     VALUES ('legacy', 'Legacy', 'owner/repo', 'https://example.test/repo', 'custom', 'Custom')`);
   const writes010 = run(apply, '', { SCHEMA_STATE: '010', NEEDS_005: 'false' });
   assert.equal(writes010.status, 0, writes010.stderr);
-  assert.deepEqual(writes010.files, ['db/migrations/011_oss_projects_seed.sql']);
+  assert.deepEqual(writes010.files, ['db/migrations/011_oss_projects_seed.sql', migration012Path, migration013Path]);
   db010.exec(migration011);
-  const verified010 = run(verify, snapshot(db010));
-  assert.equal(verified010.status, 0, verified010.stderr);
-  assert.deepEqual(verified010.files, []);
+  for (const sql of plan(db010, '011', [migration012Path, migration013Path])) db010.exec(sql);
+  plan(db010, 'current', []);
   assert.deepEqual({ ...db010.prepare(
     `SELECT "desc" AS description, headline FROM oss_projects WHERE slug = 'legacy'`
   ).get() }, { description: 'custom', headline: 'Custom' });
   assert.ok(db010.prepare('SELECT count(*) AS n FROM oss_projects').get().n > 1);
   db010.close();
+});
+
+test('production-style 011 layout upgrades through 012 and 013 without schema.sql', () => {
+  const schema011 = schema.trimEnd().slice(0, -migration013.length).trimEnd().slice(0, -migration012.length).trimEnd();
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema011);
+  const [m12, m13] = plan(db, '011', [migration012Path, migration013Path]);
+  db.exec(m12);
+  plan(db, '012', [migration013Path]);
+  db.exec(m13);
+  plan(db, 'current', []);
+  db.close();
 });
 
 test('a partial 006 on either 005 layout cannot authorize any writes', () => {
@@ -393,4 +415,33 @@ test('inspect and verify reject missing 002–008 constraints even when all colu
     for (const step of [inspect, verify]) assertRejected(run(step, snapshot(db)));
     db.close();
   }
+});
+
+
+test('011 applies gallery and editorial columns without replaying seed data', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema005);
+  db.exec(migration006);
+  db.exec(read(progressMigration));
+  db.exec(read('db/migrations/008_geo_feed_references.sql'));
+  db.exec(migration009);
+  db.exec(migration010);
+  db.exec(migration011);
+  db.exec(`INSERT INTO oss_projects (slug, name, repo, repo_url, "desc", headline)
+    VALUES ('legacy', 'Legacy', 'owner/repo', 'https://example.test/repo', 'custom', 'Custom')`);
+  db.exec(`INSERT INTO band_feed_revisions (site_id, change_id, sync_id, delivery_id, op, revision, lifecycle, superseded, delivery_json, source_names_json)
+    VALUES ('site', 'change', 'sync', 'delivery', 'upsert', 1, 'active', 0, '{}', '[]')`);
+  db.exec(`INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status)
+    VALUES ('site', 'delivery', 1, 1, 'active', 'pending')`);
+  for (const sql of plan(db, '011', [migration012Path, migration013Path])) db.exec(sql);
+  plan(db, 'current', []);
+  const project = db.prepare('SELECT gallery_json FROM oss_projects WHERE slug = ?').get('immich');
+  assert.match(project.gallery_json, /\/images\/project-story\/folder-view-1\.webp/);
+  const legacy = db.prepare('SELECT gallery_json FROM oss_projects WHERE slug = ?').get('legacy');
+  assert.equal(legacy.gallery_json, '[]');
+  const inbox = db.prepare('SELECT headline, badge, opinion, note FROM band_feed_inbox WHERE delivery_id = ?').get('delivery');
+  assert.deepEqual({ ...inbox }, { headline: 0, badge: null, opinion: null, note: null });
+  assert.throws(() => db.exec('UPDATE band_feed_inbox SET headline = 2'), /CHECK/);
+  assert.ok(db.prepare('SELECT count(*) AS n FROM oss_projects').get().n > 1);
+  db.close();
 });

@@ -348,8 +348,8 @@ test('Telemetry API returns valid live snapshot, homepage routes render expected
       markers: [
         'data-theme="terminal"',
         'data-nx-home',
-        'id="projects"',
-        'id="digest"',
+        'id="today"',
+        'data-today-kind="headlines"',
         'id="domains"',
         'id="lookup"',
         'id="geoForm"',
@@ -358,14 +358,29 @@ test('Telemetry API returns valid live snapshot, homepage routes render expected
     },
     {
       route: '/en/',
+      markers: ['data-theme="terminal"', 'data-nx-home', 'id="today"', 'id="domains"', 'id="lookup"', 'id="geoForm"', 'id="nx-home-data"'],
+    },
+    {
+      route: '/news',
       markers: [
-        'data-hero-telemetry',
-        'id="telemetry-curve-svg"',
-        'id="telemetry-world-svg"',
-        'id="preview-fqdn"',
+        'data-v5-news-page', 'growthBoardV5', 'data-v5-tab="headlines"', 'data-v5-tab="updates"',
+        'id="v5FeedList"', 'id="library"', 'libEmbeddedV5', 'data-v5-projects', 'id="nx-home-data"',
       ],
     },
+    {
+      route: '/en/news',
+      markers: ['data-v5-news-page', 'growthBoardV5', 'data-v5-tab="headlines"', 'id="library"', 'libEmbeddedV5'],
+    },
+    {
+      route: '/projects/immich',
+      markers: ['data-nx-detail-page', 'pdGallery', 'data-nx-lightbox', 'pdSide'],
+    },
   ];
+  for (const [legacyRoute, target] of [['/projects', '/news'], ['/en/projects', '/en/news']] as const) {
+    const res = await fetch(`${BASE_URL}${legacyRoute}`, { redirect: 'manual' });
+    assert.ok([301, 302, 307, 308].includes(res.status), `${legacyRoute} should redirect, got ${res.status}`);
+    assert.ok((res.headers.get('location') || '').startsWith(target), `${legacyRoute} redirects to ${res.headers.get('location')}`);
+  }
 
   for (const { route: homeRoute, markers } of homeExpectations) {
     const { status, html } = await fetchHtml(homeRoute);

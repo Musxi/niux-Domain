@@ -1,0 +1,32 @@
+---
+/** 内联 SVG 图表：全部使用主题变量，不做客户端绘图。 */
+interface Props {
+  weeks: number[];
+  variant?: 'area' | 'bars';
+  label?: string;
+}
+const { weeks = [], variant = 'area', label = '近 52 周提交趋势' } = Astro.props;
+const values = Array.isArray(weeks) && weeks.length ? weeks.slice(-52) : Array.from({ length: 52 }, () => 0);
+const width = variant === 'bars' ? 400 : 520;
+const height = variant === 'bars' ? 84 : 160;
+const max = Math.max(1, ...values);
+
+const bars = values.map((value, index) => {
+  const slot = width / values.length;
+  const barHeight = Math.max(2, (value / max) * (height - 8));
+  return `<rect x="${(index * slot).toFixed(1)}" y="${(height - barHeight).toFixed(1)}" width="${Math.max(1, slot - 1.4).toFixed(1)}" height="${barHeight.toFixed(1)}" rx="1" fill="var(--accent)" opacity="${value ? '.8' : '.2'}"/>`;
+}).join('');
+
+const pad = 8;
+const step = (width - pad * 2) / Math.max(1, values.length - 1);
+const points = values.map((value, i) => [pad + i * step, height - pad - (value / max) * (height - pad * 2)]);
+const line = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+const area = `${line} L ${(pad + (values.length - 1) * step).toFixed(1)} ${height - pad} L ${pad} ${height - pad} Z`;
+---
+
+{variant === 'bars'
+  ? <svg class="nxEcoBars" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label} set:html={bars} />
+  : <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      <path d={area} fill="var(--accent)" opacity=".18" />
+      <path d={line} fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+    </svg>}

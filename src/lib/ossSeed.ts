@@ -32,8 +32,11 @@ export interface OssSnapshot {
   updated: string;
 }
 
+export type OssCategory = 'cloud' | 'selfhost' | 'ai' | 'dev' | 'other';
+
 export interface OssProject {
   slug: string;
+  category?: OssCategory;
   name: string;
   desc: string;
   headline: string;
@@ -50,6 +53,7 @@ export interface OssProject {
   tryUrl?: string;
   modelUrl?: string;
   art?: string;
+  gallery?: string[];
   order: number;
   snapshot: OssSnapshot;
 }
@@ -65,6 +69,8 @@ export interface OssNewsItem {
   note: string;
   opinion: string;
   editorial?: boolean;
+  headline?: boolean;
+  badge?: string;
 }
 
 const langs = (...pairs: [string, number][]): OssLangShare[] =>
@@ -75,7 +81,7 @@ export const OSS_SEED_SNAPSHOT_DATE = '2026-12-14';
 
 export const OSS_PROJECT_SEED: OssProject[] = [
   {
-    slug: 'chat', name: 'LLM Chat', desc: '用 Cloudflare Workers 搭一个 AI 聊天页',
+    slug: 'chat', category: 'cloud', name: 'LLM Chat', desc: '用 Cloudflare Workers 搭一个 AI 聊天页',
     headline: 'LLM Chat：用一个官方模板搭出 AI 聊天页',
     lead: 'Cloudflare 的 LLM Chat 模板把对话界面、聊天接口和 Workers AI 串在一起。适合想先给站点加一个对话框、再慢慢改提示词和界面的开发者。',
     view: '别从零搭聊天框。先用模板跑通“提问—模型—回复”的链路，再决定要不要换成自己的界面或模型。',
@@ -91,14 +97,23 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'immich', name: 'Immich', desc: '把手机相册自动备份到自己的 NAS',
+    slug: 'immich', category: 'selfhost', name: 'Immich', desc: '把手机相册自动备份到自己的 NAS',
     headline: 'Immich：把手机相册备份回自己的 NAS',
     lead: 'Immich 把手机自动备份、相册浏览、人脸与地点检索放在同一个自托管服务里。已有照片目录可以保留，家人也能通过网页或 App 一起整理。',
     view: '先用外部图库接住旧照片，再迁移手机备份。相册之外，仍然需要一份独立的冷备份。',
     tags: ['Docker Compose', 'NAS / Linux'], env: ['VPS', '本地部署'],
     repo: 'immich-app/immich', repoUrl: 'https://github.com/immich-app/immich', docsUrl: 'https://docs.immich.app/install/',
     action: '部署方式', needs: '需要持久化存储，提前规划好照片、数据库与独立备份的位置。先阅读当前稳定版的安装要求。',
-    art: '/images/project-story/folder-view-1.webp', order: 2,
+    art: '/images/project-story/folder-view-1.webp',
+    gallery: [
+      '/images/project-story/folder-view-1.webp',
+      '/images/project-story/immich-screenshots.webp',
+      '/images/project-story/backup-album-selection.webp',
+      '/images/project-story/facial-recognition-1.webp',
+      '/images/project-story/public-shared-link-form.webp',
+      '/images/project-story/shared-album-mobile.webp',
+    ],
+    order: 2,
     snapshot: {
       stars: 121526, forks: 7878, issues: 668, license: 'AGPL-3.0', language: 'TypeScript',
       langs: langs(['TypeScript', 56], ['Dart', 26], ['Svelte', 11], ['其他', 7]),
@@ -107,7 +122,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'portfolio', name: 'Portfolio Starter', desc: '把作品和博客放进同一个站点',
+    slug: 'portfolio', category: 'dev', name: 'Portfolio Starter', desc: '把作品和博客放进同一个站点',
     headline: 'Portfolio Starter Kit：把作品与博客收进同一个站点',
     lead: 'Vercel 的 Portfolio Starter Kit 基于 Next.js 和 MDX：项目案例、文章与个人介绍都在一个仓库里维护，部署到自己的 Vercel 账号即可。',
     view: '作品集的重点是内容结构，不是换皮。先写清三个项目案例，再考虑改样式。',
@@ -123,7 +138,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'phonon', name: 'Phonon / ptts', desc: '先在浏览器试听语音合成，再下载模型离线用',
+    slug: 'phonon', category: 'ai', name: 'Phonon / ptts', desc: '先在浏览器试听语音合成，再下载模型离线用',
     headline: 'Phonon / ptts：先在浏览器试听，再决定是否本地合成',
     lead: 'Phonon 提供可试听的语音合成模型，ptts 让模型在本机 CPU 上运行。按语言下载对应权重即可离线生成语音。',
     view: '做产品配音前，先用自己的文案试听，并分别核对引擎代码与模型权重的许可。',
@@ -139,7 +154,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'kuma', name: 'Uptime Kuma', desc: '监控网站是否在线，发布服务状态页',
+    slug: 'kuma', category: 'selfhost', name: 'Uptime Kuma', desc: '监控网站是否在线，发布服务状态页',
     headline: 'Uptime Kuma：给博客和自建服务做状态监控',
     lead: '用 Docker 或 Node 部署后，Uptime Kuma 按设定间隔检查网站、API 和端口；出现故障时发送通知，并把历史记录展示在公开状态页。',
     view: '自建服务上线后最缺的是一个能持续盯着的探针。它不替你做托管，但能把“什么时候挂了”讲清楚。',
@@ -155,7 +170,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'ollama', name: 'Ollama', desc: '在自己的电脑上下载和运行大模型',
+    slug: 'ollama', category: 'ai', name: 'Ollama', desc: '在自己的电脑上下载和运行大模型',
     headline: 'Ollama：在自己的电脑上运行大模型',
     lead: '一条命令下载模型并在本机运行，也能通过本地接口被自己的应用调用。不同模型的体积、内存与许可证需要分别核对。',
     view: '本地模型适合隐私敏感或离线试验；真要长期提供服务，再把算力、模型许可和运维成本一起算。',
@@ -171,7 +186,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'kitesurf', name: 'Kitesurf', desc: '让 AI 智能体用浏览器引擎读取网页',
+    slug: 'kitesurf', category: 'cloud', name: 'Kitesurf', desc: '让 AI 智能体用浏览器引擎读取网页',
     headline: 'Kitesurf：让智能体借浏览器引擎读网页',
     lead: 'Cloudflare 开源的浏览器引擎面向 AI 智能体：读取需要执行脚本才能显示的页面，把内容交给应用处理。可以本地运行，也能部署到自己的 Workers 账号。',
     view: '先在本地用自己的目标网页试效果；要长期部署到 Workers，记得核对套餐和账号用量。',
@@ -187,7 +202,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'd1', name: 'Worker + D1', desc: '用一个 Worker 查询 D1 数据库',
+    slug: 'd1', category: 'cloud', name: 'Worker + D1', desc: '用一个 Worker 查询 D1 数据库',
     headline: 'Worker + D1：从一次数据库查询开始',
     lead: 'Cloudflare 的官方模板展示如何让 Worker 绑定 D1 数据库、执行查询并把结果作为接口返回。',
     view: '想了解 Cloudflare 上的应用与数据怎样放一起，这个模板比文档更直观。',
@@ -203,7 +218,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'coolify', name: 'Coolify', desc: '在自己的服务器上部署应用和数据库',
+    slug: 'coolify', category: 'selfhost', name: 'Coolify', desc: '在自己的服务器上部署应用和数据库',
     headline: 'Coolify：把应用和数据库部署在自己的服务器',
     lead: 'Coolify 连接你管理的服务器与 Git 仓库，用网页管理应用、环境变量、数据库和发布记录，接近 Heroku 式体验的自托管方案。',
     view: '需要一台你真正负责的服务器。先把备份与升级节奏定好，再往上放生产服务。',
@@ -219,7 +234,7 @@ export const OSS_PROJECT_SEED: OssProject[] = [
     },
   },
   {
-    slug: 'infire', name: 'Infire', desc: '研究 Rust 推理引擎如何让多张 GPU 分工',
+    slug: 'infire', category: 'ai', name: 'Infire', desc: '研究 Rust 推理引擎如何让多张 GPU 分工',
     headline: 'Infire：读懂多张 GPU 怎样分担长提示词',
     lead: 'Cloudflare 开源的 Rust 推理引擎研究实现，展示长提示词如何切分到多张 GPU，以及推理过程中的任务调度。它不是开箱即用的产品，而是一份可以读的工程实现。',
     view: '关心推理性能的人值得看代码和说明；只想给网站加对话框，可以从 LLM Chat 模板开始。',
@@ -238,63 +253,63 @@ export const OSS_PROJECT_SEED: OssProject[] = [
 
 export const OSS_NEWS_SEED: OssNewsItem[] = [
   {
-    topic: 'feature', date: '12.14', source: 'NiuX 编辑部', title: '用 Immich 管理旧照片，要重新整理文件夹吗？',
+    topic: 'feature', date: '12.14', headline: true, badge: '编辑精选', source: 'NiuX 编辑部', title: '用 Immich 管理旧照片，要重新整理文件夹吗？',
     url: '/projects/immich', relatedSlug: 'immich', editorial: true,
     brief: '保留 NAS 里的原有目录，也能让家人按人脸、地点和日期找照片。我们从接入已有图库讲到手机备份和相册共享。',
     note: '从保留已有文件夹开始，一步步了解 Immich 怎样组织手机与 NAS 上的照片。',
     opinion: '先试外部图库。你可以保留原有目录，家人也能直接按人找照片。',
   },
   {
-    topic: 'ai', date: '12.11', source: 'Cloudflare', title: 'Cloudflare 开源推理引擎 Infire',
+    topic: 'ai', date: '12.11', headline: true, badge: '新项目', source: 'Cloudflare', title: 'Cloudflare 开源推理引擎 Infire',
     url: 'https://blog.cloudflare.com/open-sourcing-infire/', relatedSlug: 'infire',
     brief: 'Cloudflare 公开了推理引擎的研究实现，展示如何把一段很长的提示词分给多张 GPU 处理。',
     note: 'Cloudflare 开源了用 Rust 编写的推理引擎 Infire，展示长提示词如何切分到多张 GPU。',
     opinion: '如果你想看长提示词怎样分给多张 GPU，值得读 Infire 的实现。只想给网站加个对话框，可以直接从 LLM Chat 模板开始。',
   },
   {
-    topic: 'ai', date: '12.10', source: 'Gradium', title: 'Phonon 新增 10 种语言，可在本机合成语音',
+    topic: 'ai', date: '12.10', headline: true, badge: '大更新', source: 'Gradium', title: 'Phonon 新增 10 种语言，可在本机合成语音',
     url: 'https://huggingface.co/blog/phonon-15-languages', relatedSlug: 'phonon',
     brief: '新增日语、韩语等 10 种语言。下载需要的语种后，就能在自己的电脑上把文字转成语音。',
     note: 'Phonon 新增 10 种语言，可在本机 CPU 上合成语音，无需专用 GPU。',
     opinion: '做产品配音前，先试听自己的文案。语音引擎和模型权重各有许可，能运行代码不一定能把生成的语音用于商业项目。',
   },
   {
-    topic: 'updates', date: '12.05', source: 'Ollama', title: 'Ollama 更新 MLX 运行时，长对话可以断点续接',
+    topic: 'updates', date: '12.05', headline: true, badge: '大更新', source: 'Ollama', title: 'Ollama 更新 MLX 运行时，长对话可以断点续接',
     url: 'https://github.com/ollama/ollama/releases/tag/v0.40.22', relatedSlug: 'ollama',
     brief: 'MLX 运行时可以把闲置对话保存到磁盘。重启或切换模型后，长提示词不必每次都从头处理。',
     note: 'Ollama 的 MLX 运行时可在重启后接续长对话，减少长提示词重复处理。',
     opinion: '经常切换模型、反复用同一份长文档提问的人，更容易感受到这个变化。一次性的短问答可以暂时不用管它。',
   },
   {
-    topic: 'community', date: '12.02', source: 'OSI', title: '开源促进会董事会工作组公布治理改革进展',
+    topic: 'community', date: '12.02', headline: true, badge: '生态看点', source: 'OSI', title: '开源促进会董事会工作组公布治理改革进展',
     url: 'https://opensource.org/blog/evolving-how-osi-is-supervised-an-update-from-the-board-governance-wg',
     brief: '治理工作组介绍了开源促进会的监督机制，以及改革工作目前推进到了哪一步。',
     note: '开源促进会（OSI）的董事会治理工作组发布阶段性说明，介绍组织监督机制的改革进度。',
     opinion: '这份说明适合关心开源组织如何决策的读者。读的时候可以把工作组提出的建议和已生效的规则分开看。',
   },
   {
-    topic: 'updates', date: '12.01', source: 'Uptime Kuma', title: 'Uptime Kuma 修复网络设备监控配置的保存问题',
+    topic: 'updates', date: '12.01', headline: false, badge: '', source: 'Uptime Kuma', title: 'Uptime Kuma 修复网络设备监控配置的保存问题',
     url: 'https://github.com/louislam/uptime-kuma/releases/tag/2.5.13', relatedSlug: 'kuma',
     brief: '使用 SNMPv3 监控网络设备的用户，现在可以正常保存会话和用户名配置。',
     note: '2.5.13 修复了 SNMPv3 会话与用户名的保存问题。使用这类监控的站点可以在更新前核对版本说明。',
     opinion: '如果只用 HTTP 检查网站是否在线，这次修复和你关系不大。用 SNMPv3 监控设备的团队可以优先核对配置。',
   },
   {
-    topic: 'updates', date: '11.29', source: 'Coolify', title: 'Coolify 调整 Pi-hole 服务模板的默认 DNS',
+    topic: 'updates', date: '11.29', headline: false, badge: '', source: 'Coolify', title: 'Coolify 调整 Pi-hole 服务模板的默认 DNS',
     url: 'https://github.com/coollabsio/coolify/releases/tag/v4.7.10', relatedSlug: 'coolify',
     brief: '在自己的服务器上新建 Pi-hole 服务时，记得核对新版模板中的默认 DNS 配置。',
     note: 'Coolify 更新了 Pi-hole 服务模板的默认 DNS 配置。准备新建服务时，可先核对模板默认值和自己的网络需求。',
     opinion: '用模板新建服务前，先对照一下自己网络里的 DNS 配置。老实例是否受影响，要看它实际使用的配置。',
   },
   {
-    topic: 'updates', date: '11.19', source: 'Immich', title: 'Immich 修复相册浏览和监控导出问题',
+    topic: 'updates', date: '11.19', headline: false, badge: '', source: 'Immich', title: 'Immich 修复相册浏览和监控导出问题',
     url: 'https://github.com/immich-app/immich/releases/tag/v3.4.2', relatedSlug: 'immich',
     brief: '更新涉及幻灯片播放控件、相机信息显示和监控数据导出。',
     note: '这次版本修复涉及相册幻灯片的播放控件、相机信息显示等细节。更新前请核对官方变更记录，分别保存数据库和照片原件。',
     opinion: '有照片存档的家庭可以先试外部图库。保留原有文件夹，家人也能按人物找照片。相册之外仍需独立备份。',
   },
   {
-    topic: 'community', date: '11.09', source: 'Cloudflare', title: 'Vite 生态基金启动，首批资金面向开源项目与维护者',
+    topic: 'community', date: '11.09', headline: true, badge: '生态看点', source: 'Cloudflare', title: 'Vite 生态基金启动，首批资金面向开源项目与维护者',
     url: 'https://blog.cloudflare.com/launching-vite-ecosystem-fund/',
     brief: 'Cloudflare 公布首批资助对象和资金用途，涉及 Vite 生态中的开源项目及其维护者。',
     note: 'Cloudflare 公布 Vite 生态基金首笔资助计划，涉及开源项目及其维护者。原文列出了资助对象和用途。',

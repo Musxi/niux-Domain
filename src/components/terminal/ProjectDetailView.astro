@@ -1,125 +1,100 @@
 ---
-/**
- * V16 项目详情页：长文 + 项目资料 facts 卡 + 代码活跃度 + 相关头条。
- * 数据来自 ossStore（D1 优先、种子降级），页面只渲染服务端数据。
- */
+/** v5 项目详情页：两栏布局 + 瀑布流图集（图片与真实快照数据卡）+ 相关头条与动态流。 */
 import type { OssNewsView, OssProjectView } from '../../lib/server/ossStore';
+import { serializeTerminalClientData } from '../../lib/terminalClientData';
+import { deriveOssTypes, projectUpdateSummary, typeLabel } from '../../lib/ossOverview';
+import { resolveProjectGallery } from '../../lib/ossArt';
+import type { OssHomeData } from '../../lib/server/ossStore';
+import { buildOssInsights, formatRate } from '../../lib/ossInsights';
 
-interface Props {
-  project: OssProjectView;
-  relatedNews?: OssNewsView[];
-  lang?: 'zh' | 'en';
-}
-const { project, relatedNews = [], lang = 'zh' } = Astro.props;
+interface Props { project: OssProjectView; relatedNews?: OssNewsView[]; data?: OssHomeData; lang?: 'zh' | 'en' }
+const { project, relatedNews = [], data, lang = 'zh' } = Astro.props;
 const isEn = lang === 'en';
 const s = project.snapshot;
-const fmtNum = (n: number) => Number(n).toLocaleString('en-US');
-const shortDate = (d: string) => d ? String(d).slice(5, 10).replace('-', '.') : '—';
-
-const max = Math.max(1, ...s.weeks);
-const spark = s.weeks.map((v) =>
-  `<i style="height:${v ? Math.max(9, Math.round(v / max * 100)) : 3}%" title="${v} 次提交"></i>`).join('');
-
-const sections = [
-  { id: 'about', title: isEn ? `What ${project.name} solves` : `${project.name} 解决什么问题`, body: project.lead },
-  { id: 'fit', title: isEn ? 'Who it fits & what to prepare' : '适合谁、运行前要准备什么', body: project.needs },
-  { id: 'view', title: isEn ? 'NiuX view' : 'NiuX 观点', body: project.view },
-];
-const encodeNews = (n: OssNewsView) => encodeURIComponent(JSON.stringify(n));
+const fmt = (value: number) => Number(value || 0).toLocaleString('en-US');
+const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
+const trendSvg = (weeks: number[]) => {
+  const max = Math.max(1, ...weeks), width = 520, height = 160, pad = 8;
+  const step = (width - pad * 2) / Math.max(1, weeks.length - 1);
+  const points = weeks.map((v, i) => [pad + i * step, height - pad - (v / max) * (height - pad * 2)]);
+  const line = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  const area = `${line} L ${(pad + (weeks.length - 1) * step).toFixed(1)} ${height - pad} L ${pad} ${height - pad} Z`;
+  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="52-week commit trend"><path d="${area}" fill="var(--accent)" opacity=".2"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+};
+const update = projectUpdateSummary(project, relatedNews);
+const gallery = resolveProjectGallery(project);
+const insights = data ? buildOssInsights(data.projects, data.starWeeks, Date.now(), lang) : null;
+const growth = insights?.projectGrowth.find((row) => row.slug === project.slug) || null;
+const asOfWeek = insights?.window.asOfWeek ? new Date(insights.window.asOfWeek * 1000).toISOString().slice(0, 10) : '';
+const growthNote = !growth || growth.weeksCovered === 0
+  ? (isEn ? 'Star growth: waiting for weekly history sync' : '星标增长：等待首次周历史采集')
+  : growth.status === 'ok'
+    ? (isEn
+      ? `Star growth · last 4w +${fmt(growth.recent4w)} vs prior 4w ${fmt(growth.prev4w)} · ${formatRate(growth.rate)}${asOfWeek ? ` · as of week ${asOfWeek}` : ''}`
+      : `星标增长 · 近 4 周 +${fmt(growth.recent4w)} / 前 4 周 ${fmt(growth.prev4w)} · 增速 ${formatRate(growth.rate)}${asOfWeek ? ` · 截至周 ${asOfWeek}` : ''}`)
+    : (isEn
+      ? `Star growth · last 4w +${fmt(growth.recent4w)} vs prior 4w ${fmt(growth.prev4w)} · ${growth.status === 'insufficient_history' ? 'needs 8 complete weeks' : 'insufficient prior base'}${asOfWeek ? ` · as of week ${asOfWeek}` : ''}`
+      : `星标增长 · 近 4 周 +${fmt(growth.recent4w)} / 前 4 周 ${fmt(growth.prev4w)} · ${growth.status === 'insufficient_history' ? '需 8 个完整周' : '前 4 周基数不足'}${asOfWeek ? ` · 截至周 ${asOfWeek}` : ''}`);
+const sourceNote = isEn
+  ? `Source: GitHub · snapshot ${project.snapshotDate}${asOfWeek ? ` · stars as of week ${asOfWeek}` : ''}`
+  : `数据来源：GitHub · 快照 ${project.snapshotDate}${asOfWeek ? ` · 星标截至周 ${asOfWeek}` : ''}`;
+const shotHtml = (art: (typeof gallery)[number]) => `<figure class="pdTile pdShotTile">
+  <button type="button" class="pdShot nx-thumb${art.src ? '' : ' is-fallback'}" data-nx-lightbox="${esc(art.src)}" data-nx-name="${esc(project.name)}" aria-label="${isEn ? 'Enlarge' : '放大查看'} ${esc(project.name)} ${esc(art.caption)}">
+    ${art.src ? `<img src="${esc(art.src)}" alt="${esc(project.name)} ${esc(art.caption)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')">` : ''}
+    <span class="nx-fallback" aria-hidden="true"><b>${esc(art.fallbackTitle)}</b><small>${esc(art.fallbackRepo)}</small><em>${esc(art.fallbackLanguage)}</em></span>
+  </button><figcaption>${esc(art.caption)}${art.isExternal ? (isEn ? ' · not a product screenshot' : ' · 非产品截图') : ''}</figcaption>
+</figure>`;
+const dataCards = `<div class="pdCard pdCard--chart"><small>${isEn ? '52-week activity' : '活跃趋势 · 52 周'}</small><b>${fmt(s.commits)}</b><em>${isEn ? 'commits' : '次提交'} · ${isEn ? 'active weeks' : '活跃'} ${s.activeWeeks}/52 · ${isEn ? 'peak' : '峰值'} ${s.peak}</em><div class="pdChart">${trendSvg(s.weeks)}</div></div>
+<div class="pdCard pdCard--square"><small>${isEn ? 'Stack & deployment' : '技术栈与部署'}</small><div><span class="pdBig">${esc(s.language)}</span><em>${esc(s.license || (isEn ? 'License unknown' : '许可未知'))}</em></div><span class="langBar">${s.langs.map((l) => `<i style="width:${l.pct}%"></i>`).join('')}</span><div class="pdEnvRow">${project.env.map((e) => `<span>${esc(e)}</span>`).join('')}</div></div>
+<div class="pdCard pdCard--snap"><small>${isEn ? 'Latest status' : '最新状态'}</small><strong class="pdUpdate">${esc(update)}</strong><div class="pdMetrics"><span><b>${fmt(s.stars)}</b><small>Stars</small></span><span><b>${fmt(s.forks)}</b><small>Forks</small></span><span><b>${fmt(s.issues)}</b><small>Issues</small></span><span><b>${esc(s.updated)}</b><small>${isEn ? 'Snapshot' : '快照'}</small></span></div><p class="pdSource">${esc(growthNote)}</p><p class="pdSource">${esc(sourceNote)}</p></div>`;
+const newsRows = (list: OssNewsView[], empty: string) => list.length
+  ? `<div class="pdRelated">${list.map((n) => `<button type="button" data-v5-news="${data ? data.news.indexOf(n) : 0}"><small>${esc(n.source)} · ${esc(n.date)}${n.badge ? ` · ${esc(n.badge)}` : ''}</small><b>${esc(n.title)}</b></button>`).join('')}</div>`
+  : `<p class="pdEmpty">${empty}</p>`;
+const headlines = relatedNews.filter((n) => n.headline).sort((a, b) => b.date.localeCompare(a.date));
+const updates = relatedNews.filter((n) => !n.headline).sort((a, b) => b.date.localeCompare(a.date));
+const clientData = data ? serializeTerminalClientData(data, lang) : '';
+const homeHref = isEn ? '/en' : '/';
+const newsHref = isEn ? '/en/news' : '/news';
 ---
 
-<div class="nx-detail" data-nx-detail-page>
-  <div class="detailWrap">
-    <header class="detailHero">
-      <div>
-        <p class="eyebrow">{isEn ? 'Open source project · Edited by NiuX' : '开源项目介绍 · NiuX 编辑整理'}</p>
-        <h1>{project.name}</h1>
-        <h2>{project.desc}</h2>
-        <p class="introLead">{project.headline}</p>
-        <div class="actions">
-          <a class="primary" href={project.repoUrl} target="_blank" rel="noopener noreferrer">{isEn ? 'Source & docs ↗' : '源码与说明 ↗'}</a>
-          {project.docsUrl && <a href={project.docsUrl} target="_blank" rel="noopener noreferrer">{isEn ? 'Official docs ↗' : '官方文档 ↗'}</a>}
-          <a href={`${isEn ? '/en/' : '/'}#projects`}>← {isEn ? 'Back to project shelf' : '返回项目货架'}</a>
-        </div>
-        <div class="copyRow">
-          <code>{project.repoUrl}</code>
-          <button type="button" data-nx-copy={project.repoUrl}>
-            <svg aria-hidden="true"><use href="#nx-copy"></use></svg>
-            {isEn ? 'Copy repo URL' : '复制仓库地址'}
-          </button>
-        </div>
-      </div>
-      <figure>
-        {project.art ? (
-          <button type="button" class="artButton" data-nx-lightbox={project.art} aria-label={isEn ? 'Enlarge screenshot' : '放大查看截图'}>
-            <img src={project.art} alt={`${project.name} ${isEn ? 'screenshot' : '截图'}`} />
-          </button>
-        ) : (
-          <div class="spark" style="height:120px;padding:16px;align-items:flex-end" role="img" aria-label="近 52 周提交热力">
-            <Fragment set:html={spark} />
-          </div>
-        )}
-      </figure>
-    </header>
-
-    <div class="detailBody">
-      <article>
-        {sections.map((sec) => (
-          <section id={sec.id}>
-            <h2>{sec.title}</h2>
-            <p>{sec.body}</p>
-            {sec.id === 'fit' && project.env.length > 0 && (
-              <ul class="checklist">
-                {project.env.map((e) => <li>{isEn ? `Deployment target: ${e}` : `部署环境：${e}`}</li>)}
-                {project.cloud && <li>{isEn ? 'Requires a cloud account for hosted capabilities' : '需要云账号使用托管能力'}</li>}
-              </ul>
-            )}
-          </section>
-        ))}
-        <section id="activity">
-          <h2>{isEn ? 'Repository activity' : '代码活跃度'}</h2>
-          <div class="ghPanel" set:html={`
-            <div class="ghMetrics">
-              <div><b>${fmtNum(s.stars)}</b><small>GitHub stars</small></div>
-              <div><b>${fmtNum(s.forks)}</b><small>Forks</small></div>
-              <div><b>${fmtNum(s.issues)}</b><small>Open issues</small></div>
-              <div><b>${s.license || '—'}</b><small>${isEn ? 'License' : '许可证'}</small></div>
-            </div>
-            <div class="ghChartHead"><span>${isEn ? '52-week commits' : '近 52 周提交'} · ${isEn ? 'total' : '共'} ${fmtNum(s.commits)}</span><small>${isEn ? 'Active weeks' : '活跃周'} ${s.activeWeeks} / 52 · ${isEn ? 'Peak week' : '峰值周'} ${s.peak}</small></div>
-            <div class="spark big" role="img" aria-label="${isEn ? 'Weekly commits over 52 weeks' : '近 52 周每周提交次数'}">${spark}</div>
-            <div class="ghFine"><span>${isEn ? 'Updated' : '最近更新'} ${s.updated}</span><span>${s.release ? `${isEn ? 'Latest release' : '最新版本'} ${s.release.tag} · ${s.release.date}` : (isEn ? 'No GitHub release yet' : '暂无 GitHub Release')}</span></div>
-          `} />
-          <p class="note">{isEn ? 'Source: public GitHub repository API' : '数据来源 GitHub 仓库公开接口'} · {isEn ? 'Snapshot' : '快照'} {shortDate(project.snapshotDate)}</p>
-        </section>
-        {relatedNews.length > 0 && (
-          <section class="relatedNews" aria-label={isEn ? 'Related news' : '相关头条'}>
-            <h3>{isEn ? 'Related news' : '相关头条'}</h3>
-            {relatedNews.map((n) => (
-              <button type="button" class="read" data-nx-news-encoded={encodeNews(n)}>{n.title}</button>
-            ))}
-          </section>
-        )}
-      </article>
-
-      <aside>
-        <div class="facts">
-          <h3>{isEn ? 'Project facts' : '项目资料'}</h3>
-          <dl>
-            <dt>{isEn ? 'Deployment' : '部署方式'}</dt>
-            <dd><Fragment set:html={project.env.map((e) => `<span>${e}</span>`).join(' ') || '—'} /></dd>
-            <dt>{isEn ? 'License' : '开源许可'}</dt><dd>{s.license || '—'}</dd>
-            <dt>{isEn ? 'Main language' : '主要语言'}</dt><dd>{s.language || s.langs[0]?.name || '—'}</dd>
-            <dt>{isEn ? 'Latest release' : '正式版'}</dt><dd>{s.release ? s.release.tag : '—'}</dd>
-            <dt>GitHub Star</dt><dd>{fmtNum(s.stars)}</dd>
-          </dl>
-          <small>{isEn ? 'Data snapshot' : '数据快照'} · {shortDate(project.snapshotDate)}{project.source === 'seed' ? (isEn ? ' · seed snapshot' : ' · 种子快照') : ''}</small>
-        </div>
-        <nav class="toc" aria-label={isEn ? 'On this page' : '文章目录'} data-nx-toc>
-          <h3>{isEn ? 'On this page' : '本页目录'}</h3>
-          {sections.map((sec) => <a href={`#${sec.id}`} data-toc-link={sec.id}>{sec.title}</a>)}
-          <a href="#activity" data-toc-link="activity">{isEn ? 'Repository activity' : '代码活跃度'}</a>
-        </nav>
-      </aside>
+<div class="v5-detail pdBody" data-nx-detail-page data-nx-lang={lang}>
+  <nav class="crumbs" aria-label="Breadcrumb"><a href={homeHref}>{isEn ? 'Home' : '首页'}</a><span class="crumbSep" aria-hidden="true">/</span><a href={`${newsHref}#library`}>{isEn ? 'Projects' : '项目库'}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{project.name}</span></nav>
+  <header class="pageHeadV5">
+    <div>
+      <p class="eyebrow">{esc(deriveOssTypes(project).map((key) => typeLabel(key, lang)).join(' · '))} · {esc(project.env.join(' / '))}</p>
+      <h1>{project.name}</h1>
+      <p>{project.headline}</p>
     </div>
+    <time datetime={project.snapshotDate}>{project.snapshotDate}{project.source === 'seed' ? (isEn ? ' · seed snapshot' : ' · 种子快照') : ''}</time>
+  </header>
+
+  <div class="pdLayout">
+    <div class="pdMain">
+      <p class="pdLead">{project.lead}</p>
+      <div class="opinion"><b>{isEn ? 'NiuX view' : 'NiuX 观点'}</b><p>{project.view}</p></div>
+      <h3>{isEn ? 'Project gallery' : '项目图集'} <span class="pdCount">{gallery.length} {isEn ? 'images' : '张图片'} + 3 {isEn ? 'data cards' : '张数据卡'}</span></h3>
+      <div class="pdGallery" set:html={`${gallery.map(shotHtml).join('')}${dataCards}`}></div>
+      <h3>{isEn ? 'Before you deploy' : '部署前置'}</h3><p>{project.needs}</p>
+    </div>
+    <aside class="pdSide" aria-label={isEn ? 'Project facts' : '项目资料与关联内容'}>
+      <section class="pdPanel">
+        <h4>{isEn ? 'Project facts' : '项目事实'}</h4>
+        <div class="pdFacts">
+          <span><b>{fmt(s.stars)}</b><small>Stars</small></span>
+          <span><b>{fmt(s.forks)}</b><small>Forks</small></span>
+          <span><b>{fmt(s.commits)}</b><small>{isEn ? '52-week commits' : '52 周提交'}</small></span>
+          <span><b>{s.activeWeeks}/52</b><small>{isEn ? 'Active weeks' : '活跃周数'}</small></span>
+        </div>
+        <div class="pdActions">
+          <button type="button" class="nx-act" data-nx-to-domain={project.slug}>{isEn ? 'Domain' : '配域名'}</button>
+          <button type="button" class="nx-act" data-nx-to-geo={project.slug}>{isEn ? 'GEO audit' : '测 GEO'}</button>
+          <button type="button" class="nx-act" data-nx-save={project.slug} aria-pressed="false">{isEn ? 'Save' : '收藏'}</button>
+          <a class="nx-act" href={project.repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </section>
+      <section class="pdPanel"><h4>{isEn ? 'Related headlines' : '相关开源头条'}（{headlines.length}）</h4><div set:html={newsRows(headlines, isEn ? 'No related curated headlines yet.' : '暂无关联精选头条。')}></div><div class="pdActions"><a class="nx-act" href={`${newsHref}?project=${encodeURIComponent(project.slug)}`}>{isEn ? 'See related news' : '查看相关快讯'}</a></div></section>
+      <section class="pdPanel"><h4>{isEn ? 'Project updates' : '项目动态流'}（{updates.length}）</h4><div set:html={newsRows(updates, isEn ? 'No standalone updates; latest status is in the card above.' : '暂无独立更新播报，最新状态见上方更新总结。')}></div></section>
+    </aside>
   </div>
+  {clientData && <script type="application/json" id="nx-home-data" set:html={clientData} />}
 </div>

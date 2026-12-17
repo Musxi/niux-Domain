@@ -6,6 +6,10 @@
  */
 import '../index.css';
 import '../styles/nx-terminal.css';
+import '../styles/nx-v5-shell.css';
+import '../styles/nx-home.css';
+import '../styles/nx-news.css';
+import '../styles/nx-projects.css';
 import type { DomainListing, Language, SystemConfig } from '../types';
 import { buildCanonicalAndAlternates, safeJsonLd } from '../lib/seo';
 import ThemeStyle from '../components/astro/ThemeStyle.astro';
@@ -221,6 +225,7 @@ const isAdmin = user?.role === 'admin';
     </script>
     <script>
       import '../scripts/terminalShell';
+      import '../scripts/terminalV5';
     </script>
   </body>
 </html>

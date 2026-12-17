@@ -12,7 +12,7 @@
     "test:unit": "esbuild scripts/verify-ui-unit.ts --bundle --platform=node --format=esm | node --input-type=module",
     "test:e2e": "esbuild scripts/verify-e2e.ts --bundle --platform=node --format=esm | node --input-type=module",
     "test:d1": "node --test scripts/verify-d1-workflow.mjs",
-    "test": "npm run test:d1 && npm run test:core && npm run test:ui && npm run test:unit && npm run test:geo",
+    "test": "npm run test:d1 && npm run test:oss && npm run test:core && npm run test:ui && npm run test:unit && npm run test:geo",
     "preview": "astro preview --port 3000 --host",
     "deploy": "npm run pages:deploy",
     "pages:deploy": "npm run build && wrangler pages deploy dist",
@@ -24,7 +24,8 @@
     "release:dry": "node scripts/release.mjs --dry-run",
     "change:new": "node scripts/release.mjs --new-change",
     "setup:hooks": "sh scripts/setup-hooks.sh",
-    "test:geo": "node scripts/verify-geo.mjs"
+    "test:geo": "node scripts/verify-geo.mjs",
+    "test:oss": "esbuild scripts/verify-oss-collector.ts --bundle --platform=node --format=esm | node --input-type=module"
   },
   "dependencies": {
     "@astrojs/cloudflare": "12",

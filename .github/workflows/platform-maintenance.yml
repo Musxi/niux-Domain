@@ -150,17 +150,77 @@ jobs:
             FAILED=1
           fi
 
-          echo "Starting OSS snapshot sync"
-          STATUS=$(curl -sS --connect-timeout 10 --max-time 240 -o /tmp/oss_sync_resp.json -w "%{http_code}" \
-            -X POST "${BASE_URL}/api/admin/oss/sync" \
-            -H "Authorization: Bearer ${CRON_SECRET}" \
-            -H "Content-Type: application/json" \
-            -d '{}' || true)
-          STATUS="${STATUS:-000}"
-          echo "HTTP $STATUS: $(cat /tmp/oss_sync_resp.json 2>/dev/null || true)"
-          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
-            echo "::error::OSS snapshot sync failed with HTTP $STATUS. Check GITHUB_TOKEN and D1 binding."
+          echo "Starting OSS snapshot sync batches"
+          OSS_CURSOR=""
+          OSS_BATCHES=0
+          OSS_COMPLETE=0
+          while [ "$OSS_BATCHES" -lt 40 ]; do
+            OSS_BATCHES=$((OSS_BATCHES + 1))
+            BODY=$(node -e 'const after=process.argv[1]||""; process.stdout.write(JSON.stringify(after ? {limit:3, afterSlug:after} : {limit:3}))' "$OSS_CURSOR")
+            STATUS=$(curl -sS --connect-timeout 10 --max-time 240 -o /tmp/oss_sync_resp.json -w "%{http_code}" \
+              -X POST "${BASE_URL}/api/admin/oss/sync" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d "$BODY" || true)
+            STATUS="${STATUS:-000}"
+            echo "OSS batch $OSS_BATCHES HTTP $STATUS: $(cat /tmp/oss_sync_resp.json 2>/dev/null || true)"
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              echo "::error::OSS snapshot batch failed with HTTP $STATUS. Check GITHUB_TOKEN and D1 binding."
+              FAILED=1
+              break
+            fi
+            rm -f /tmp/oss_next /tmp/oss_ok
+            if ! node -e '
+              const fs = require("fs");
+              let data;
+              try {
+                data = JSON.parse(fs.readFileSync("/tmp/oss_sync_resp.json", "utf8"));
+              } catch (error) {
+                console.error("Invalid OSS sync JSON:", error.message);
+                process.exit(2);
+              }
+              const next = data && typeof data === "object" && !Array.isArray(data) ? data.nextCursor : undefined;
+              if (typeof data?.ok !== "boolean" || (next !== null && typeof next !== "string")) {
+                console.error("Invalid OSS sync response fields");
+                process.exit(2);
+              }
+              const failed = Array.isArray(data.failed) ? data.failed : [];
+              const pending = Array.isArray(data.pending) ? data.pending : [];
+              fs.writeFileSync("/tmp/oss_next", next ?? "");
+              fs.writeFileSync("/tmp/oss_ok", data.ok && failed.length === 0 && pending.length === 0 && !data.reason ? "1" : "0");
+            '; then
+              echo "::error::OSS snapshot batch returned an invalid response."
+              FAILED=1
+              break
+            fi
+            if [ "$(cat /tmp/oss_ok)" = "0" ]; then
+              echo "::error::OSS snapshot batch reported failed or pending stages; see response above."
+              FAILED=1
+            fi
+            NEXT=$(cat /tmp/oss_next)
+            if [ -z "$NEXT" ]; then OSS_COMPLETE=1; break; fi
+            OSS_CURSOR="$NEXT"
+            sleep 1
+          done
+          if [ "$OSS_COMPLETE" -ne 1 ] && [ "$FAILED" -eq 0 ]; then
+            echo "::error::OSS snapshot sync reached batch limit while projects remain."
             FAILED=1
+          fi
+
+          # Candidate discovery is weekly (Monday 00 UTC); manual dispatch can run it on demand.
+          if { [ "$(date -u +%u)" = "1" ] && [ "$(date -u +%H)" = "00" ]; } || [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            echo "Starting OSS candidate discovery"
+            STATUS=$(curl -sS --connect-timeout 10 --max-time 120 -o /tmp/oss_discover_resp.json -w "%{http_code}" \
+              -X POST "${BASE_URL}/api/admin/oss/discover" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{}' || true)
+            STATUS="${STATUS:-000}"
+            echo "OSS discovery HTTP $STATUS: $(cat /tmp/oss_discover_resp.json 2>/dev/null || true)"
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              echo "::error::OSS candidate discovery failed with HTTP $STATUS."
+              FAILED=1
+            fi
           fi
 
           echo "Starting expiry reconciliation batches: $RECONCILE_COUNT"
