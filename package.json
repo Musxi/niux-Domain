@@ -1,7 +1,7 @@
 {
   "name": "niux-domain",
   "version": "1.0.0",
-  "buildVersion": "20261217v2",
+  "buildVersion": "20261217v3",
   "type": "module",
   "scripts": {
     "dev": "astro dev --port 3000 --host",
