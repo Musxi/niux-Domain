@@ -194,7 +194,7 @@ async function readNewsFromD1(db: D1Database, siteId: string | undefined): Promi
   // news_status 只有 pending / ignored 两态：feed 投递默认 pending（保留展示），
   // 运营点「忽略新闻」才置 ignored（不采用）。头条只取未忽略、非撤回项。
   const result = await db.prepare(
-    `SELECT r.delivery_id, r.change_seq, r.revision, r.lifecycle, r.delivery_json, r.source_names_json,
+    `SELECT r.delivery_id, i.change_seq, r.revision, r.lifecycle, r.delivery_json, r.source_names_json,
             r.received_at AS published_at
      FROM band_feed_inbox i
      JOIN band_feed_revisions r ON r.site_id = i.site_id AND r.seq = i.change_seq

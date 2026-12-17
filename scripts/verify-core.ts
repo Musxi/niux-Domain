@@ -70,6 +70,7 @@ import {
   POST as geoVisibilityPost,
 } from '../src/pages/api/geo/visibility-check.ts';
 import { GET as edgeAssetGet } from '../src/pages/edge-assets/[domain]/[file].ts';
+import { getOssHomeData } from '../src/lib/server/ossStore.ts';
 
 let passed = 0;
 const runTests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -542,6 +543,30 @@ test('db/schema.sql contains all tables and columns required by ServerStore D1 q
 });
 
 // 10. Unified 3-tier dual-currency pricing & Help Center GEO coverage
+test('ossStore reads projects and feed news from real D1 schema without degrading', async () => {
+  const { sqlite, env } = createSqliteD1Env({ BAND_FEED_SITE_ID: 'niux' });
+  try {
+    sqlite.prepare(
+      `INSERT INTO band_feed_revisions
+       (site_id, change_id, sync_id, delivery_id, op, revision, lifecycle, superseded, delivery_json, source_names_json)
+       VALUES ('niux', 'chg_test', 'sync_test', 'del_test', 'upsert', 1, 'active', 0, ?, '["测试来源"]')`,
+    ).run(JSON.stringify({ title: '测试头条', url: 'https://example.com/news', summary: '摘要', publishedAt: '2026-12-17T00:00:00Z', tags: ['release'], relatedSlug: 'immich' }));
+    const { seq } = sqlite.prepare("SELECT seq FROM band_feed_revisions WHERE site_id = 'niux' AND change_id = 'chg_test'").get() as { seq: number };
+    sqlite.prepare(
+      `INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status)
+       VALUES ('niux', 'del_test', ?, 1, 'active', 'pending')`,
+    ).run(seq);
+
+    const data = await getOssHomeData(env);
+    assert.equal(data.degraded, undefined);
+    assert.equal(data.projectsSource, 'd1');
+    assert.equal(data.newsSource, 'd1');
+    assert.equal(data.news[0]?.title, '测试头条');
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('Locale currency resolver & unified 3-tier GEO/Domain pricing work cleanly across zh (¥ CNY) and en ($ USD)', () => {
   assert.deepEqual(GEO_TIER_ORDER, ['free', 'pro', 'enterprise']);
   assert.equal(normalizeGeoTierId('growth'), 'pro');
