@@ -6,6 +6,6 @@
  */
 
 export const APP_VERSION = "1.0.0";
-export const BUILD_VERSION = "20261217v1";
-export const DISPLAY_VERSION = "1.0.0 (20261217v1)";
-export const GIT_TAG = "v1.0.0-20261217v1";
+export const BUILD_VERSION = "20261217v2";
+export const DISPLAY_VERSION = "1.0.0 (20261217v2)";
+export const GIT_TAG = "v1.0.0-20261217v2";
