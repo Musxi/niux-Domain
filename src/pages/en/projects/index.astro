@@ -1,3 +1,24 @@
 ---
-return Astro.redirect('/en/news#library', 301);
+import TerminalLayout from '../../../layouts/TerminalLayout.astro';
+import ProjectsView from '../../../components/terminal/ProjectsView.astro';
+import { ServerStore } from '../../../lib/server/store';
+import { getOssHomeData } from '../../../lib/server/ossStore';
+
+const lang = 'en';
+const [config, oss] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
+]);
+const sourceNote = `Projects ${oss.projectsSource === 'd1' ? 'D1 snapshot' : 'seed snapshot'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
 ---
+
+<TerminalLayout
+  title="Open-source Project Library — NiuX"
+  description="Browse open-source projects worth deploying: filter by deployment environment, project type and momentum, with 52-week commit trends and deployment notes."
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  sourceNote={sourceNote}
+>
+  <ProjectsView data={oss} lang={lang} />
+</TerminalLayout>

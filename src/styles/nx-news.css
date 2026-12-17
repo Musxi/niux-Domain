@@ -72,37 +72,3 @@
 .pIdxRightV5 b { color: var(--orange); font: 600 10px var(--mono); }
 @media (max-width: 1040px) { .newsLayoutV5 { grid-template-columns: 1fr; } .newsSideV5 { position: static; } }
 @media (max-width: 720px) { .feedRowV5.hasProject { grid-template-columns: minmax(0, 1fr) 96px; } .feedThumbV5 { width: 96px; } }
-
-/* Category heat & growth board */
-.growthBoardV5 { margin: 18px 0 24px; padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
-.growthNoteV5 { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.growthCardsV5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-.growthCardV5 { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--bg); opacity: .86; }
-.growthCardV5.is-ok { opacity: 1; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.growthCardV5 > header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.growthCardV5 > header span { color: var(--muted); font-size: 11px; }
-.growthMetricV5 { margin: 12px 0 4px; display: flex; flex-direction: column; }
-.growthMetricV5 b { font-size: 26px; line-height: 1.1; }
-.growthMetricV5 small, .growthRateV5 small, .growthCardV5 footer { color: var(--muted); font-size: 11px; }
-.growthRateV5 { margin: 6px 0; display: flex; gap: 8px; align-items: baseline; font-weight: 700; }
-.growthRateV5 small { font-weight: 400; }
-.growthRankV5 { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-.growthRankListV5 { display: grid; gap: 6px; }
-.growthRankRowV5 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; text-align: left; cursor: pointer; }
-.growthRankRowV5:hover, .growthRankRowV5:focus-visible { border-color: var(--accent); outline: none; }
-.growthRankNameV5 { display: flex; flex-direction: column; min-width: 0; }
-.growthRankNameV5 b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.growthRankNameV5 small, .growthRankNumsV5 small { color: var(--muted); font-size: 11px; }
-.growthRankNumsV5 { display: flex; flex-direction: column; text-align: right; }
-.growthRankRateV5 { font-weight: 700; color: var(--accent); min-width: 62px; text-align: right; }
-.newsLibraryV5 { margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--line); }
-.libEmbeddedHeadV5 { margin-bottom: 14px; }
-@media (max-width: 700px) { .growthRankRowV5 { grid-template-columns: auto minmax(0, 1fr) auto; } .growthRankNumsV5 { display: none; } }
-
-.growthTableV5 { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); }
-.growthTableV5 summary { cursor: pointer; font-size: 13px; font-weight: 600; }
-.growthTableScrollV5 { overflow-x: auto; margin-top: 10px; }
-.growthTableV5 table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.growthTableV5 th, .growthTableV5 td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-.growthTableV5 thead th { color: var(--muted); font-weight: 600; }
-.pdSource { margin: 8px 0 0; color: var(--muted); font-size: 11px; }

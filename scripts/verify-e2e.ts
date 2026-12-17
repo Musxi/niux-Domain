@@ -363,25 +363,27 @@ test('Telemetry API returns valid live snapshot, homepage routes render expected
     {
       route: '/news',
       markers: [
-        'data-v5-news-page', 'growthBoardV5', 'data-v5-tab="headlines"', 'data-v5-tab="updates"',
-        'id="v5FeedList"', 'id="library"', 'libEmbeddedV5', 'data-v5-projects', 'id="nx-home-data"',
+        'data-v5-news-page', 'data-v5-tab="headlines"', 'data-v5-tab="updates"',
+        'id="v5FeedList"', 'id="nx-home-data"',
       ],
     },
     {
       route: '/en/news',
-      markers: ['data-v5-news-page', 'growthBoardV5', 'data-v5-tab="headlines"', 'id="library"', 'libEmbeddedV5'],
+      markers: ['data-v5-news-page', 'data-v5-tab="headlines"'],
+    },
+    {
+      route: '/projects',
+      markers: ['data-v5-projects', 'pageHeadV5', 'id="nx-home-data"'],
+    },
+    {
+      route: '/en/projects',
+      markers: ['data-v5-projects', 'pageHeadV5', 'id="nx-home-data"'],
     },
     {
       route: '/projects/immich',
       markers: ['data-nx-detail-page', 'pdGallery', 'data-nx-lightbox', 'pdSide'],
     },
   ];
-  for (const [legacyRoute, target] of [['/projects', '/news'], ['/en/projects', '/en/news']] as const) {
-    const res = await fetch(`${BASE_URL}${legacyRoute}`, { redirect: 'manual' });
-    assert.ok([301, 302, 307, 308].includes(res.status), `${legacyRoute} should redirect, got ${res.status}`);
-    assert.ok((res.headers.get('location') || '').startsWith(target), `${legacyRoute} redirects to ${res.headers.get('location')}`);
-  }
-
   for (const { route: homeRoute, markers } of homeExpectations) {
     const { status, html } = await fetchHtml(homeRoute);
     assert.equal(status, 200, `GET ${homeRoute} expected 200, got ${status}`);

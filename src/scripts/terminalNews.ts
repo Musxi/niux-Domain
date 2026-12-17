@@ -4,11 +4,11 @@ import { esc, v5Data, type V5News, type V5Project } from './terminalV5Data';
 function initNews(): void {
   const data = v5Data();
   if (!data || !document.querySelector('[data-v5-news-page]')) return;
-  const d = data;
+  const dataRef: NonNullable<ReturnType<typeof v5Data>> = data;
   const params = new URLSearchParams(window.location.search);
   const valid = (value: string | null, options: string[]) => value && options.includes(value) ? value : '';
   const envs = Array.from(new Set(data.projects.flatMap((p) => p.env)));
-  const types = ['cloud', 'selfhost', 'ai', 'dev', 'other'];
+  const types = ['cloud', 'selfhost', 'ai', 'dev'];
   const languages = Array.from(new Set(data.projects.map((p) => p.language)));
   const sources = Array.from(new Set(data.news.map((n) => n.source)));
   const slugs = data.projects.map((p) => p.slug);
@@ -36,7 +36,7 @@ function initNews(): void {
     const p = projectOf(n);
     if (!p) return false;
     if (state.env && !p.env.includes(state.env)) return false;
-    if (state.type && (p.category || 'other') !== state.type) return false;
+    if (state.type && !p.types.includes(state.type)) return false;
     if (state.lang && p.language !== state.lang) return false;
     return true;
   });
@@ -52,7 +52,7 @@ function initNews(): void {
 
   function rowHtml(n: V5News, p?: V5Project): string {
     const art = p ? (p.gallery[0] || p.art) : null;
-    const index = d.news.indexOf(n);
+    const index = dataRef.news.indexOf(n);
     return `<article class="feedRowV5${p ? ' hasProject' : ''}">
       <div class="feedBodyV5">
         <div class="feedMetaV5"><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${n.badge ? `<span class="hlBadgeV5">${esc(n.badge)}</span>` : ''}${p ? `<button type="button" class="feedProjectTagV5" data-nx-detail="${esc(p.slug)}">${esc(p.name)}</button>` : ''}</div>

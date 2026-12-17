@@ -1,28 +1,26 @@
 ---
 /**
- * v5 开源头条：分类热度/增速看板 + 双 Tab 内容流 + 右栏生态看板 + 内嵌项目库。
+ * v5 开源头条：双 Tab（精选头条 / 实时动态流）+ 项目维度筛选 + 右栏生态看板与项目库索引。
+ * 初始态由 SSR 按 URL 参数渲染；后续筛选与加载由 terminalNews.ts 基于 #nx-home-data 完成。
  */
 import type { OssHomeData } from '../../lib/server/ossStore';
 import { serializeTerminalClientData } from '../../lib/terminalClientData';
 import { buildOssOverview, deriveOssTypes, projectUpdateSummary, typeLabel } from '../../lib/ossOverview';
-import { buildOssInsights, formatRate, MIN_CATEGORY_PREV_STARS, MIN_CATEGORY_PROJECTS } from '../../lib/ossInsights';
 import { resolveProjectGallery } from '../../lib/ossArt';
 import OssCharts from './OssCharts.astro';
-import ProjectsView from './ProjectsView.astro';
 
 interface Props { data: OssHomeData; lang?: 'zh' | 'en' }
 const { data, lang = 'zh' } = Astro.props;
 const isEn = lang === 'en';
 const clientData = serializeTerminalClientData(data, lang);
 const overview = buildOssOverview(data.projects, lang);
-const insights = buildOssInsights(data.projects, data.starWeeks, Date.now(), lang);
 const projectBySlug = (slug?: string) => data.projects.find((p) => p.slug === slug);
 const headlineCount = data.news.filter((n) => n.headline).length;
 
 const params = Astro.url.searchParams;
 const valid = (value: string | null, options: string[]) => value && options.includes(value) ? value : '';
 const envOptions = Array.from(new Set(data.projects.flatMap((p) => p.env)));
-const typeOptions = ['cloud', 'selfhost', 'ai', 'dev', 'other'];
+const typeOptions = ['cloud', 'selfhost', 'ai', 'dev'];
 const langOptions = Array.from(new Set(data.projects.map((p) => p.snapshot.language)));
 const sourceOptions = Array.from(new Set(data.news.map((n) => n.source)));
 const tab = params.get('tab') === 'updates' ? 'updates' : 'headlines';
@@ -40,7 +38,7 @@ const matches = (n: typeof data.news[number]) => {
   const p = projectBySlug(n.relatedSlug);
   if (!p) return false;
   if (env && !p.env.includes(env)) return false;
-  if (type && (p.category || 'other') !== type) return false;
+  if (type && !deriveOssTypes(p).includes(type as 'cloud')) return false;
   if (language && p.snapshot.language !== language) return false;
   return true;
 };
@@ -48,85 +46,22 @@ const filtered = data.news.filter(matches);
 const visible = filtered.slice(0, 5);
 const countText = `${isEn ? (tab === 'headlines' ? 'Curated' : 'Live') : (tab === 'headlines' ? '精选' : '实时')} ${filtered.length} · ${isEn ? 'showing' : '已显示'} ${visible.length}`;
 const fmt = (value: number) => Number(value || 0).toLocaleString('en-US');
-const statusText = (status: string) => {
-  if (status === 'ok') return isEn ? '4w vs prior 4w' : '近 4 周对比前 4 周';
-  if (status === 'no_data') return isEn ? 'No star history yet' : '暂无星标历史';
-  if (status === 'insufficient_history') return isEn ? 'Needs 8 complete weeks' : '需积累 8 个完整周';
-  if (status === 'small_base') return isEn ? 'Prior base < 20 stars' : '前 4 周基数不足 20';
-  return isEn ? `Needs ${MIN_CATEGORY_PROJECTS} projects & ${MIN_CATEGORY_PREV_STARS} prior stars` : `需至少 ${MIN_CATEGORY_PROJECTS} 个有效项目且前 4 周 ≥ ${MIN_CATEGORY_PREV_STARS}`;
-};
-const growthRows = insights.projectGrowth.filter((row) => row.status === 'ok').sort((a, b) => (b.rate || 0) - (a.rate || 0)).slice(0, 6);
-const topCategories = insights.categories.slice().sort((a, b) => b.recent4w - a.recent4w);
-const hasHistory = insights.coverage.source === 'd1';
-const windowText = hasHistory && insights.window.asOfWeek
-  ? `${isEn ? 'As of week' : '截至周'} ${new Date(insights.window.asOfWeek * 1000).toISOString().slice(0, 10)}`
-  : (isEn ? 'Waiting for first star-history sync' : '等待首次星标历史采集');
+const short = (value: string) => String(value || '').slice(5, 10).replace('-', '.');
+const libraryHref = isEn ? '/en/projects' : '/projects';
 ---
 
 <div class="v5-news" data-v5-news-page data-nx-lang={lang}>
   <nav class="crumbs" aria-label="Breadcrumb"><a href={isEn ? '/en' : '/'}>{isEn ? 'Home' : '首页'}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{isEn ? 'Open Source News' : '开源头条'}</span></nav>
   <header class="pageHeadV5">
     <div>
-      <p class="eyebrow">{isEn ? 'CURATED HEADLINES · LIVE UPDATES · CATEGORY GROWTH' : '精选看点 · 实时动态 · 分类热度与增速'}</p>
+      <p class="eyebrow">{isEn ? 'CURATED HEADLINES · LIVE UPDATES' : '精选看点与实时动态'}</p>
       <h1>{isEn ? 'Open Source News' : '开源头条'}</h1>
       <p>{isEn
-        ? 'See which project categories are gaining stars fastest, follow curated headlines and live updates, and browse the full project library in one place.'
-        : '先看哪类项目热度高、增速快，再读精选头条与实时动态；项目库也收拢在本页，按部署环境与类型查看。'}</p>
+        ? 'Curated headlines cover major releases, hot projects, new projects and ecosystem events. The live feed keeps every project update in time order.'
+        : '「开源头条」只收录大更新、热门项目、新项目与有新闻看点的生态事件；项目日常的实时快讯与更新播报在「动态流」。筛选维度沿用项目库的部署环境、类型与主语言。'}</p>
     </div>
     <time datetime={data.snapshotDate}>{data.snapshotDate}</time>
   </header>
-
-  {data.degraded && <p class="degradedBannerV5" role="status">{isEn ? `Data source degraded: ${data.degraded}. Showing the last verified snapshot.` : `数据读取降级：${data.degraded}，当前展示最近一次可用快照。`}</p>}
-
-  <section class="growthBoardV5" aria-labelledby="growthTitle">
-    <div class="panelHeadV5">
-      <div><p class="eyebrow">{isEn ? 'STAR GROWTH · 4-WEEK WINDOWS' : '星标增长 · 4 周窗口'}</p><h2 id="growthTitle">{isEn ? 'Category heat & growth' : '分类热度与增速'}</h2></div>
-      <span>{windowText}</span>
-    </div>
-    <p class="growthNoteV5">{isEn
-      ? `Star history comes from GitHub weekly buckets. Stars added in the latest 4 complete weeks vs the previous 4 complete weeks. Growth rates appear only when a category has at least ${MIN_CATEGORY_PROJECTS} projects with 8 complete weeks and ${MIN_CATEGORY_PREV_STARS} prior stars; seed data and partial projects never enter the ranking.`
-      : `统计口径：星标数据来自 GitHub 周历史，最近 4 个完整周新增星标对比前 4 个完整周；仅当分类内至少 ${MIN_CATEGORY_PROJECTS} 个项目具备 8 个完整周历史且前 4 周新增 ≥ ${MIN_CATEGORY_PREV_STARS} 时才展示增速。种子数据与历史不完整的项目不进入榜单。`}</p>
-    <div class="growthCardsV5">
-      {topCategories.map((cat) => (
-        <article class={`growthCardV5${cat.status === 'ok' ? ' is-ok' : ''}`} data-category={cat.key} data-status={cat.status}>
-          <header><b>{cat.label}</b><span>{cat.projects} {isEn ? 'projects' : '个项目'}</span></header>
-          <p class="growthMetricV5"><b>{fmt(cat.recent4w)}</b><small>{isEn ? 'stars · last 4 weeks' : '星标 · 近 4 周新增'}</small></p>
-          <p class="growthRateV5">{cat.rate === null ? '—' : formatRate(cat.rate)}<small>{statusText(cat.status)}</small></p>
-          <footer>{isEn ? 'Prior 4 weeks' : '前 4 周新增'} {fmt(cat.prev4w)} · {cat.eligibleProjects}/{cat.projects} {isEn ? 'with 8-week history' : '个有 8 周历史'}</footer>
-        </article>
-      ))}
-    </div>
-    <details class="growthTableV5">
-      <summary>{isEn ? 'Accessible category data table' : '分类热度与增速明细表'}</summary>
-      <div class="growthTableScrollV5">
-        <table>
-          <thead><tr><th scope="col">{isEn ? 'Category' : '分类'}</th><th scope="col">{isEn ? 'Projects' : '项目数'}</th><th scope="col">{isEn ? 'With 8-week history' : '有 8 周历史'}</th><th scope="col">{isEn ? 'Last 4 weeks' : '近 4 周新增'}</th><th scope="col">{isEn ? 'Prior 4 weeks' : '前 4 周新增'}</th><th scope="col">{isEn ? 'Growth' : '增速'}</th><th scope="col">{isEn ? 'Status' : '样本状态'}</th></tr></thead>
-          <tbody>
-            {topCategories.map((cat) => (
-              <tr><th scope="row">{cat.label}</th><td>{cat.projects}</td><td>{cat.eligibleProjects}</td><td>{fmt(cat.recent4w)}</td><td>{fmt(cat.prev4w)}</td><td>{cat.rate === null ? '—' : formatRate(cat.rate)}</td><td>{statusText(cat.status)}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-    <div class="growthRankV5">
-      <div class="panelHeadV5"><h3>{isEn ? 'Fastest-growing projects' : '增速领先项目'}</h3><span>{hasHistory ? `${insights.coverage.projectsWithRecentData}/${insights.coverage.activeProjects} ${isEn ? 'projects with history' : '个项目有历史'}` : (isEn ? 'No history yet' : '暂无历史数据')}</span></div>
-      {growthRows.length ? (
-        <div class="growthRankListV5">
-          {growthRows.map((row, idx) => (
-            <button type="button" class="growthRankRowV5" data-nx-detail={row.slug}>
-              <span class="rankNoV5">{String(idx + 1).padStart(2, '0')}</span>
-              <span class="growthRankNameV5"><b>{row.name}</b><small>{typeLabel(row.category, lang)} · {isEn ? 'prior' : '前 4 周'} {fmt(row.prev4w)}</small></span>
-              <span class="growthRankNumsV5"><b>{fmt(row.recent4w)}</b><small>{isEn ? 'last 4w' : '近 4 周'}</small></span>
-              <span class="growthRankRateV5">{formatRate(row.rate)}</span>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p class="pdEmpty">{hasHistory ? (isEn ? 'Not enough complete history yet for a project growth ranking.' : '目前还没有满足 8 周完整历史的项目，暂不生成项目增速榜。') : (isEn ? 'Star history has not been collected yet; the next scheduled sync will fill it.' : '尚未采集星标历史；下一次定时同步后自动生成，不使用种子数据补造。')}</p>
-      )}
-    </div>
-  </section>
 
   <div class="newsLayoutV5">
     <section class="feedDeskV5" aria-label={isEn ? 'News feed' : '内容流'}>
@@ -141,7 +76,7 @@ const windowText = hasHistory && insights.window.asOfWeek
       </div>
       <div class="feedFiltersV5" role="group" aria-label={isEn ? 'Project filters' : '项目维度筛选'}>
         <select id="v5Env" aria-label={isEn ? 'Filter by environment' : '按部署环境筛选'}><option value="">{isEn ? 'All environments' : '全部环境'}</option>{envOptions.map((e) => <option value={e} selected={e === env}>{e}</option>)}</select>
-        <select id="v5Type" aria-label={isEn ? 'Filter by type' : '按项目类型筛选'}><option value="">{isEn ? 'All types' : '全部类型'}</option>{typeOptions.map((t) => <option value={t} selected={t === type}>{typeLabel(t as 'cloud' | 'selfhost' | 'ai' | 'dev' | 'other', lang)}</option>)}</select>
+        <select id="v5Type" aria-label={isEn ? 'Filter by type' : '按项目类型筛选'}><option value="">{isEn ? 'All types' : '全部类型'}</option>{typeOptions.map((t) => <option value={t} selected={t === type}>{typeLabel(t as 'cloud', lang)}</option>)}</select>
         <select id="v5Lang" aria-label={isEn ? 'Filter by language' : '按主语言筛选'}><option value="">{isEn ? 'All languages' : '全部语言'}</option>{langOptions.map((l) => <option value={l} selected={l === language}>{l}</option>)}</select>
         <select id="v5Source" aria-label={isEn ? 'Filter by source' : '按来源筛选'}><option value="">{isEn ? 'All sources' : '全部来源'}</option>{sourceOptions.map((s) => <option value={s} selected={s === source}>{s}</option>)}</select>
       </div>
@@ -169,7 +104,7 @@ const windowText = hasHistory && insights.window.asOfWeek
 
     <aside class="newsSideV5" aria-label={isEn ? 'Ecosystem board and project index' : '生态看板与项目库索引'}>
       <section class="sidePanelV5">
-        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'ECOSYSTEM' : '生态数据'}</p><h2>{isEn ? 'Ecosystem board' : '生态数据看板'}</h2></div><span>{isEn ? '52 weeks' : '近 52 周'}</span></div>
+        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'ECOSYSTEM' : '生态数控'}</p><h2>{isEn ? 'Ecosystem board' : '生态数据看板'}</h2></div><span>{isEn ? '52 weeks' : '近 52 周'}</span></div>
         <p class="ecoTotalsV5"><b>{fmt(overview.eco.totalCommits)}</b><span>{isEn ? 'commits across' : '52 周累计提交 ·'} {data.projects.length} {isEn ? 'projects' : '个项目快照'}</span></p>
         <OssCharts weeks={overview.eco.weekly} variant="bars" label="52-week commit bars" />
         <div class="ecoSubV5"><h3>{isEn ? 'Language mix' : '技术栈语言占比'}</h3>{overview.eco.langs.map((l) => <div class="ecoLangV5"><span>{l.name}</span><span class="ecoLangBarV5"><i style={`width:${l.pct}%`}></i></span><b>{l.pct}%</b></div>)}</div>
@@ -177,7 +112,7 @@ const windowText = hasHistory && insights.window.asOfWeek
       </section>
 
       <section class="sidePanelV5">
-        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'DEDUP INDEX' : '去重索引 · 按环境筛选'}</p><h2>{isEn ? 'Project library index' : '项目库索引'}</h2></div><a class="panelIconLink" href="#library" aria-label={isEn ? 'Jump to full project library' : '跳到完整项目库'} title={isEn ? 'Full project library' : '完整项目库'}><svg aria-hidden="true"><use href="#nx-next"></use></svg></a></div>
+        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'DEDUP INDEX' : '去重索引 · 按环境筛选'}</p><h2>{isEn ? 'Project library index' : '项目库索引'}</h2></div><a class="panelIconLink" href={libraryHref} aria-label={isEn ? 'Open project library' : '进入完整项目库'} title={isEn ? 'Project library' : '完整项目库'}><svg aria-hidden="true"><use href="#nx-next"></use></svg></a></div>
         <div class="libChipsV5" role="group" aria-label={isEn ? 'Filter project index' : '按部署环境筛选项目库'}><button type="button" data-v5-lib-env="" aria-pressed="true">{isEn ? 'All' : '全部'}</button>{overview.eco.envs.map((e) => <button type="button" data-v5-lib-env={e.name} aria-pressed="false">{e.name}</button>)}</div>
         <div id="v5ProjectIndex">
           {data.projects.slice().sort((a, b) => b.snapshot.commits - a.snapshot.commits).map((p) => {
@@ -187,7 +122,7 @@ const windowText = hasHistory && insights.window.asOfWeek
               <button type="button" class="pIdxRowV5" data-nx-detail={p.slug} data-env={p.env.join('|')}>
                 <span class="nx-thumb pIdxThumbV5">{art && <img src={art.src} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')" />}<span class="nx-fallback" aria-hidden="true"><b>{p.name}</b><small>{p.repo}</small><em>{p.snapshot.language}</em></span></span>
                 <span class="pIdxMainV5"><b>{p.name}</b><small>{p.snapshot.language} · {newsCount} {isEn ? 'items' : '条快讯'}</small><em title={projectUpdateSummary(p, data.news)}>{projectUpdateSummary(p, data.news)}</em></span>
-                <span class="pIdxRightV5"><span class="miniSpark" set:html={p.snapshot.weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / Math.max(1, ...p.snapshot.weeks)) * 100))}%"></i>`).join('')}></span><b>★ {p.starsText}</b></span>
+                <span class="pIdxRightV5"><span class="miniSpark">{p.snapshot.weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / Math.max(1, ...p.snapshot.weeks)) * 100))}%"></i>`).join('')}</span><b>★ {p.starsText}</b></span>
               </button>
             );
           })}
@@ -195,9 +130,5 @@ const windowText = hasHistory && insights.window.asOfWeek
       </section>
     </aside>
   </div>
-
-  <section id="library" class="newsLibraryV5" aria-labelledby="libraryTitle">
-    <ProjectsView data={data} lang={lang} embedded />
-  </section>
   <script type="application/json" id="nx-home-data" set:html={clientData} />
 </div>

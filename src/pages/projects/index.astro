@@ -1,3 +1,24 @@
 ---
-return Astro.redirect('/news#library', 301);
+import TerminalLayout from '../../layouts/TerminalLayout.astro';
+import ProjectsView from '../../components/terminal/ProjectsView.astro';
+import { ServerStore } from '../../lib/server/store';
+import { getOssHomeData } from '../../lib/server/ossStore';
+
+const lang = 'zh';
+const [config, oss] = await Promise.all([
+  ServerStore.getConfig(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
+]);
+const sourceNote = `项目 ${oss.projectsSource === 'd1' ? 'D1 快照' : '种子快照'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
 ---
+
+<TerminalLayout
+  title="开源项目库 — NiuX"
+  description="浏览值得自己部署的开源项目：按部署环境、项目类型与热度排序，查看 52 周提交趋势与部署要点。"
+  lang={lang}
+  config={config}
+  user={Astro.locals.user}
+  sourceNote={sourceNote}
+>
+  <ProjectsView data={oss} lang={lang} />
+</TerminalLayout>
