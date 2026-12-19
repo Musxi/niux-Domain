@@ -36,6 +36,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Run scheduled safety scan & expiry reconciliation batches
         env:
@@ -66,7 +68,7 @@ jobs:
               -H "Content-Type: application/json" \
               -d '{"action":"scan_batch","limit":2}' || true)
             STATUS="${STATUS:-000}"
-            echo "HTTP $STATUS: $(cat /tmp/scan_resp.json 2>/dev/null || true)"
+            echo "HTTP $STATUS"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
               echo "Safety scan batch failed with HTTP $STATUS"
               FAILED=1
@@ -104,7 +106,7 @@ jobs:
               -H "Content-Type: application/json" \
               -d '{}' || true)
             STATUS="${STATUS:-000}"
-            echo "HTTP $STATUS: $(cat /tmp/feed_sync_resp.json 2>/dev/null || true)"
+            echo "HTTP $STATUS"
             FEED_CODE=$(node -e '
               const fs = require("fs");
               try {
@@ -128,7 +130,8 @@ jobs:
               const fs = require("fs");
               try {
                 const data = JSON.parse(fs.readFileSync("/tmp/feed_sync_resp.json", "utf8"));
-                if (typeof data?.hasMore !== "boolean") process.exit(2);
+                if (data?.ok !== true || typeof data.hasMore !== "boolean") process.exit(2);
+                console.error("Feed received %d, applied %d, ACK failures %d", data.received, data.applied, data.acks?.failed ?? 0);
                 process.stdout.write(data.hasMore ? "0" : "1");
               } catch (error) {
                 process.exit(2);
@@ -172,7 +175,7 @@ jobs:
               -H "Content-Type: application/json" \
               --data-binary @/tmp/oss_body.json || true)
             STATUS="${STATUS:-000}"
-            echo "OSS batch $OSS_BATCHES HTTP $STATUS: $(cat /tmp/oss_sync_resp.json 2>/dev/null || true)"
+            echo "OSS batch $OSS_BATCHES HTTP $STATUS"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
               echo "::error::OSS snapshot batch failed with HTTP $STATUS. Check GITHUB_TOKEN and D1 binding."
               FAILED=1
@@ -203,7 +206,7 @@ jobs:
               break
             fi
             if [ "$(cat /tmp/oss_ok)" = "0" ]; then
-              echo "::error::OSS snapshot batch reported failed or pending stages; see response above."
+              echo "::error::OSS snapshot batch reported failed or pending stages; check the admin status."
               FAILED=1
             fi
             NEXT=$(cat /tmp/oss_next)
@@ -241,7 +244,7 @@ jobs:
               -H "Content-Type: application/json" \
               -d '{"limit":10}' || true)
             STATUS="${STATUS:-000}"
-            echo "HTTP $STATUS: $(cat /tmp/reconcile_resp.json 2>/dev/null || true)"
+            echo "HTTP $STATUS"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
               echo "Expiry reconcile batch failed with HTTP $STATUS"
               FAILED=1
@@ -272,3 +275,57 @@ jobs:
           NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: node scripts/sync-site-content.mjs
+
+  translate:
+    needs: maintain
+    if: ${{ !cancelled() && vars.NIUX_NEWS_TRANSLATION != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Request missing translations
+        id: plan
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: node scripts/news/exchange.mjs plan
+      - name: Restore pinned model
+        if: steps.plan.outputs.count != '0'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/niux-models/mt.gguf
+          key: niux-mt-${{ hashFiles('scripts/news/models.json') }}
+      - name: Translate public headlines and excerpts
+        id: infer
+        timeout-minutes: 39
+        if: steps.plan.outputs.count != '0'
+        run: |
+          npm ci --prefix scripts/news --ignore-scripts --no-audit --no-fund
+          node scripts/news/translate.mjs
+      # Submit only complete, atomically saved items, even after an inference timeout.
+      - name: Submit translations for current revisions
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' && steps.plan.outputs.count != '0' && steps.infer.outcome != 'skipped' }}
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: node scripts/news/exchange.mjs publish
+
+  audit:
+    needs: [maintain, translate]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check published Feed, releases, project links and default news pages
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+        run: node scripts/news/audit.mjs

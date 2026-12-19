@@ -1,4 +1,7 @@
 import { readFeedReferenceSite } from './bandConfig';
+import { CANDIDATES, originOf, qualifyNews, rankStories, releaseStories, textLocale } from './ossNewsPolicy';
+import { localizedNews, readTranslations } from './newsTranslations';
+import { shanghaiDate } from '../ossInsights';
 import { recentPicks } from '../homeRecommendations';
 import { publicContent } from './siteContent';
 import { englishProject } from '../ossEnglish';
@@ -19,6 +22,7 @@ const demo = (env?: CloudflareEnv) => !import.meta.env?.PROD && !env?.DB && env?
 export type DataSource = 'd1' | 'seed' | 'unavailable';
 
 export interface OssProjectView extends OssProject {
+  verifiedRelease?: boolean;
   autoAdvice?: boolean;
   repoDescription?: string;
   starsText: string;
@@ -27,6 +31,7 @@ export interface OssProjectView extends OssProject {
 }
 
 export interface OssNewsView extends OssNewsItem {
+  originalTitle?: string;
   year: string;
   publishedAt?: string;
   source_kind: DataSource;
@@ -147,9 +152,13 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
     const coverage = parseJson<Record<string,string>>(snapRow?.coverage_json, {});
     const standalone = !row.repo_url.includes('/tree/') && projectResult.results.filter(p =>
       p.repo.toLowerCase() === row.repo.toLowerCase()).length === 1;
+    // A monorepo tag belongs to the repository, not each template. A failed refresh
+    // can retain an earlier release in D1 but cannot prove it is still current.
+    if (!standalone || coverage.releases !== 'ok') snapshot.release = null;
     const gallery = parseJson<string[]>(row.gallery_json, []);
     const name = row.display_name || row.name;
     return {
+      verifiedRelease: standalone && coverage.releases === 'ok',
       repoDescription: standalone ? [coverage.repoDescription, ...parseJson<string[]>(coverage.features, [])]
         .filter(Boolean).join(' · ') : undefined,
       slug: row.slug,
@@ -188,6 +197,7 @@ type NewsRow = {
 
 /** feed 投递字段：列表只带摘要，详情接口按需返回正文与全部引用。 */
 interface FeedDelivery {
+  extensions?: { language?: unknown; locale?: unknown; passthrough?: boolean; generationMode?: string };
   title?: string;
   url?: string;
   summary?: string;
@@ -251,24 +261,14 @@ const normalizeDelivery = (payload: FeedDelivery) => {
   const body = asString(content?.body);
   const summary = asString(content?.summary) || asString(payload.summary);
   const citations = normalizeCitations(payload.citations);
-  const url = asString(payload.url) || citations[0]?.url || '';
   const publishedAt =
     asString(payload.clocks?.publishedAt) ||
     asString(payload.clocks?.capturedAt) ||
     asString(payload.publishedAt);
   const keywords = normalizeTags(content?.seo?.keywords);
   const tags = normalizeTags(payload.tags);
-  return { title, summary, body, url, publishedAt, tags: tags.length ? tags : keywords, citations };
+  return { title, summary, body, publishedAt, tags: tags.length ? tags : keywords, citations };
 };
-
-function classifyHeadline(flag: number, tags: string[], title: string): { headline: boolean; badge: string } {
-  const text = `${tags.join(' ')} ${title}`.toLowerCase();
-  if (flag === 1) return { headline: true, badge: '编辑精选' };
-  if (/新项目|new project|launch|首次开源|开源.*引擎/.test(text)) return { headline: true, badge: '新项目' };
-  if (/重大|major|breaking|大更新|新增.*语言|runtime/.test(text)) return { headline: true, badge: '大更新' };
-  if (/基金|fund|governance|治理|生态|ecosystem/.test(text)) return { headline: true, badge: '生态看点' };
-  return { headline: false, badge: '' };
-}
 
 function mapTopic(tags: string[]): OssNewsItem['topic'] {
   const normalized = tags.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean);
@@ -279,95 +279,93 @@ function mapTopic(tags: string[]): OssNewsItem['topic'] {
   return 'updates';
 }
 
-function newsViewFromRow(row: NewsRow, payload: FeedDelivery): OssNewsView | null {
-  const normalized = normalizeDelivery(payload);
-  if (!normalized.title) return null;
+function newsViewFromRow(row: NewsRow, payload: FeedDelivery, projects: OssProjectView[]): OssNewsView | undefined {
+  const n = normalizeDelivery(payload);
+  if (!n.title || n.title.length > 360 || row.delivery_id.startsWith('release.') || !/^[\w.:-]{1,128}$/.test(row.delivery_id) || ['.', '..'].includes(row.delivery_id)) return;
+  const ext = payload.extensions;
+  const raw = Boolean(ext?.passthrough || ext?.generationMode === 'passthrough');
+  const origin = originOf(n.title, n.body || n.summary, n.tags, asString(payload.url), n.citations);
+  const editorial = row.headline === 1;
+  const clean = (value: string) => /^(?:Article URL:|Comments URL:|Comments$|点击查看原文|Read more\b)/i.test(value) ? '' : value;
+  const brief = clean(n.summary);
+  const body = clean(n.body);
+  const lang = textLocale(n.title, brief || body, ext?.language || ext?.locale);
+  if (!lang) return;
+  const date = new Date(n.publishedAt || row.published_at || '');
+  if (!Number.isFinite(date.valueOf()) || date.valueOf() > Date.now() + 3600000) return;
+  const published = shanghaiDate(date.valueOf());
   const sources = parseJson<string[]>(row.source_names_json, []);
-  const published = normalized.publishedAt || row.published_at || '';
-  const classified = classifyHeadline(row.headline || 0, normalized.tags, normalized.title);
-  const locale: OssNewsLocale = row.locale === 'en' ? 'en' : 'zh';
-  return {
-    id: row.delivery_id,
-    locale,
-    topic: mapTopic(normalized.tags),
-    year: published.slice(0, 4) || OSS_SEED_SNAPSHOT_DATE.slice(0, 4),
-    publishedAt: /^\d{4}-\d{2}-\d{2}/.test(published) ? published.slice(0, 10) : undefined,
-    date: published.slice(5, 10).replace('-', '.'),
-    source: sources[0] || normalized.citations[0]?.label || 'Feed',
-    title: normalized.title,
-    url: normalized.url || '#',
-    relatedSlug: payload.relatedSlug,
-    tags: normalized.tags,
-    brief: normalized.summary,
-    body: normalized.body || undefined,
-    note: asString(row.note),
-    opinion: asString(row.opinion),
-    citations: normalized.citations,
-    headline: classified.headline,
-    badge: asString(row.badge) || classified.badge,
-    source_kind: 'd1',
-  };
+  return qualifyNews({
+    id: row.delivery_id, kind: 'feed', locale: lang, topic: mapTopic(n.tags),
+    year: published.slice(0,4), date: published.slice(5).replace('-','.'), publishedAt: published,
+    source: origin.source.startsWith('OSCHINA ') ? 'OSCHINA' : origin.source || sources[0] || 'Feed',
+    url: origin.url, title: n.title,
+    relatedSlug: asString(payload.relatedSlug) || undefined,
+    tags: raw ? n.tags.filter(x => !n.citations.some(c => c.label === x)) : n.tags,
+    brief: brief || (raw ? body.slice(0,240) : ''), body: body || undefined,
+    note: asString(row.note), opinion: asString(row.opinion),
+    citations: raw || origin.article ? origin.selected : n.citations,
+    editorial, badge: asString(row.badge), source_kind: 'd1',
+  }, projects, raw);
 }
 
 const NEWS_SELECT = `SELECT r.delivery_id, i.change_seq, r.revision, r.lifecycle, i.locale, r.delivery_json,
        r.source_names_json, r.received_at AS published_at, i.headline, i.badge, i.opinion, i.note
   FROM band_feed_inbox i
   JOIN band_feed_revisions r ON r.site_id = i.site_id AND r.seq = i.change_seq
-  WHERE i.site_id = ? AND i.locale = ? AND i.news_status = 'pending' AND i.lifecycle != 'withdrawn'
+  WHERE i.site_id = ? AND i.news_status = 'pending' AND i.lifecycle != 'withdrawn'
+    AND r.lifecycle != 'withdrawn' AND i.delivery_id = r.delivery_id AND r.superseded = 0
     AND r.delivery_json IS NOT NULL`;
 
-async function readNewsFromD1(db: D1Database, siteId: string | undefined, locale: OssNewsLocale): Promise<OssNewsView[]> {
-  if (!siteId) return [];
-  // news_status 只有 pending / ignored 两态：feed 投递默认 pending（保留展示），
-  // 运营点「忽略新闻」才置 ignored（不采用）。头条只取当前语言环境、未忽略、非撤回项。
-  const result = await db.prepare(`${NEWS_SELECT} ORDER BY i.change_seq DESC LIMIT 40`)
-    .bind(siteId, locale).all<NewsRow>();
-  if (!result.success) {
-    throw new Error(`band_feed_inbox query failed: ${result.error || 'unknown error'}`);
-  }
-  const out: OssNewsView[] = [];
-  for (const row of result.results) {
-    const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
-    if (!payload) continue;
-    const view = newsViewFromRow(row, payload);
-    if (view) out.push(view);
-  }
-  return out.sort((a, b) => `${b.year}-${b.date}`.localeCompare(`${a.year}-${a.date}`));
+export type NewsCandidate = { item: OssNewsView; seq: number };
+
+async function newsRows(db: D1Database, site: string, id?: string) {
+  const query = id ? db.prepare(NEWS_SELECT + ' AND i.delivery_id = ? LIMIT 1').bind(site, id)
+    : db.prepare(NEWS_SELECT + ' ORDER BY i.change_seq DESC LIMIT ?').bind(site, CANDIDATES);
+  const result = await query.all<NewsRow>();
+  if (!result.success) throw new Error('Feed news read failed');
+  return result.results;
 }
 
-/** 单条新闻详情：按站点语言环境与投递 ID 读取，包含正文与全部引用。 */
-function linkProject(item: OssNewsView, projects: Pick<OssProjectView, 'slug' | 'repo'>[]): OssNewsView {
-  if (item.relatedSlug) return projects.some(p => p.slug === item.relatedSlug) ? item : { ...item, relatedSlug: undefined };
-  const urls = [item.url, ...(item.citations || []).map(c => c.url)].map(url => url.toLowerCase());
-  const matches = projects.filter(p => urls.some(url =>
-    url.split(/[?#]/)[0].replace(/\/$/, '') === 'https://github.com/' + p.repo.toLowerCase() ||
-    url.startsWith('https://github.com/' + p.repo.toLowerCase() + '/')));
-  return matches.length === 1 ? { ...item, relatedSlug: matches[0].slug } : item;
+function selectCandidates(rows: NewsRow[], projects: OssProjectView[]): NewsCandidate[] {
+  const results: NewsCandidate[] = [];
+  for (const row of rows) {
+    const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
+    const item = payload && newsViewFromRow(row, payload, projects);
+    if (item) results.push({item, seq: row.change_seq});
+  }
+  return results;
+}
+
+export async function translationCandidates(env: CloudflareEnv) {
+  if (!env.DB) throw new Error('D1 unavailable');
+  const site = await readFeedReferenceSite(env);
+  const [rows, projects] = await Promise.all([newsRows(env.DB, site), readProjectsFromD1(env.DB)]);
+  return {site, candidates: selectCandidates(rows, projects)};
+}
+
+async function readNewsFromD1(db: D1Database, site: string, id?: string) {
+  const [rows, translations] = await Promise.all([newsRows(db,site,id), readTranslations(db,site)]);
+  return {rows, translations};
 }
 
 export async function getOssNewsDetail(env: CloudflareEnv, id: string, lang: OssNewsLocale): Promise<OssNewsView | null> {
   if (!env.DB && !demo(env)) throw new Error("Feed database unavailable");
-  const seedMatch = demo(env) && OSS_NEWS_SEED.find((item) => item.id === id && item.locale === lang);
   if (env.DB) {
-    const result = await env.DB.prepare(`${NEWS_SELECT} AND r.delivery_id = ? LIMIT 1`)
-      .bind(await readFeedReferenceSite(env), lang, id).all<NewsRow>();
-    if (!result.success) {
-      throw new Error(`band_feed_inbox detail query failed: ${result.error || 'unknown error'}`);
+    if (id.startsWith('release.')) {
+      const data = await getOssHomeData(env, lang);
+      return releaseStories(data.projects,lang).find(n => n.id === id) ?? null;
     }
-    const row = result.results[0];
-    if (row) {
-      const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
-      const view = payload ? newsViewFromRow(row, payload) : null;
-      if (view) {
-        const catalog = await env.DB.prepare("SELECT slug, repo FROM oss_projects WHERE status = 'active'")
-          .all<{slug:string; repo:string}>();
-        if (!catalog.success) throw new Error('Project lookup failed');
-        return linkProject(view, catalog.results);
-      }
-    }
+    const [feed, projects] = await Promise.all([
+      readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site, id)),
+      readProjectsFromD1(env.DB),
+    ]);
+    const [candidate] = selectCandidates(feed.rows, projects);
+    return candidate ? localizedNews(candidate, feed.translations, lang) ?? null : null;
   }
+  const seedMatch = demo(env) && OSS_NEWS_SEED.find((item) => item.id === id && item.locale === lang);
   return seedMatch
-    ? { ...seedMatch, year: OSS_SEED_SNAPSHOT_DATE.slice(0, 4), source_kind: 'seed' as DataSource }
+    ? { ...seedMatch, year: OSS_SEED_SNAPSHOT_DATE.slice(0,4), source_kind: 'seed' as DataSource }
     : null;
 }
 
@@ -383,7 +381,7 @@ async function readStarWeeksFromD1(db: D1Database): Promise<OssStarWeek[]> {
 
 export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = 'zh'): Promise<OssHomeData> {
   let d1Projects: OssProjectView[] = [];
-  let d1News: OssNewsView[] = [];
+  let feed: Awaited<ReturnType<typeof readNewsFromD1>> | undefined;
   let d1StarWeeks: OssStarWeek[] = [];
   const preview = demo(env);
   let projectsSource: DataSource = preview ? 'seed' : 'unavailable';
@@ -395,11 +393,11 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
   if (env.DB) {
     const [catalog, headlines, stars] = await Promise.allSettled([
       readProjectsFromD1(env.DB),
-      readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site, lang)),
+      readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site)),
       readStarWeeksFromD1(env.DB),
     ]);
     if (catalog.status === 'fulfilled') { d1Projects = catalog.value; projectsSource = 'd1'; }
-    if (headlines.status === 'fulfilled') { d1News = headlines.value; newsSource = 'd1'; }
+    if (headlines.status === 'fulfilled') { feed = headlines.value; newsSource = 'd1'; }
     if (stars.status === 'fulfilled') d1StarWeeks = stars.value;
     for (const result of [catalog, headlines, stars]) {
       if (result.status === 'rejected') {
@@ -433,7 +431,10 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
     return { ...project, ...common, ...(common.art && !common.gallery ? { gallery: [] } : {}),
       ...(lang === 'en' ? en : zh) };
   });
-  const news = preview ? seedNews(lang) : d1News.map(item => linkProject(item, projects));
+  const stories = feed ? selectCandidates(feed.rows, projects)
+    .map(candidate => localizedNews(candidate, feed.translations, lang))
+    .filter((item): item is OssNewsView => !!item) : [];
+  const news = preview ? seedNews(lang) : rankStories([...stories, ...releaseStories(projects,lang)]);
   const source = projectsSource === 'd1' || newsSource === 'd1' ? 'd1' : projectsSource;
   const snapshotDate = projects.map(p => p.snapshotDate).filter(Boolean).sort().at(-1) || '—';
   return {

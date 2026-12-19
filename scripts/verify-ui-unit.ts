@@ -1830,7 +1830,14 @@ test('shared news filter keeps single-select URL state and project dimensions al
     const tab = initialNewsTab(updatesOnly, requested);
     assert.equal(filterNewsItems(updatesOnly, projects, { ...defaultNewsFilterState(), tab }).length, items.length);
   }
+  const sparse = items.slice(0,3);
+  assert.equal(initialNewsTab(sparse, null), 'updates');
+  assert.equal(initialNewsTab(sparse, 'headlines'), 'headlines');
+  assert.equal(initialNewsTab(items.slice(0,1), null), 'headlines');
   assert.equal(initialNewsTab(items, null), 'headlines');
+  const acrossYears = [{ ...items[0], isoDate:'2025-12-30', date:'12.30' }, { ...items[2], isoDate:'2026-01-02', date:'01.02' }];
+  assert.equal(filterNewsItems(acrossYears, projects, defaultNewsFilterState())[0].isoDate,'2026-01-02');
+  assert.equal(initialNewsTab(items.map(n => ({...n,kind:n.headline ? 'release' : 'feed'})),null),'updates');
   assert.equal(initialNewsTab(items, 'updates'), 'updates');
   const options = newsFilterOptions(items, projects);
   assert.deepEqual(options.tags, ['发布', '更新', '生态']);

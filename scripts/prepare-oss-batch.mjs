@@ -77,7 +77,7 @@ if (Array.isArray(plan.repos) && plan.repos.length <= 3) {
     }
     await read(root + '/languages', data => data);
     await read(root + '/stats/commit_activity', data => data);
-    await read(root + '/releases?per_page=1', data => data.map(({tag_name,published_at}) => ({tag_name,published_at})));
+    await read(root + '/releases?per_page=1', data => data.map(({tag_name,published_at,prerelease,draft}) => ({tag_name,published_at,prerelease,draft})));
     for (const page of [1,2]) await read(root + '/stargazers/history?per_page=30&page=' + page, data => data);
   }
 } else if (Array.isArray(plan.queries) && plan.queries.length <= 4) {

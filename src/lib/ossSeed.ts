@@ -13,6 +13,7 @@ export interface OssLangShare {
 }
 
 export interface OssRelease {
+  prerelease?: boolean;
   tag: string;
   date: string;
 }
@@ -66,6 +67,8 @@ export interface OssNewsCitation {
 }
 
 export interface OssNewsItem {
+  kind?: 'feed' | 'release';
+  translatedFrom?: OssNewsLocale;
   id: string;
   locale: OssNewsLocale;
   topic: 'feature' | 'updates' | 'ai' | 'community';

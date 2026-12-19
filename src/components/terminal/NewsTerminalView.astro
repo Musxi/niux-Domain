@@ -3,7 +3,7 @@
  * v5 开源头条：双 Tab（精选头条 / 实时动态流）+ 项目维度筛选 + 右栏生态看板与项目库索引。
  * 初始态由 SSR 按 URL 参数渲染；后续筛选与加载由 terminalNews.ts 基于 #nx-home-data 完成。
  */
-import { envLabel } from '../../scripts/terminalV5Data';
+import { envLabel, storySource } from '../../scripts/terminalV5Data';
 import type { OssHomeData } from '../../lib/server/ossStore';
 import { relatedPanel } from '../../scripts/terminalDiscovery';
 import { buildTerminalClientData, serializeTerminalClientData } from '../../lib/terminalClientData';
@@ -30,7 +30,7 @@ const copy = isEn ? {
   crumbPage: 'Open Source News',
   eyebrow: 'CURATED STORIES · LIVE UPDATES',
   h1: 'Open Source News',
-  sub: 'Curated stories cover notable releases, hot and new projects, and ecosystem events. Day-to-day project dispatches and updates live in Live updates. Filters follow the project library: deployment environment, project type and primary language.',
+  sub: 'Browse highlights in Curated, or see every story and release in Live updates.',
   snapshot: `Snapshot ${snapshotDots}`,
   tabsLabel: 'News feeds',
   tabHeadlines: 'Curated',
@@ -191,10 +191,10 @@ const headlineItemHtml = (n: NewsWithIndex): string => {
   const p = projectOf(n);
   return `<article class="hlItem${p ? ' hasProject' : ''}">
     <div class="hlBody">
-      <div class="feedMeta"><span class="hlBadge">${esc(n.badge || copy.badgeDefault)}</span><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoStory}</span>`}</div>
+      <div class="feedMeta"><span class="hlBadge">${esc(n.badge || copy.badgeDefault)}</span><strong>${esc(storySource(n))}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoStory}</span>`}</div>
       <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
-      <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
-      <div class="hlPoint"><b>${copy.why}</b><span>${esc(n.opinion)}</span></div>
+      ${n.brief ? `<p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>` : ''}
+      ${n.opinion ? `<div class="hlPoint"><b>${copy.why}</b><span>${esc(n.opinion)}</span></div>` : ''}
     </div>
     ${p ? feedThumbHtml(p, n, 'hlThumb') : ''}
   </article>`;
@@ -203,9 +203,9 @@ const updateItemHtml = (n: NewsWithIndex): string => {
   const p = projectOf(n);
   return `<article class="feedItem${p ? ' hasProject' : ''}">
     <div class="feedBody">
-      <div class="feedMeta"><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoUpdate}</span>`}</div>
+      <div class="feedMeta"><strong>${esc(storySource(n))}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoUpdate}</span>`}</div>
       <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
-      <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
+      ${n.brief ? `<p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>` : ''}
     </div>
     ${p ? feedThumbHtml(p, n) : ''}
   </article>`;
@@ -241,7 +241,7 @@ const activeEntries: Array<{ key: string; label: string; value: string }> = [
 ].filter((entry): entry is { key: string; label: string; value: string } => Boolean(entry));
 const activeFilterCount = activeEntries.length + (state.project ? 1 : 0);
 const activeChipsHtml = activeEntries.map(({ key, label, value }) => `<button type="button" class="filterActiveChip" data-clear-filter="${key}" aria-label="${esc(copy.removeFilter(label))}"><span class="filterActiveKey">${esc(label)}</span>${esc(value)}<span class="filterActiveX" aria-hidden="true">✕</span></button>`).join('');
-const filterExpanded = activeFilter;
+const filterExpanded = activeEntries.length > 0;
 
 const panel = relatedPanel(client,filtered,state.project);
 ---

@@ -59,11 +59,13 @@ export interface V5Project {
 export interface V5NewsCitation { label: string; url: string }
 
 export interface V5NewsDetail extends V5News {
+  originalTitle?: string;
   body?: string;
   citations?: V5NewsCitation[];
 }
 
 export interface V5News {
+  kind?: 'release' | 'feed'; translatedFrom?: 'zh' | 'en';
   id: string; locale: string; tags: string[];
   topic: string; year: string; date: string; isoDate?: string; source: string; title: string; url: string;
   relatedSlug: string; brief: string; note: string; opinion: string;
@@ -96,6 +98,20 @@ export function setSearchData(data: V5Data) { fetchedData = data; }
 export function envLabel(value: string, lang: string) {
   if (lang !== 'en') return value;
   return value === '本地部署' ? 'Local' : value === '算力' ? 'Compute' : value;
+}
+
+/** The header link is server-rendered, but filtering updates the current URL in place. */
+export function syncLanguageLink(params: URLSearchParams, newsTab?: string) {
+  const anchor = document.querySelector<HTMLAnchorElement>('[data-nx-language]');
+  if (!anchor) return;
+  const link = new URL(anchor.href);
+  link.search = params.toString();
+  if (newsTab) {
+    link.searchParams.set('tab', newsTab);
+    const tag = link.searchParams.get('tag');
+    if (tag === '版本发布' || tag === 'Release') link.searchParams.set('tag', tag === 'Release' ? '版本发布' : 'Release');
+  }
+  anchor.href = link.href;
 }
 
 export function libraryHref(slug: string, lang: string) {
@@ -171,6 +187,12 @@ export function resolveArt(p: Pick<V5Project, 'art' | 'gallery'>): { src: string
 export function projectUpdateOf(p: Pick<V5Project, 'projectUpdate' | 'updateSummary'>): V5ProjectUpdate {
   if (p.projectUpdate) return p.projectUpdate;
   return { kind: 'snapshot', label: '快照', text: '仓库活跃快照', date: '', full: p.updateSummary || '' };
+}
+
+export function storySource(n: V5News) {
+  const kind = n.translatedFrom ? (n.locale === 'en' ? 'Machine translation' : '机器翻译')
+    : !n.brief && !n.headline ? (n.locale === 'en' ? 'Brief' : '简讯') : '';
+  return kind ? n.source + ' · ' + kind : n.source;
 }
 
 export function relatedNewsFor(data: Pick<V5Data, 'news'>, slug: string): Array<V5News & { index: number }> {

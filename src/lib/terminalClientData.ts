@@ -30,7 +30,7 @@ export function buildTerminalClientData(data: OssHomeData, lang: TerminalLang): 
       };
     }),
     news: data.news.map((n) => ({
-      id: n.id, locale: n.locale,
+      id: n.id, locale: n.locale, kind: n.kind || 'feed', translatedFrom: n.translatedFrom,
       topic: n.topic, year: n.year, date: n.date, isoDate: newsIsoDate(n), source: n.source, title: n.title, url: n.url,
       relatedSlug: n.relatedSlug || '', tags: n.tags || [], brief: n.brief, note: n.note, opinion: n.opinion,
       editorial: !!n.editorial, headline: !!n.headline, badge: n.badge || '', source_kind: n.source_kind,

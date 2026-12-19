@@ -1,5 +1,5 @@
 import { pickSlugs } from '../lib/homeRecommendations';
-import { envLabel, libraryHref, esc, fmtNum, fmtStars, icon, newsProjectHref, relatedNewsFor, resolveArt, spark, type V5Data, type V5Project, type V5News } from './terminalV5Data';
+import { envLabel, libraryHref, esc, fmtNum, fmtStars, icon, newsProjectHref, projectUpdateOf, relatedNewsFor, resolveArt, spark, type V5Data, type V5Project, type V5News } from './terminalV5Data';
 
 function cover(p: V5Project) {
   return ['kuma', 'coolify', 'ollama'].includes(p.slug) && !p.gallery.length ? '/images/'+p.slug+'.svg' : resolveArt(p).src;
@@ -51,7 +51,7 @@ export function libraryShelf(data: V5Data, items: V5Project[], layout: string) {
   function projectItemHtml(p: V5Project) {
     const art = {src:cover(p)};
     const img = art.src ? `<img src="${esc(art.src)}" alt="${esc(p.name)} ${en?'preview':'项目配图'}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')">` : '';
-    const upd = {full:p.release ? p.release.tag+' · '+p.release.date : (en?'Snapshot ':'快照 ')+p.snapshotDate};
+    const upd = projectUpdateOf(p);
     return `<article class="libBlock" data-slug="${esc(p.slug)}" data-nx-detail="${esc(p.slug)}" tabindex="0" aria-label="${esc(p.name)}">
       <button type="button" ${p.gallery.length?`data-nx-lightbox="${esc(art.src)}"`:`data-nx-detail="${esc(p.slug)}"`} class="nx-thumb libBlockThumb${art.src ? '' : ' is-fallback'}" data-lang="${esc(p.language.toLowerCase())}" aria-label="${esc(p.name)} ${en?"preview":"预览"}">${img}<span class="nx-fallback" aria-hidden="true"><b>${esc(p.name)}</b><small>${esc(p.repo)}</small><em>${esc(p.language)}</em></span></button>
       <div class="libBlockBody">

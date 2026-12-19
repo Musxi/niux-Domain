@@ -9,6 +9,10 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      verify_news:
+        type: boolean
+        default: false
+        description: Verify CPU translation of public example headlines without site credentials
       verify_collection:
         type: boolean
         default: false
@@ -22,6 +26,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  news:
+    name: Bilingual news on CPU
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_news
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/niux-models/mt.gguf
+          key: niux-mt-${{ hashFiles('scripts/news/models.json') }}
+      - name: Verify translation engine and both language directions
+        run: |
+          npm ci --prefix scripts/news --ignore-scripts --no-audit --no-fund
+          node scripts/news/smoke.mjs
+
   verify:
     name: Lint, test and build
     runs-on: ubuntu-latest

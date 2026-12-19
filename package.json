@@ -11,7 +11,7 @@
     "test:ui": "esbuild scripts/verify-ui-standards.ts --bundle --platform=node --format=esm | node --input-type=module",
     "test:unit": "esbuild scripts/verify-ui-unit.ts --bundle --platform=node --format=esm | node --input-type=module",
     "test:e2e": "esbuild scripts/verify-e2e.ts --bundle --platform=node --format=esm | node --input-type=module",
-    "test:d1": "node --test scripts/verify-d1-workflow.mjs scripts/verify-oss-retry.mjs",
+    "test:d1": "node --test scripts/verify-d1-workflow.mjs scripts/verify-oss-retry.mjs scripts/news/audit.test.mjs",
     "test": "npm run test:d1 && npm run test:oss && npm run test:core && npm run test:ui && npm run test:unit && npm run test:geo",
     "preview": "astro preview --port 3000 --host",
     "deploy": "npm run pages:deploy",

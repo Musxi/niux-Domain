@@ -22,6 +22,8 @@ export interface NewsFilterProject {
 }
 
 export interface NewsFilterItem {
+  isoDate?: string;
+  kind?: 'release' | 'feed';
   headline?: boolean;
   tags?: string[];
   source: string;
@@ -40,7 +42,10 @@ export interface NewsFilterOptions {
 const unique = <T,>(list: T[]): T[] => Array.from(new Set(list));
 
 export function initialNewsTab(items: readonly NewsFilterItem[], requested: string | null): NewsTab {
-  return requested !== 'updates' && items.some(item => item.headline) ? 'headlines' : 'updates';
+  const curated = items.filter(item => item.headline).length;
+  if (!curated || requested === 'updates') return 'updates';
+  if (requested === 'headlines' || curated === items.length) return 'headlines';
+  return curated >= 3 && items.some(n => n.headline && n.kind !== 'release') ? 'headlines' : 'updates';
 }
 
 export function defaultNewsFilterState(): NewsFilterState {
@@ -120,5 +125,5 @@ export function filterNewsItems<T extends NewsFilterItem>(
   return items
     .filter((item) => (state.tab === 'updates' ? true : Boolean(item.headline)))
     .filter((item) => matchesNewsFilter(item, bySlug.get(item.relatedSlug || ''), state))
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort((a, b) => (b.isoDate || b.date).localeCompare(a.isoDate || a.date));
 }

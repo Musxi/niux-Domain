@@ -70,7 +70,9 @@ import {
   POST as geoVisibilityPost,
 } from '../src/pages/api/geo/visibility-check.ts';
 import { GET as edgeAssetGet } from '../src/pages/edge-assets/[domain]/[file].ts';
-import { getOssHomeData, getOssNewsDetail } from '../src/lib/server/ossStore.ts';
+import { getOssHomeData, getOssNewsDetail, translationCandidates, type OssNewsView, type OssProjectView } from '../src/lib/server/ossStore.ts';
+import { originOf, qualifyNews, releaseStories, textLocale, rankStories } from '../src/lib/server/ossNewsPolicy.ts';
+import { persistTranslations, readTranslations, translationInput, validTranslation } from '../src/lib/server/newsTranslations.ts';
 import { OSS_NEWS_SEED } from '../src/lib/ossSeed.ts';
 
 let passed = 0;
@@ -552,6 +554,67 @@ test('db/schema.sql contains all tables and columns required by ServerStore D1 q
 });
 
 // 10. Unified 3-tier dual-currency pricing & Help Center GEO coverage
+test('raw news needs source evidence and project matching cannot borrow cluster links or conflate a template', () => {
+  const links = [
+    {label:'GitHub',url:'https://github.com/immich-app/immich'},
+    {label:'OSCHINA',url:'https://www.oschina.net/news/1'},
+  ];
+  const complaint = 'Wix refunded the subscription';
+  const claim = originOf(complaint,'Article URL: https://example.org/report Comments URL: https://example.org/thread',[],'',links);
+  assert.equal(claim.url,'https://example.org/report');
+  assert.equal(claim.selected.length,1);
+  assert.equal(originOf('开源工具发布','',['OSCHINA'],'',links).url,links[1].url);
+  assert.equal(originOf('Unknown article','',[],'',links).url,'');
+  assert.equal(originOf('Untrusted','Article URL: javascript:bad',[],'',links.slice(0,1)).url,'');
+  const item: OssNewsView = {...OSS_NEWS_SEED[0],kind:'feed',source_kind:'d1',year:'2026',locale:'en',
+    title:complaint,tags:[],url:claim.url,source:claim.source,relatedSlug:undefined,editorial:false};
+  assert.equal(qualifyNews(item,[],true),undefined);
+  assert.equal(qualifyNews(item,[],false),undefined);
+  assert.equal(qualifyNews({...item,title:'Open source hosting fees were refunded'},[],true)?.headline,false);
+  assert.equal(qualifyNews({...item,title:'Open source foundation governance', brief:'Full report'},[],true)?.headline,true);
+  assert.equal(qualifyNews({...item,editorial:true},[],true)?.headline,true);
+  const project = {slug:'immich',repo:'immich-app/immich',repoUrl:links[0].url,name:'Immich'};
+  const linked = {...item,title:'immich-app/immich',url:links[0].url};
+  assert.equal(qualifyNews(linked,[project],true)?.relatedSlug,'immich');
+  assert.equal(qualifyNews({...linked,title:'another/repo'},[project],true),undefined);
+  assert.equal(qualifyNews(linked,[project,{...project,slug:'shared'}],true)?.relatedSlug,undefined);
+  assert.equal(qualifyNews(linked,[{...project,repoUrl:project.repoUrl+'/tree/main/plugin'}],true)?.relatedSlug,undefined);
+  assert.equal(qualifyNews({...item,title:'Open source: Immich',citations:links},[project],true)?.relatedSlug,undefined);
+  const dated = {...item,publishedAt:'2025-12-31'};
+  const newest = {...item,title:'New project',publishedAt:'2026-01-01'};
+  assert.deepEqual(rankStories([dated,newest]),[newest]);
+  assert.equal(textLocale('这个开源项目很好用','','en-US'),'zh');
+  assert.equal(textLocale('New open source project','','zh'),'en');
+  assert.equal(textLocale('Das neue Open Source Projekt','','de-DE'),undefined);
+  assert.equal(textLocale('Nouveau projet pour les développeurs',''),undefined);
+  assert.equal(textLocale('日本語のニュース',''),undefined);
+  assert.equal(textLocale('2026.1.5',''),undefined);
+});
+
+test('release stories are recent, verified, standalone and bilingual, with previews outside featured', async () => {
+  const first = (await getOssHomeData({ALLOW_OSS_DEMO:'true'})).projects.find(p => p.slug === 'immich')!;
+  const release = {tag:'v1.0.0',date:'2026-05-01'};
+  const p: OssProjectView = {...first,source:'d1',verifiedRelease:true,snapshot:{...first.snapshot,release}};
+  const today = Date.parse('2026-05-04');
+  const [zh] = releaseStories([p],'zh',today);
+  const [en] = releaseStories([p],'en',today);
+  assert.equal(zh.headline,true);
+  assert.equal(zh.id,en.id);
+  assert.equal(zh.url,en.url);
+  assert.notEqual(zh.title,en.title);
+  assert.equal(releaseStories([{...p,verifiedRelease:false}],'zh',today).length,0);
+  assert.equal(releaseStories([p,{...p,slug:'shared'}],'zh',today).length,0);
+  assert.equal(releaseStories([{...p,repoUrl:p.repoUrl+'/tree/main/sub'}],'zh',today).length,0);
+  assert.equal(releaseStories([p],'zh',Date.parse('2026-06-20')).length,0);
+  assert.equal(releaseStories([p],'zh',Date.parse('2026-05-17'))[0].headline,false);
+  assert.equal(releaseStories([p],'zh',Date.parse('2026-04-20')).length,0);
+  for (const preview of [{...release,prerelease:true},{...release,tag:'v1.0.0-rc0'}]) {
+    const [item] = releaseStories([{...p,snapshot:{...p.snapshot,release:preview}}],'zh',today);
+    assert.equal(item.headline,false);
+    assert.match(item.title,/预览版/);
+  }
+});
+
 test('ossStore reads projects and feed news from real D1 schema without degrading', async () => {
   const { sqlite, env } = createSqliteD1Env({ BAND_FEED_SITE_ID: 'niux' });
   try {
@@ -658,6 +721,7 @@ test('ossStore news locale, full delivery details and detail lookup are locale-s
     };
     insert('del_zh', 'zh', {
       content: { title: '中文完整头条', summary: '中文摘要', body: '第一段\n\n第二段', seo: { keywords: ['标签A', '标签A', ' 标签B '] } },
+      url: 'https://example.com/a', relatedSlug:'immich',
       citations: [
         { url: 'https://example.com/a', label: '来源 A' },
         { url: 'https://example.com/a', label: '重复' },
@@ -666,8 +730,8 @@ test('ossStore news locale, full delivery details and detail lookup are locale-s
       ],
       clocks: { publishedAt: '2026-12-17T04:00:00Z' },
     });
-    insert('del_zh_default', 'zh', { content: { title: '默认语言项', body: '正文' } });
-    insert('del_en', 'en', { content: { title: 'English item', body: 'Full English body' }, tags: ['ai'] });
+    insert('del_zh_default', 'zh', { content: { title: '默认语言项', body: '正文' }, url: 'https://github.com/test/article' });
+    insert('del_en', 'en', { content: { title: 'English item', body: 'Full English body' }, tags: ['ai'], url: 'https://github.com/test/story' });
 
     const zh = await getOssHomeData(env, 'zh');
     const en = await getOssHomeData(env, 'en');
@@ -1388,6 +1452,75 @@ function createSqliteD1Env(extraEnv: Record<string, any> = {}) {
     } as CloudflareEnv,
   };
 }
+
+test('live translation endpoint scopes by site and revision, preserves originals, rejects stale and withdrawn copies', async () => {
+  const { POST } = await import('../src/pages/api/admin/intelligence/translations.ts');
+  const { sqlite,env } = createSqliteD1Env({BAND_FEED_SITE_ID:'niux', CRON_SECRET:'test-local-only'});
+  const send = (payload:unknown, authorized = true) => POST({
+    request:new Request('https://example.test/api/admin/intelligence/translations',{
+      method:'POST',headers:{Authorization:authorized ? 'Bearer test-local-only' : ''},body:JSON.stringify(payload)
+    }),locals:{env},
+  } as any);
+  try {
+    const id = 'entry_zh';
+    const title = 'Mitnc – open source v1.2.0';
+    const raw = JSON.stringify({content:{title,body:'Original article'}, url:'https://github.com/org/mitnc',
+      clocks:{publishedAt:'2026-05-01T18:00:00Z'},extensions:{passthrough:true}});
+    const add = (revision:number) => Number(sqlite.prepare(`INSERT INTO band_feed_revisions
+      (site_id,change_id,sync_id,delivery_id,op,revision,lifecycle,superseded,delivery_json)
+      VALUES ('niux', ?, 'sync', ?, 'upsert', ?, 'active', 0, ?)`)
+      .run('change'+revision,id,revision,raw).lastInsertRowid);
+    const seq = add(1);
+    sqlite.prepare(`INSERT INTO band_feed_inbox(site_id,delivery_id,change_seq,revision,lifecycle,locale,opinion)
+      VALUES ('niux',?,?,1,'active','zh','Editorial opinion')`).run(id,seq);
+    const result = {id,seq,target:'zh' as const,title:'Mitnc – 开源版本 v1.2.0',brief:'原文摘要'};
+    assert.equal((await send({plan:true},false)).status,403);
+    assert.equal((await send({site:'other',items:[result]})).status,409);
+    assert.equal((await send({site:'niux',items:[{...result,seq:0}]})).status,400);
+    const plan = await (await send({plan:true})).json() as any;
+    assert.equal(plan.items.length,1);
+    assert.equal(plan.items[0].target,'zh');
+    assert.equal(plan.items[0].title,title);
+    assert.equal(await getOssNewsDetail(env,id,'zh'),null);
+    const { candidates } = await translationCandidates(env);
+    assert.ok(translationInput(candidates[0]).preserve.includes('Mitnc'));
+    for (const invalid of ['开源版本 v1.2.0','Mitnc 发布 v1.2.1','Mitnc version v1.2.0','Mitnc 开源 v1.2.0 http://test']) {
+      assert.equal(validTranslation(candidates[0],{...result,title:invalid}),false);
+    }
+    const response = await (await send({site:'niux',items:[result,{...result,seq:seq+100}]})).json();
+    assert.deepEqual(response,{ok:true,applied:1,withheld:1});
+    assert.equal((await readTranslations(env.DB!,'other')).size,0);
+    assert.equal((await (await send({plan:true})).json() as any).items.length,0);
+    const localized = await getOssNewsDetail(env,id,'zh');
+    assert.equal(localized?.translatedFrom,'en');
+    assert.equal(localized?.originalTitle,title);
+    assert.equal(localized?.title,result.title);
+    assert.equal(localized?.body,undefined);
+    assert.equal(localized?.opinion,'');
+    assert.equal(localized?.publishedAt,'2026-05-02');
+    assert.equal((await getOssNewsDetail(env,id,'en'))?.body,'Original article');
+    for (const [column,disabled,enabled] of [['news_status','ignored','pending'],['lifecycle','withdrawn','active']]) {
+      sqlite.prepare('UPDATE band_feed_inbox SET '+column+' = ? WHERE delivery_id = ?').run(disabled,id);
+      assert.equal(await getOssNewsDetail(env,id,'zh'),null);
+      assert.equal(await getOssNewsDetail(env,id,'en'),null);
+      sqlite.prepare('UPDATE band_feed_inbox SET '+column+' = ? WHERE delivery_id = ?').run(enabled,id);
+    }
+    sqlite.prepare("UPDATE band_feed_revisions SET superseded=1 WHERE seq=?").run(seq);
+    assert.equal(await getOssNewsDetail(env,id,'zh'),null);
+    const next = add(2);
+    sqlite.prepare("UPDATE band_feed_inbox SET change_seq=?, revision=2 WHERE delivery_id=?").run(next,id);
+    assert.equal(await getOssNewsDetail(env,id,'zh'),null);
+    const changed = await translationCandidates(env);
+    assert.deepEqual(await persistTranslations(env.DB!,'niux',changed.candidates,[result]),{accepted:0,rejected:1});
+    assert.equal((await (await send({plan:true})).json() as any).items[0].seq,next);
+    sqlite.prepare("UPDATE system_settings SET value='invalid' WHERE key LIKE 'oss_news_translations_%'").run();
+    assert.equal((await getOssNewsDetail(env,id,'en'))?.body,'Original article');
+    assert.deepEqual(await persistTranslations(env.DB!,'niux',changed.candidates,[{...result,seq:next}]),{accepted:1,rejected:0});
+    assert.equal((await getOssNewsDetail(env,id,'zh'))?.title,result.title);
+  } finally {
+    sqlite.close();
+  }
+});
 
 test('scheduled content publishes bilingual data atomically and rejects stale or invalid editions', async () => {
   const { POST } = await import('../src/pages/api/admin/site-content.ts');

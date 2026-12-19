@@ -64,6 +64,7 @@ export interface InsightProject {
 }
 
 export interface InsightNews {
+  kind?: 'release' | 'feed';
   year?: string;
   date?: string;
   publishedAt?: string | null;
@@ -241,7 +242,7 @@ function buildOssDigest(projects: InsightProject[], news: InsightNews[], date: s
     if (newsIsoDate(item) !== date || !item.title) return;
     const project = projectOf(item.relatedSlug);
     items.push({
-      kind: item.headline ? 'headline' : 'update',
+      kind: item.kind === 'release' ? 'release' : item.headline ? 'headline' : 'update',
       index,
       slug: item.relatedSlug || '',
       projectName: project?.name || '',
@@ -256,7 +257,7 @@ function buildOssDigest(projects: InsightProject[], news: InsightNews[], date: s
   });
   for (const project of projects) {
     const release = project.snapshot?.release;
-    if (release?.date === date) {
+    if (release?.date === date && !news.some(n => n.kind === 'release' && n.relatedSlug === project.slug && newsIsoDate(n) === date)) {
       items.push({
         kind: 'release', index: -1, slug: project.slug, projectName: project.name || '',
         title: `${project.name || project.slug} ${release.tag}`, source: 'Release', date: release.date,

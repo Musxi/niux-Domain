@@ -1,11 +1,11 @@
 /** v5 开源头条页：双 Tab（精选 / 动态流）+ 标签与项目维度单选筛选 + 右栏生态看板与项目库索引。 */
-import { envLabel } from './terminalV5Data';
+import { envLabel, storySource } from './terminalV5Data';
 import { relatedPanel } from './terminalDiscovery';
 import {
   filterNewsItems, initialNewsTab, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
   type NewsFilterOptions, type NewsFilterState,
 } from '../lib/ossNewsFilter';
-import { ecoBarsSvg, esc, fmtNum, fmtStars, projectUpdateOf, resolveArt, spark, typeLabelOf, v5Data, type V5News, type V5Project } from './terminalV5Data';
+import { ecoBarsSvg, esc, fmtNum, fmtStars, projectUpdateOf, resolveArt, spark, typeLabelOf, v5Data, syncLanguageLink, type V5News, type V5Project } from './terminalV5Data';
 
 function initNews(): void {
   const maybeData = v5Data();
@@ -196,6 +196,7 @@ function initNews(): void {
     set('lang', state.lang, '');
     set('source', state.source, '');
     set('project', state.project, '');
+    syncLanguageLink(p, state.tab);
     const q = p.toString();
     try {
       window.history.replaceState(null, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash || ''}`);
@@ -217,9 +218,9 @@ function initNews(): void {
     const project = projectOf(n);
     return `<article class="hlItem${project ? ' hasProject' : ''}">
       <div class="hlBody">
-        <div class="feedMeta"><span class="hlBadge">${esc(n.badge || copy.badgeDefault)}</span><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${isEn?"Project":"查看项目"} · ${esc(project.name)}</button>` : `<span class="hlEco">${copy.ecoStory}</span>`}</div>
+        <div class="feedMeta"><span class="hlBadge">${esc(n.badge || copy.badgeDefault)}</span><strong>${esc(storySource(n))}</strong><span>${esc(n.date)}</span>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${isEn?"Project":"查看项目"} · ${esc(project.name)}</button>` : `<span class="hlEco">${copy.ecoStory}</span>`}</div>
         <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
-        <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
+        ${n.brief ? `<p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>` : ''}
         ${n.opinion ? `<div class="hlPoint"><b>${copy.why}</b><span>${esc(n.opinion)}</span></div>` : ''}
       </div>
       ${project ? feedThumbHtml(project, n, 'hlThumb') : ''}
@@ -230,9 +231,9 @@ function initNews(): void {
     const project = projectOf(n);
     return `<article class="feedItem${project ? ' hasProject' : ''}">
       <div class="feedBody">
-        <div class="feedMeta"><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${isEn?"Project":"查看项目"} · ${esc(project.name)}</button>` : `<span class="hlEco">${copy.ecoUpdate}</span>`}</div>
+        <div class="feedMeta"><strong>${esc(storySource(n))}</strong><span>${esc(n.date)}</span>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${isEn?"Project":"查看项目"} · ${esc(project.name)}</button>` : `<span class="hlEco">${copy.ecoUpdate}</span>`}</div>
         <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
-        <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
+        ${n.brief ? `<p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>` : ''}
       </div>
       ${project ? feedThumbHtml(project, n) : ''}
     </article>`;

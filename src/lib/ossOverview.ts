@@ -39,6 +39,9 @@ interface OverviewProject {
 }
 
 interface OverviewNews {
+  publishedAt?: string;
+  year?: string;
+  kind?: 'release' | 'feed';
   relatedSlug?: string;
   headline?: boolean;
   date: string;
@@ -130,10 +133,11 @@ export interface ProjectUpdate {
 
 /** 项目最新更新结构化结果：优先最新非精选动态，其次最新 release，兜底快照日期。 */
 export function projectUpdate(project: OverviewProject, news: OverviewNews[], lang: TerminalLang = 'zh'): ProjectUpdate {
-  const related = news.filter((item) => item.relatedSlug === project.slug).slice().sort((a, b) => b.date.localeCompare(a.date));
-  const latest = related.find((item) => !item.headline) || related[0] || null;
-  const year = String(project.snapshot.updated || '').slice(0, 4) || String(new Date().getUTCFullYear());
-  const newsIso = latest ? `${year}-${latest.date.replace('.', '-')}` : '';
+  const dateOf = (n: OverviewNews) => n.publishedAt || (n.year || String(new Date().getUTCFullYear())) + '-' + n.date.replace('.', '-');
+  const related = news.filter(n => n.relatedSlug === project.slug && n.kind !== 'release')
+    .sort((a,b) => dateOf(b).localeCompare(dateOf(a)));
+  const latest = related[0];
+  const newsIso = latest ? dateOf(latest) : '';
   const release = project.snapshot.release;
   const t = lang === 'en'
     ? { update: 'Update', version: 'Release', snapshot: 'Snapshot', published: 'published', active: 'Repository activity snapshot' }

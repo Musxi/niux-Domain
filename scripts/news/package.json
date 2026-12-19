@@ -1,0 +1,6 @@
+{
+  "name":"niux-news-translation",
+  "private":true,
+  "type":"module",
+  "dependencies":{"node-llama-cpp":"3.22.4"}
+}

@@ -29,7 +29,7 @@ interface GitHubRepoResponse {
 interface GitHubLanguagesResponse { [name: string]: number }
 interface GitHubCommitWeek { week?: number; total?: number; days?: number[] }
 interface GitHubCommitActivity { total?: number; weeks?: GitHubCommitWeek[] }
-interface GitHubReleaseResponse { tag_name?: string; published_at?: string }
+interface GitHubReleaseResponse { prerelease?: boolean; draft?: boolean; tag_name?: string; published_at?: string }
 interface GitHubStarHistoryBucket { week?: number; total?: number; days?: number[] }
 
 interface GitHubSearchItem {
@@ -401,8 +401,8 @@ export async function collectOssSnapshots(
     let releaseJson = previous?.release_json || null;
     if (releases.ok) {
       const first = Array.isArray(releases.data) ? releases.data[0] : null;
-      releaseJson = first?.tag_name
-        ? JSON.stringify({ tag: first.tag_name, date: (first.published_at || '').slice(0, 10) })
+      releaseJson = first?.tag_name && !first.draft
+        ? JSON.stringify({ tag: first.tag_name, prerelease: first.prerelease === true, date: (first.published_at || '').slice(0, 10) })
         : null;
       coverage.releases = 'ok';
     } else {

@@ -1,5 +1,5 @@
 /** v5 项目库交互：环境、类型、排序、卡片/列表视图；数据全部来自 #nx-home-data。 */
-import { envLabel, shell, esc, fmtNum, v5Data, type V5Project } from './terminalV5Data';
+import { envLabel, shell, esc, fmtNum, v5Data, syncLanguageLink, type V5Project } from './terminalV5Data';
 import {libraryShelf,repositoryTotals} from './terminalDiscovery';
 
 function initLibrary(): void {
@@ -136,6 +136,7 @@ function initLibrary(): void {
     if (state.sort === 'commits') p.delete('sort'); else p.set('sort', state.sort);
     if (state.type === '全部') p.delete('type'); else p.set('type', state.type);
     if (state.env === '全部') p.delete('env'); else p.set('env', state.env);
+    syncLanguageLink(p);
     const q = p.toString();
     try {
       window.history.replaceState(null, '', `${window.location.pathname}${q ? `?${q}` : ''}${window.location.hash || ''}`);

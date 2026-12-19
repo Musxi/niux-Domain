@@ -1,6 +1,6 @@
 /** v5 项目详情抽屉：两栏事实与图集瀑布流，图片仅在详情内开灯箱。 */
 import {
-  envLabel, libraryHref, esc, fmtNum, fmtStars, icon, langBar, langLegendHtml, newsProjectHref, projectUpdateOf, relatedNewsFor,
+  envLabel, storySource, libraryHref, esc, fmtNum, fmtStars, icon, langBar, langLegendHtml, newsProjectHref, projectUpdateOf, relatedNewsFor,
   resolveArt, shell, trendSvg, v5Data, type V5Art, type V5Data, type V5News, type V5NewsDetail, type V5Project,
 } from './terminalV5Data';
 
@@ -91,7 +91,7 @@ function relatedBodyHtml(project: V5Project, news: Array<V5News & { index: numbe
   const related = news.filter((n) => n.relatedSlug === project.slug).sort((a, b) => (b.isoDate || b.year + b.date).localeCompare(a.isoDate || a.year + a.date));
   const relatedBlock = related.length
     ? `<div class="relatedNews">${related.map((n) => `<button type="button" class="relatedNewsItem" data-news-id="${esc(n.id)}">
-        <span class="rnMeta"><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${n.headline ? `<em>${esc(n.badge || t.badgeDefault)}</em>` : ''}</span>
+        <span class="rnMeta"><strong>${esc(storySource(n))}</strong><span>${esc(n.date)}</span>${n.headline ? `<em>${esc(n.badge || t.badgeDefault)}</em>` : ''}</span>
         <b>${esc(n.title)}</b><small>${esc(n.brief)}</small>
       </button>`).join('')}</div>` : `<p class="pdEmpty">${t.noRelated}</p>`;
   return `${relatedBlock}<div class="pdActions"><a class="nx-act nx-act--primary" href="${esc(newsProjectHref(project.slug, lang))}">${t.seeNews}</a></div>`;
@@ -240,7 +240,11 @@ function newsDetailHtml(detail: V5NewsDetail | V5News, data: V5Data, lang: Lang)
   }).join('');
   const sourceLinks = base.url && !base.url.startsWith('/projects/') ? [linkOut(base.url, t.readOriginal, lang, true)].filter(Boolean) : [];
   const project = base.relatedSlug ? data.projects.find((p) => p.slug === base.relatedSlug) : undefined;
+  const original = base.translatedFrom && base.originalTitle && base.originalTitle !== base.title
+    ? `<section class="ndSection"><p class="ndSectionLabel">${lang === 'en' ? 'Original title' : '原文标题'}</p><p lang="${esc(base.translatedFrom)}">${esc(base.originalTitle)}</p></section>`
+    : '';
   return `<article class="ndArticle">
+    ${original}
     ${bodyHtml ? `<section class="ndSection ndBody">${bodyHtml}</section>` : ''}
     ${showNote ? `<section class="ndSection"><p class="ndSectionLabel">${t.summary}</p><p>${esc(note)}</p></section>` : ''}
     ${showOpinion ? `<section class="ndSection opinion"><b>${icon('spark')} ${t.why}</b><p>${esc(opinion)}</p></section>` : ''}
@@ -259,7 +263,7 @@ export function renderNewsDrawerById(news: V5News): boolean {
   const lang: Lang = data.lang === 'en' ? 'en' : 'zh';
   const t = copy(lang);
   const project = news.relatedSlug ? data.projects.find((p) => p.slug === news.relatedSlug) : undefined;
-  const meta = `<div class="feedMeta ndMeta">${news.badge ? `<span class="hlBadge">${esc(news.badge || t.badgeDefault)}</span>` : ''}<strong>${esc(news.source)}</strong><time>${esc(news.year)}.${esc(news.date)}</time>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${lang==="en"?"Project":"查看项目"} · ${esc(project.name)}</button>` : ''}</div>`;
+  const meta = `<div class="feedMeta ndMeta">${news.badge ? `<span class="hlBadge">${esc(news.badge || t.badgeDefault)}</span>` : ''}<strong>${esc(storySource(news))}</strong><time>${esc(news.year)}.${esc(news.date)}</time>${project ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(project.slug)}">${lang==="en"?"Project":"查看项目"} · ${esc(project.name)}</button>` : ''}</div>`;
   const lead = news.brief ? `<p class="ndLead">${esc(news.brief)}</p>` : '';
   const staticBody = `<div class="nd">${meta}${lead}<div id="nx-news-detail" class="ndDetail" data-state="loading" aria-live="polite"><p class="ndLoading" role="status">${t.loading}</p></div></div>`;
   let controller: AbortController | null = null;

@@ -26,7 +26,7 @@ const switchHref = /^\/(?:projects|news)(?:\/|$)/.test(path)
         <span>{isEn ? 'Search projects & news' : '搜索项目和头条'}</span><kbd>⌘ K</kbd>
       </button>
       <div class="topbarActions">
-        <a class="topbarLink" href={switchHref}>{isEn ? '中文' : 'EN'}</a>
+        <a class="topbarLink" data-nx-language href={switchHref}>{isEn ? '中文' : 'EN'}</a>
         <button type="button" class="library" data-nx-saved aria-label={isEn ? 'My saved items' : '我的收藏'}>
           <svg aria-hidden="true"><use href="#nx-save"></use></svg>
           <span hidden></span>

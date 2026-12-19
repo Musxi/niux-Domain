@@ -42,7 +42,8 @@ async function read(path, type = 'json', expected = 200) {
     const page = JSON.parse(match[1]);
     if (path.endsWith('/news') && page.news.length) {
       const feed = body.match(/<div\b[^>]*id="v5FeedList"[^>]*>\s*<article\b[^>]*class="(hlItem|feedItem)\b/);
-      const expected = page.news.some(item => item.headline) ? 'hlItem' : 'feedItem';
+      const curated = page.news.filter(item => item.headline).length;
+      const expected = curated === page.news.length || (curated >= 3 && page.news.some(n => n.headline && n.kind !== 'release')) ? 'hlItem' : 'feedItem';
       check(path + ' first article', feed?.[1] === expected, {expected, actual: feed?.[1] ?? 'empty'});
     }
     return page;
@@ -78,7 +79,7 @@ for (const lang of ['zh','en']) {
       p.snapshotDate < args.since || p.snapshotDate > today);
     check(prefix + 'freshness', !stale.length, stale.map(p => p.slug));
     const news = data.news;
-    const linked = news.find(item => item.relatedSlug);
+    const linked = news.find(item => item.kind === 'release' && item.relatedSlug) || news.find(item => item.relatedSlug);
     const matchesMode = args.news === 'auto' || (args.news === 'empty' ? !news.length : Boolean(linked));
     check(prefix + 'news', matchesMode && new Set(news.map(n => n.id)).size === news.length &&
       news.every(n => n.source_kind === 'd1' && n.locale === lang && n.title?.trim() &&
@@ -93,17 +94,28 @@ for (const lang of ['zh','en']) {
           'embedded projects and news vs public API');
       });
     }
-    const sample = linked || news[0];
-    if (!sample || sample.source_kind !== 'd1' || !/^[\w.:-]{1,128}$/.test(sample.id) ||
-        ['.','..'].includes(sample.id)) return;
-    const result = await read(detail(lang,sample.id));
-    const item = result.item;
-    check(prefix + 'detail', result.ok === true && item?.source_kind === 'd1' &&
-      item.locale === lang && item.id === sample.id && item.title === sample.title &&
-      (item.relatedSlug || '') === (sample.relatedSlug || '') &&
-      (args.news !== 'linked' || Boolean(item.body?.trim())), sample.id);
-    const other = await read(detail(lang === 'en' ? 'zh' : 'en',sample.id),'json',404);
-    check(prefix + 'wrong-language', other.ok === false && other.error === 'not_found', sample.id);
+    const opposite = lang === 'en' ? 'zh' : 'en';
+    const second = await read('/api/oss/home?lang=' + opposite);
+    const samples = new Set([linked, news.find(i => i.translatedFrom), news.find(i => i.kind === 'feed' && !i.translatedFrom), news[0]]);
+    for (const sample of samples) {
+      if (!sample || !/^[\w.:-]{1,128}$/.test(sample.id) || ['.','..'].includes(sample.id)) continue;
+      const result = await read(detail(lang,sample.id));
+      const item = result.item;
+      const sameItem = (a,b) => a?.source_kind === 'd1' && a.locale === b.locale && a.id === b.id &&
+        a.title === b.title && a.url === b.url && a.translatedFrom === b.translatedFrom &&
+        (a.relatedSlug || '') === (b.relatedSlug || '');
+      check(prefix + 'detail', result.ok === true && sameItem(item,sample) &&
+        (sample.kind !== 'release' || Boolean(item.body?.trim())) &&
+        (!sample.translatedFrom || (!item.body && !item.opinion && !item.note)), sample.id);
+      const otherSample = second.news.find(n => n.id === sample.id);
+      const other = await read(detail(opposite,sample.id),'json',otherSample ? 200 : 404);
+      check(prefix + 'other-edition', otherSample
+        ? other.ok === true && sameItem(other.item,otherSample) && other.item.locale === opposite &&
+          other.item.url === sample.url && (other.item.kind === 'release' && sample.kind === 'release' ||
+            (sample.translatedFrom === opposite && !other.item.translatedFrom) ||
+            (!sample.translatedFrom && other.item.translatedFrom === lang))
+        : other.ok === false && other.error === 'not_found', sample.id);
+    }
   });
 }
 const failed = checks.filter(c => !c.pass).map(c => c.name);
