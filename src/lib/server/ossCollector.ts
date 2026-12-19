@@ -429,6 +429,19 @@ export async function collectOssSnapshots(
         console.warn('[ossCollector] previous coverage_json invalid', target.slug, parseError);
       }
     }
+    const readme = options.batch?.[GITHUB_API + '/repos/' + target.repo + '/readme'];
+    const details = readme?.data as { features?: unknown; images?: unknown } | undefined;
+    if (readme?.status === 200 && Array.isArray(details?.features) && Array.isArray(details.images)) {
+      coverage.features = JSON.stringify(details.features.filter(x => typeof x === 'string' && x.length <= 160).slice(0,3));
+      coverage.images = JSON.stringify(details.images.filter(x => typeof x === 'string' &&
+        x.startsWith('https://raw.githubusercontent.com/' + target.repo + '/') &&
+        /^https:\/\/raw\.githubusercontent\.com\/[\w./-]+\.(png|webp|jpe?g)$/i.test(x) &&
+        !x.includes('/../')).slice(0,3));
+    } else if (readme?.status !== 404) {
+      for (const key of ['features','images']) {
+        if (typeof previousCoverage[key] === 'string') coverage[key] = previousCoverage[key];
+      }
+    }
     // Star history increments once per UTC day; same-day batches reuse the earlier result.
     if (previous?.snapshot_date === date && previousCoverage.starHistory === 'ok') {
       coverage.starHistory = 'ok';

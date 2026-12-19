@@ -36,6 +36,26 @@ async function read(path, select) {
   }
 }
 
+function readme(row, repo) {
+  if (row.encoding !== 'base64' || !row.download_url?.startsWith('https://raw.githubusercontent.com/' + repo + '/')) {
+    throw new Error('Unexpected README source');
+  }
+  const text = Buffer.from(row.content, 'base64').toString('utf8').slice(0, 64000);
+  const features = text.split(/^#{1,3} [^\n]*(?:features|主要功能|功能特性)[^\n]*$/im)[1]
+    ?.split(/^#/m)[0].split('\n').filter(line => /^[-*] /.test(line))
+    .map(line => line.slice(2).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*\x60]/g,'').trim())
+    .filter(line => line.length >= 10 && line.length <= 160 && !/[<>]|https?:/i.test(line)).slice(0,3) || [];
+  const images = [];
+  for (const match of text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)|<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>/gi)) {
+    if (!/screenshot|dashboard|preview|截图/i.test(match[0])) continue;
+    const url = new URL(match[2] || match[3], row.download_url);
+    if (url.href.startsWith('https://raw.githubusercontent.com/' + repo + '/') &&
+        /\.(png|jpe?g|webp)$/i.test(url.pathname) && !url.search && !url.hash) images.push(url.href);
+    if (images.length === 3) break;
+  }
+  return {features, images};
+}
+
 function metadata(row) {
   if (row.private !== false) throw new Error('Expected a public repository');
   const { full_name, html_url, name, description, topics, stargazers_count, language,
@@ -50,6 +70,11 @@ if (Array.isArray(plan.repos) && plan.repos.length <= 3) {
     const root = '/repos/' + repo;
     await read(root, metadata);
     if (batch[origin + root].status !== 200) continue;
+    try {
+      await read(root + '/readme', row => readme(row, repo));
+    } catch (error) {
+      console.warn('README unavailable', repo, error.message);
+    }
     await read(root + '/languages', data => data);
     await read(root + '/stats/commit_activity', data => data);
     await read(root + '/releases?per_page=1', data => data.map(({tag_name,published_at}) => ({tag_name,published_at})));

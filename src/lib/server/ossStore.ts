@@ -152,9 +152,14 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
           commits: 0, activeWeeks: 0, peak: 0, release: null, updated: '',
         };
     const snapshotDate = snapRow?.snapshot_date ?? '';
+    const coverage = parseJson<Record<string,string>>(snapRow?.coverage_json, {});
+    const standalone = !row.repo_url.includes('/tree/') && projectResult.results.filter(p =>
+      p.repo.toLowerCase() === row.repo.toLowerCase()).length === 1;
+    const gallery = parseJson<string[]>(row.gallery_json, []);
     const name = row.display_name || row.name;
     return {
-      repoDescription: parseJson<{repoDescription?: string}>(snapRow?.coverage_json, {}).repoDescription,
+      repoDescription: standalone ? [coverage.repoDescription, ...parseJson<string[]>(coverage.features, [])]
+        .filter(Boolean).join(' · ') : undefined,
       slug: row.slug,
       category: (row.category || 'other') as OssCategory,
       name,
@@ -173,7 +178,7 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
       tryUrl: row.try_url ?? undefined,
       modelUrl: row.model_url ?? undefined,
       art: row.art ?? undefined,
-      gallery: parseJson<string[]>(row.gallery_json, []),
+      gallery: standalone && !gallery.length && !row.art ? parseJson<string[]>(coverage.images, []) : gallery,
       order: row.display_order,
       snapshot,
       starsText: formatStars(snapshot.stars),
@@ -411,11 +416,24 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
   const content = await publicContent(env);
   const overrides = new Map(content?.projects.map(row => [row.slug, row]));
   const projects = catalog.map(original => {
-    const project = lang === 'en' ? englishProject(original) : original;
+    const project = { ...(lang === 'en' ? englishProject(original) : original) };
+    if (project.repoDescription && !project.lead?.trim()) project.lead = project.repoDescription;
+    if (!project.view?.trim()) {
+      const tag = !project.repoUrl.includes('/tree/') && project.snapshot.release?.tag;
+      const compute = project.env.includes('算力');
+      project.view = lang === 'en'
+        ? compute ? 'Run a sample workload and measure memory use before choosing hardware.'
+          : tag ? 'Test ' + tag + ' with a copy of your data and verify rollback before upgrading.'
+            : 'Pin a commit and verify the installation steps before deploying.'
+        : compute ? '先用一份样本测量内存和显存占用，再决定用什么设备跑。'
+          : tag ? '升级到 ' + tag + ' 前，先用数据副本试跑，确认可以回退。'
+            : '先固定一次提交，按安装说明跑通后再部署。';
+    }
     const row = overrides.get(project.slug);
     if (!row) return project;
     const { zh, en, ...common } = row;
-    return { ...project, ...common, ...(lang === 'en' ? en : zh) };
+    return { ...project, ...common, ...(common.art && !common.gallery ? { gallery: [] } : {}),
+      ...(lang === 'en' ? en : zh) };
   });
   const news = d1News.length ? d1News.map(item => linkProject(item, projects)) : seedNews(lang);
   const projectsSource: DataSource = d1Projects.length ? 'd1' : 'seed';

@@ -24,3 +24,5 @@
 项目支持按语言覆盖 desc、headline、lead、view、needs、action、tags。两种语言共用 env、art、gallery、docsUrl、tryUrl、modelUrl。图片使用已有 /images/ 路径或 HTTPS 地址。仅接受项目库内已有项目。新增项目走候选审核流程。
 
 zh 和 en 下可写 faqs（整组问答）及 guides（按 slug 覆盖或新增，两个语言必须配对）。指南字段和校验规则见 src/lib/server/siteContent.ts。帮助列表、详情、价格页问答、结构化数据、站点地图和 llms 索引使用同一份指南数据。社区、用户作品、域名和价格配置仍走各自的业务接口。
+
+定时采集读取公开仓库 README 的功能列表和同仓库截图，最多各三项。子目录和共享仓库跳过仓库级介绍与配图。保留人工图集和文案。暂时读取失败沿用已有功能与截图。没有观点时按算力标签或发布版本给出部署建议，可通过 view 覆盖。

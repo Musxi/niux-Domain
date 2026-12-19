@@ -261,6 +261,15 @@ async function main() {
       const row = sqlite.prepare("SELECT stars, coverage_json FROM oss_snapshots WHERE slug='immich' AND snapshot_date='2027-01-10'").get()!;
       assert.equal(row.stars,batch[root].data.stargazers_count);
       assert.equal(JSON.parse(String(row.coverage_json)).repoDescription,batch[root].data.description);
+      const readme = {features:['Official features'],images:[
+        'https://raw.githubusercontent.com/immich-app/immich/main/design/preview.png',
+        'https://raw.githubusercontent.com/other/repo/main/preview.png']};
+      await collectOssSnapshots(env, NOW+1, {limit:1,batch:{...batch,[root+'/readme']:ok(readme)}});
+      await collectOssSnapshots(env, NOW+2, {limit:1,batch:{...batch,[root+'/readme']:{status:503}}});
+      const latest = sqlite.prepare("SELECT coverage_json FROM oss_snapshots WHERE slug='immich' AND snapshot_date='2027-01-10'").get()!;
+      const retained = JSON.parse(String(latest.coverage_json));
+      assert.deepEqual(JSON.parse(retained.images),[readme.images[0]]);
+      assert.deepEqual(JSON.parse(retained.features),readme.features);
       const mismatch = {...batch, [root]:ok({full_name:'other/project',stargazers_count:0})};
       const rejected = await collectOssSnapshots(env, NOW+1, {limit:1,batch:mismatch});
       assert.equal(rejected.captured,0);
