@@ -27,6 +27,6 @@ const sourceNote = `Projects ${oss.projectsSource === 'd1' ? 'D1 snapshot' : 'se
   sourceNote={sourceNote}
   jsonLd={jsonLd}
 >
-  <HomeTerminalView title={config.content[lang].heroTitle || oss.edition?.heroTitle || ''}
-    subtitle={config.content[lang].heroSubtitle || oss.edition?.heroSubtitle || ''} picks={config.branding.homePicks} data={oss} lang={lang} zones={zones} />
+  <HomeTerminalView title={(config.content[lang].heroTitle === 'Claim your custom multi-suffix subdomain' ? '' : config.content[lang].heroTitle) || oss.edition?.heroTitle || ''}
+    subtitle={(config.content[lang].heroSubtitle === 'Edge-native subdomain platform for developers and builders: free instant provisioning, global Anycast multi-record DNS, and millisecond 302 redirects.' ? '' : config.content[lang].heroSubtitle) || oss.edition?.heroSubtitle || ''} picks={config.branding.homePicks} data={oss} lang={lang} zones={zones} />
 </TerminalLayout>

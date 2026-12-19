@@ -29,6 +29,6 @@ const sourceNote = `项目 ${oss.projectsSource === 'd1' ? 'D1 快照' : '种子
   sourceNote={sourceNote}
   jsonLd={jsonLd}
 >
-  <HomeTerminalView title={config.content[lang].heroTitle || oss.edition?.heroTitle || ''}
-    subtitle={config.content[lang].heroSubtitle || oss.edition?.heroSubtitle || ''} picks={config.branding.homePicks} data={oss} lang={lang} zones={zones} />
+  <HomeTerminalView title={(config.content[lang].heroTitle === '注册你的专属多后缀二级域名' ? '' : config.content[lang].heroTitle) || oss.edition?.heroTitle || ''}
+    subtitle={(config.content[lang].heroSubtitle === '面向开发者与创作者的边缘域名平台：免费即时开通，提供全球 Anycast 边缘多记录解析与毫秒级 302 跳转。' ? '' : config.content[lang].heroSubtitle) || oss.edition?.heroSubtitle || ''} picks={config.branding.homePicks} data={oss} lang={lang} zones={zones} />
 </TerminalLayout>
