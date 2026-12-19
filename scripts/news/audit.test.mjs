@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectEdition, coverage } from './audit.mjs';
+import { inspectEdition, coverage, matchingEditions } from './audit.mjs';
 
 const now = Date.parse('2026-12-19T18:00:00Z');
 const news = ['a','b','c'].map(id => ({id,locale:'zh',kind:'feed',source_kind:'d1',url:'https://github.com/org/' + id,
@@ -27,4 +27,10 @@ test('bilingual coverage requires matching origins and project links, not just e
   assert.equal(coverage(news,translated.slice(0,2)).ok,false);
   assert.equal(coverage(news,translated.map(n => ({...n,url:'https://example.org'}))).ok,false);
   assert.equal(coverage(news,translated.map(n => ({...n,relatedSlug:'other'}))).ok,false);
+  assert.equal(coverage(news,translated.map(n => ({...n,locale:'zh'}))).ok,false);
+  assert.equal(matchingEditions(translated[0],news[0]),true);
+  assert.equal(matchingEditions(translated[0],news[1]),false);
+  const release = {...news[0],kind:'release'};
+  assert.equal(matchingEditions(release,{...release,locale:'en'}),true);
+  assert.equal(matchingEditions(release,translated[0]),false);
 });

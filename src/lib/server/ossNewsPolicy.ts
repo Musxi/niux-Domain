@@ -123,12 +123,29 @@ export function releaseStories(projects: OssProjectView[], lang: Lang, now = Dat
 export function rankStories(items: OssNewsView[]): OssNewsView[] {
   const urls = new Set<string>();
   const titles = new Set<string>();
-  return items.sort((a,b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''))
+  const ranked = items.sort((a,b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''))
     .filter(item => {
       const title = item.title.trim().toLowerCase();
       if (titles.has(title) || (item.url && urls.has(item.url))) return false;
       titles.add(title);
       if (item.url) urls.add(item.url);
       return true;
-    }).slice(0, MAX_NEWS);
+    });
+  if (ranked.length <= MAX_NEWS) return ranked;
+
+  // A burst of unlinked Feed stories must not orphan the project library.
+  // Keep at most one slot per project for up to a quarter of the window.
+  const projects = new Set<string>();
+  const keep = new Set<OssNewsView>();
+  for (const item of ranked) {
+    if (!item.relatedSlug || projects.has(item.relatedSlug)) continue;
+    projects.add(item.relatedSlug);
+    keep.add(item);
+    if (keep.size >= MAX_NEWS / 4) break;
+  }
+  for (const item of ranked) {
+    if (keep.size >= MAX_NEWS) break;
+    keep.add(item);
+  }
+  return ranked.filter(item => keep.has(item));
 }

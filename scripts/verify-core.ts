@@ -591,6 +591,22 @@ test('raw news needs source evidence and project matching cannot borrow cluster 
   assert.equal(textLocale('2026.1.5',''),undefined);
 });
 
+test('a burst of unrelated stories keeps the latest linked item per project within the chronological limit', () => {
+  const story = (index:number, publishedAt:string, relatedSlug?:string):OssNewsView => ({
+    ...OSS_NEWS_SEED[0], kind:'feed', source_kind:'d1', year:'2026', locale:'en',
+    id:'story'+index, title:'Open source story '+index, url:'https://example.org/'+index, publishedAt, relatedSlug,
+  });
+  const fresh = Array.from({length:41},(_,i) => story(i,'2026-05-07'));
+  const older = [story(48,'2026-05-04','a'),story(47,'2026-05-05','b'),story(46,'2026-05-06','a')];
+  const result = rankStories([...fresh,...older]);
+  assert.equal(result.length,40);
+  assert.equal(result[0].id,fresh[0].id);
+  assert.deepEqual(result.slice(-2).map(n=>n.id),['story46','story47']);
+  const extra = Array.from({length:20},(_,i) => story(i+50,'2026-05-01','project'+i));
+  assert.equal(rankStories([...fresh,...extra]).filter(n=>n.relatedSlug).length,10);
+  assert.deepEqual(rankStories([...fresh]),fresh.slice(0,40));
+});
+
 test('release stories are recent, verified, standalone and bilingual, with previews outside featured', async () => {
   const first = (await getOssHomeData({ALLOW_OSS_DEMO:'true'})).projects.find(p => p.slug === 'immich')!;
   const release = {tag:'v1.0.0',date:'2026-05-01'};

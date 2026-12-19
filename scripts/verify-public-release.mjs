@@ -2,6 +2,7 @@
 // Public GETs only. Exit 0 covers this probe, not migration, scheduling or browser acceptance.
 import { parseArgs, promisify, isDeepStrictEqual } from 'node:util';
 import { execFile } from 'node:child_process';
+import { matchingEditions } from './news/audit.mjs';
 
 const run = promisify(execFile);
 const { values: args } = parseArgs({ options: {
@@ -32,7 +33,7 @@ async function read(path, type = 'json', expected = 200) {
   { maxBuffer: 8 * 1024 * 1024 });
   const offset = stdout.lastIndexOf('\n');
   const [code, mime] = stdout.slice(offset+1).split(/[ ;]/);
-  if (+code !== expected || mime !== (type === 'json' ? 'application/json' : 'text/html')) {
+  if (![expected].flat().includes(+code) || mime !== (type === 'json' ? 'application/json' : 'text/html')) {
     throw new Error('HTTP ' + code + ' ' + mime + ', expected ' + expected + ' ' + type);
   }
   const body = stdout.slice(0,offset);
@@ -48,7 +49,9 @@ async function read(path, type = 'json', expected = 200) {
     }
     return page;
   }
-  return JSON.parse(body);
+  const result = JSON.parse(body);
+  if (Array.isArray(expected) && result.ok !== (+code === 200)) throw new Error('Unexpected status in JSON');
+  return result;
 }
 async function inspect(name, fn) {
   try { await fn(); }
@@ -102,19 +105,21 @@ for (const lang of ['zh','en']) {
       const result = await read(detail(lang,sample.id));
       const item = result.item;
       const sameItem = (a,b) => a?.source_kind === 'd1' && a.locale === b.locale && a.id === b.id &&
-        a.title === b.title && a.url === b.url && a.translatedFrom === b.translatedFrom &&
+        a.kind === b.kind && a.title === b.title && a.url === b.url && a.translatedFrom === b.translatedFrom &&
         (a.relatedSlug || '') === (b.relatedSlug || '');
       check(prefix + 'detail', result.ok === true && sameItem(item,sample) &&
         (sample.kind !== 'release' || Boolean(item.body?.trim())) &&
         (!sample.translatedFrom || (!item.body && !item.opinion && !item.note)), sample.id);
       const otherSample = second.news.find(n => n.id === sample.id);
-      const other = await read(detail(opposite,sample.id),'json',otherSample ? 200 : 404);
-      check(prefix + 'other-edition', otherSample
-        ? other.ok === true && sameItem(other.item,otherSample) && other.item.locale === opposite &&
-          other.item.url === sample.url && (other.item.kind === 'release' && sample.kind === 'release' ||
-            (sample.translatedFrom === opposite && !other.item.translatedFrom) ||
-            (!sample.translatedFrom && other.item.translatedFrom === lang))
-        : other.ok === false && other.error === 'not_found', sample.id);
+      // Lists are individually ranked and capped. An unlisted counterpart can still have a public detail.
+      const mayBePending = !otherSample && sample.kind === 'feed' && !sample.translatedFrom;
+      const other = await read(detail(opposite,sample.id),'json',mayBePending ? [200,404] : 200);
+      check(prefix + 'other-edition', other.ok === true
+        ? other.item?.source_kind === 'd1' && other.item.title?.trim() && matchingEditions(item,other.item) &&
+          (!otherSample || sameItem(other.item,otherSample)) &&
+          (item.translatedFrom ? item.originalTitle === other.item.title :
+            !other.item.translatedFrom || other.item.originalTitle === item.title)
+        : mayBePending && other.ok === false && other.error === 'not_found', sample.id);
     }
   });
 }

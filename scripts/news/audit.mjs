@@ -55,13 +55,19 @@ export function inspectEdition(lang, data, html, now = Date.now()) {
     linked:linked.length, featured:featured.length, firstId, failures:[...failures]};
 }
 
+export function matchingEditions(a,b) {
+  if (!a || !b || a.id !== b.id || a.url !== b.url || (a.relatedSlug || '') !== (b.relatedSlug || '') ||
+      a.kind !== b.kind || !['zh','en'].includes(a.locale) || b.locale !== (a.locale === 'zh' ? 'en' : 'zh')) return false;
+  if (a.kind === 'release') return !a.translatedFrom && !b.translatedFrom;
+  return a.kind === 'feed' && (a.translatedFrom
+    ? a.translatedFrom === b.locale && !b.translatedFrom
+    : b.translatedFrom === a.locale);
+}
+
 export function coverage(zh, en) {
   const originals = [...zh,...en].filter(n => !n.translatedFrom);
   const translations = new Map([...zh,...en].filter(n => n.translatedFrom).map(n => [n.id,n]));
-  const matches = originals.filter(n => {
-    const t = translations.get(n.id);
-    return t?.translatedFrom === n.locale && t.url === n.url && t.relatedSlug === n.relatedSlug;
-  });
+  const matches = originals.filter(n => matchingEditions(n,translations.get(n.id)));
   return {total:originals.length, paired:matches.length, ok:originals.length > 0 && matches.length >= originals.length * 0.8};
 }
 
