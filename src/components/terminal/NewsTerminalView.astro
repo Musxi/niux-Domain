@@ -7,7 +7,7 @@ import { envLabel } from '../../scripts/terminalV5Data';
 import type { OssHomeData } from '../../lib/server/ossStore';
 import { relatedPanel } from '../../scripts/terminalDiscovery';
 import { buildTerminalClientData, serializeTerminalClientData } from '../../lib/terminalClientData';
-import { filterNewsItems, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState } from '../../lib/ossNewsFilter';
+import { filterNewsItems, initialNewsTab, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState } from '../../lib/ossNewsFilter';
 import {
   ecoBarsSvg, esc, fmtNum, fmtStars, icon, projectUpdateOf, resolveArt, spark, typeLabelOf,
   type V5Data, type V5News, type V5Project,
@@ -158,7 +158,7 @@ const copy = isEn ? {
 const slugs = projects.map((p) => p.slug);
 const options = newsFilterOptions(news, projects);
 const state = sanitizeNewsFilterState({
-  tab: params.get('tab') === 'updates' ? 'updates' : 'headlines',
+  tab: initialNewsTab(news, params.get('tab')),
   tag: params.get('tag') || '',
   env: params.get('env') || '',
   type: params.get('type') || '',
@@ -252,7 +252,7 @@ const panel = relatedPanel(client,filtered,state.project);
     <div>
       <p class="eyebrow">{copy.eyebrow}</p>
       <h1>{copy.h1}</h1>
-      <p class="pageSub">{copy.sub}</p>
+      <p class="pageSub">{headlineCount ? copy.sub : isEn ? 'Latest stories and project updates.' : '最新报道和项目更新。'}</p>
     </div>
     <time datetime={client.snapshotDate}>{copy.snapshot}</time>
   </header>
@@ -260,7 +260,7 @@ const panel = relatedPanel(client,filtered,state.project);
   <div class:list={['newsLayout', !panel && 'noRelated']}>
     <section class="newsMain" id="feedTitle" aria-label={copy.feedAria}>
       <div class="newsTabs" role="tablist" aria-label={copy.tabsLabel}>
-        <button type="button" role="tab" id="tabHeadlines" data-news-tab="headlines" data-v5-tab="headlines" aria-selected={state.tab === 'headlines' ? 'true' : 'false'} aria-controls="v5FeedList" tabindex={state.tab === 'headlines' ? 0 : -1}>{copy.tabHeadlines}<span class="tabCount" id="tabCountHeadlines">{headlineCount}</span></button>
+        {headlineCount > 0 && <button type="button" role="tab" id="tabHeadlines" data-news-tab="headlines" data-v5-tab="headlines" aria-selected={state.tab === 'headlines' ? 'true' : 'false'} aria-controls="v5FeedList" tabindex={state.tab === 'headlines' ? 0 : -1}>{copy.tabHeadlines}<span class="tabCount" id="tabCountHeadlines">{headlineCount}</span></button>}
         <button type="button" role="tab" id="tabUpdates" data-news-tab="updates" data-v5-tab="updates" aria-selected={state.tab === 'updates' ? 'true' : 'false'} aria-controls="v5FeedList" tabindex={state.tab === 'updates' ? 0 : -1}>{copy.tabUpdates}<span class="tabCount" id="tabCountUpdates">{news.length}</span></button>
       </div>
 

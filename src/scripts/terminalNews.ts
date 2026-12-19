@@ -2,7 +2,7 @@
 import { envLabel } from './terminalV5Data';
 import { relatedPanel } from './terminalDiscovery';
 import {
-  filterNewsItems, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
+  filterNewsItems, initialNewsTab, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
   type NewsFilterOptions, type NewsFilterState,
 } from '../lib/ossNewsFilter';
 import { ecoBarsSvg, esc, fmtNum, fmtStars, projectUpdateOf, resolveArt, spark, typeLabelOf, v5Data, type V5News, type V5Project } from './terminalV5Data';
@@ -17,7 +17,7 @@ function initNews(): void {
   const overview = data.overview;
   const params = new URLSearchParams(window.location.search);
   const state: NewsFilterState & { limit: number; libEnv: string } = {
-    tab: params.get('tab') === 'updates' ? 'updates' : 'headlines',
+    tab: initialNewsTab(data.news, params.get('tab')),
     tag: params.get('tag') || '',
     env: params.get('env') || '',
     type: params.get('type') || '',
@@ -189,7 +189,7 @@ function initNews(): void {
       if (value === defaultValue) p.delete(key);
       else p.set(key, value);
     };
-    set('tab', state.tab, 'headlines');
+    set('tab', state.tab, initialNewsTab(data.news, null));
     set('tag', state.tag, '');
     set('env', state.env, '');
     set('type', state.type, '');

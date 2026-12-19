@@ -66,7 +66,7 @@ import { rewriteUpstreamSetCookie } from '../src/lib/server/bandProxy.ts';
 import { buildOssOverview, deriveOssTypes, projectUpdate, projectUpdateSummary, typeLabel } from '../src/lib/ossOverview.ts';
 import { buildTerminalClientData, serializeTerminalClientData } from '../src/lib/terminalClientData.ts';
 import {
-  defaultNewsFilterState, filterNewsItems, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
+  defaultNewsFilterState, filterNewsItems, initialNewsTab, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
 } from '../src/lib/ossNewsFilter.ts';
 import { getOssHomeData } from '../src/lib/server/ossStore.ts';
 import { resolveProjectArt, resolveProjectGallery } from '../src/lib/ossArt.ts';
@@ -1825,6 +1825,13 @@ test('shared news filter keeps single-select URL state and project dimensions al
     { headline: true, tags: ['发布'], source: '中文源', relatedSlug: 'beta', date: '12.15' },
     { headline: true, tags: ['生态'], source: '中文源', relatedSlug: '', date: '12.18' },
   ];
+  const updatesOnly = items.map(item => ({ ...item, headline: false }));
+  for (const requested of [null, 'headlines', 'updates']) {
+    const tab = initialNewsTab(updatesOnly, requested);
+    assert.equal(filterNewsItems(updatesOnly, projects, { ...defaultNewsFilterState(), tab }).length, items.length);
+  }
+  assert.equal(initialNewsTab(items, null), 'headlines');
+  assert.equal(initialNewsTab(items, 'updates'), 'updates');
   const options = newsFilterOptions(items, projects);
   assert.deepEqual(options.tags, ['发布', '更新', '生态']);
   assert.deepEqual(options.envs, ['VPS', 'Cloudflare', '算力']);

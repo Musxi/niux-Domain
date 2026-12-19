@@ -39,7 +39,13 @@ async function read(path, type = 'json', expected = 200) {
   if (type === 'html') {
     const match = /<script\b[^>]*\bid=["']nx-home-data["'][^>]*>([\s\S]*?)<\/script>/i.exec(body);
     if (!match) throw new Error('missing nx-home-data');
-    return JSON.parse(match[1]);
+    const page = JSON.parse(match[1]);
+    if (path.endsWith('/news') && page.news.length) {
+      const feed = body.match(/<div\b[^>]*id="v5FeedList"[^>]*>\s*<article\b[^>]*class="(hlItem|feedItem)\b/);
+      const expected = page.news.some(item => item.headline) ? 'hlItem' : 'feedItem';
+      check(path + ' first article', feed?.[1] === expected, {expected, actual: feed?.[1] ?? 'empty'});
+    }
+    return page;
   }
   return JSON.parse(body);
 }

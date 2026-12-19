@@ -39,6 +39,10 @@ export interface NewsFilterOptions {
 
 const unique = <T,>(list: T[]): T[] => Array.from(new Set(list));
 
+export function initialNewsTab(items: readonly NewsFilterItem[], requested: string | null): NewsTab {
+  return requested !== 'updates' && items.some(item => item.headline) ? 'headlines' : 'updates';
+}
+
 export function defaultNewsFilterState(): NewsFilterState {
   return { tab: 'headlines', tag: '', env: '', type: '', lang: '', source: '', project: '' };
 }
