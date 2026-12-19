@@ -10,7 +10,7 @@ import { renderProjectDrawer, renderNewsDrawerById } from './terminalDetail';
 
 interface LangShare { name: string; pct: number }
 interface Project {
-  slug: string; name: string; desc: string; headline: string; lead: string; view: string;
+  slug: string; name: string; desc: string; headline: string; lead: string; view: string; autoAdvice?: boolean;
   tags: string[]; env: string[]; art: string; repoUrl: string; docsUrl: string; action: string;
   needs: string; cloud: boolean; tryUrl: string; modelUrl: string;
   stars: number; starsText: string; forks: number; issues: number; license: string;
@@ -334,7 +334,7 @@ function renderShelf(): void {
         <div class="introCopy">
           <h3><button type="button" data-nx-project="${escapeHtml(p.slug)}">${escapeHtml(p.headline)}</button></h3>
           <p class="introLead">${escapeHtml(p.lead)}</p>
-          <div class="introWhy"><b><svg aria-hidden="true"><use href="#nx-spark"></use></svg>${en ? 'NiuX view' : 'NiuX 观点'}</b><p>${escapeHtml(p.view)}</p></div>
+          <div class="introWhy"><b><svg aria-hidden="true"><use href="#nx-spark"></use></svg>${p.autoAdvice ? (en ? 'Deployment tip' : '部署提示') : en ? 'NiuX view' : 'NiuX 观点'}</b><p>${escapeHtml(p.view)}</p></div>
         </div>
         ${art}
       </div>

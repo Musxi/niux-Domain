@@ -288,6 +288,9 @@ function initNews(): void {
     if (feedList) {
       feedList.innerHTML = visible.length
         ? visible.map((n) => (isHeadlines ? headlineItemHtml(n) : updateItemHtml(n))).join('')
+        : !data.news.length ? `<div class="newsEmpty">${data.newsSource === 'unavailable'
+        ? (data.lang === 'en' ? 'News is temporarily unavailable.' : '头条暂时不可用，请稍后再试。')
+        : (data.lang === 'en' ? 'No news yet.' : '暂无头条。')}</div>`
         : `<div class="newsEmpty">${copy.empty}<br><button type="button" class="nx-act nx-act--primary" data-reset-feed>${copy.emptyReset}</button></div>`;
     }
     const more = $<HTMLButtonElement>('feedMore');

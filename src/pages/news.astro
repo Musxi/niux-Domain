@@ -9,7 +9,7 @@ const [config, oss] = await Promise.all([
   ServerStore.getConfig(Astro.locals.env),
   getOssHomeData(Astro.locals.env, lang),
 ]);
-const sourceNote = `头条 ${oss.newsSource === 'd1' ? 'Feed 快照' : '种子快照'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+const sourceNote = [oss.newsSource === 'seed' ? '示例头条' : '', oss.degraded].filter(Boolean).join(' · ');
 ---
 
 <TerminalLayout

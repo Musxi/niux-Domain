@@ -10,6 +10,6 @@ export const GET: APIRoute = async ({ locals, url }) => {
   return json(
     { ok: true, ...buildTerminalClientData(data, lang) },
     200,
-    { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' },
+    { 'Cache-Control': 'no-store' },
   );
 };

@@ -4,7 +4,7 @@
  * - Batch cursor keeps each Workers invocation within GitHub/D1 subrequest limits.
  * - Stage failures preserve the last valid snapshot values and record coverage/errors.
  */
-import { OSS_PROJECT_SEED, type OssCategory, type OssLangShare } from '../ossSeed';
+import { type OssCategory, type OssLangShare } from '../ossSeed';
 
 const GITHUB_API = 'https://api.github.com';
 const DAY = 24 * 60 * 60 * 1000;
@@ -209,23 +209,6 @@ async function collectStarHistory(
   };
 }
 
-async function ensureSeedProjects(db: D1Database): Promise<void> {
-  const statement = db.prepare(
-    `INSERT OR IGNORE INTO oss_projects
-       (slug, name, category, category_source, desc, headline, repo, repo_url, docs_url, action_label, needs, intro, view, art,
-        tags_json, env_json, cloud, try_url, model_url, status, display_order)
-     VALUES (?, ?, ?, 'seed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-  );
-  for (const project of OSS_PROJECT_SEED) {
-    await statement.bind(
-      project.slug, project.name, project.category || 'other', project.desc, project.headline, project.repo, project.repoUrl,
-      project.docsUrl ?? null, project.action, project.needs, project.lead, project.view, project.art ?? null,
-      JSON.stringify(project.tags), JSON.stringify(project.env), project.cloud ? 1 : 0,
-      project.tryUrl ?? null, project.modelUrl ?? null, project.order,
-    ).run();
-  }
-}
-
 async function recordErrors(db: D1Database, runId: string, errors: StageError[]): Promise<void> {
   for (const error of errors) {
     try {
@@ -261,14 +244,13 @@ interface TargetRow { slug: string; repo: string }
 async function projectBatch(db: D1Database, options: CollectOptions) {
   const limit = Math.min(MAX_BATCH_LIMIT, Math.max(1, Math.floor(options.limit || DEFAULT_BATCH_LIMIT)));
   const afterSlug = options.afterSlug || null;
-  await ensureSeedProjects(db);
+
 
   const rows = await db.prepare(
     `SELECT slug, repo FROM oss_projects WHERE status = 'active' ORDER BY display_order ASC, slug ASC`,
   ).all<TargetRow>();
-  const allTargets = rows.success && rows.results.length
-    ? rows.results
-    : OSS_PROJECT_SEED.map((p) => ({ slug: p.slug, repo: p.repo }));
+  if (!rows.success) throw new Error('Unable to read active projects');
+  const allTargets = rows.results;
   const startIndex = afterSlug ? allTargets.findIndex((target) => target.slug === afterSlug) + 1 : 0;
   if (afterSlug && !startIndex) throw new Error('Invalid project cursor');
   const targets = allTargets.slice(startIndex, startIndex + limit);
@@ -326,6 +308,15 @@ export async function collectOssSnapshots(
       failed.push(target.slug);
       continue;
     }
+    let previousCoverage: Record<string, unknown> = {};
+    if (previous?.coverage_json) {
+      try {
+        const parsed = JSON.parse(previous.coverage_json);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) previousCoverage = parsed as Record<string, unknown>;
+      } catch (parseError) {
+        console.warn('[ossCollector] previous coverage_json invalid', target.slug, parseError);
+      }
+    }
     const coverage: Record<string, string> = { repo: 'ok' };
     if (typeof meta.data.description === 'string') {
       coverage.repoDescription = meta.data.description.trim().slice(0, 500);
@@ -372,7 +363,7 @@ export async function collectOssSnapshots(
         commits = Number(previous.commits) || 0;
         activeWeeks = Number(previous.active_weeks) || 0;
         peak = Number(previous.peak) || 0;
-        coverage.activityFrom = previous.snapshot_date;
+        coverage.activityFrom = typeof previousCoverage.activityFrom === 'string' ? previousCoverage.activityFrom : previous.snapshot_date;
         projectPending = true;
       } else if (activity.data.length === 0) {
         errors.push({ slug: target.slug, stage: 'activity', status: 200, code: 'GITHUB_EMPTY_ACTIVITY', pending: true });
@@ -399,7 +390,7 @@ export async function collectOssSnapshots(
         commits = Number(previous.commits) || 0;
         activeWeeks = Number(previous.active_weeks) || 0;
         peak = Number(previous.peak) || 0;
-        coverage.activityFrom = previous.snapshot_date;
+        coverage.activityFrom = typeof previousCoverage.activityFrom === 'string' ? previousCoverage.activityFrom : previous.snapshot_date;
       }
       if (activity.pending) projectPending = true; else projectFailed = true;
     }
@@ -420,15 +411,6 @@ export async function collectOssSnapshots(
       if (releases.pending) projectPending = true; else projectFailed = true;
     }
 
-    let previousCoverage: Record<string, unknown> = {};
-    if (previous?.coverage_json) {
-      try {
-        const parsed = JSON.parse(previous.coverage_json);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) previousCoverage = parsed as Record<string, unknown>;
-      } catch (parseError) {
-        console.warn('[ossCollector] previous coverage_json invalid', target.slug, parseError);
-      }
-    }
     const readme = options.batch?.[GITHUB_API + '/repos/' + target.repo + '/readme'];
     const details = readme?.data as { features?: unknown; images?: unknown } | undefined;
     if (readme?.status === 200 && Array.isArray(details?.features) && Array.isArray(details.images)) {

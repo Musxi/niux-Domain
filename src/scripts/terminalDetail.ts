@@ -135,7 +135,7 @@ export function projectBody(data: V5Data, project: V5Project, inLibrary = false)
       <p class="pdLead">${esc(project.lead)}</p>
       ${project.repoDescription && project.repoDescription !== project.lead && project.repoDescription !== project.desc
         ? `<p class="pdSource">${lang === 'en' ? 'GitHub description' : 'GitHub 原文'} · ${esc(project.repoDescription)}</p>` : ''}
-      <div class="opinion"><b>${icon('spark')} ${t.view}</b><p>${esc(project.view)}</p></div>
+      <div class="opinion"><b>${icon('spark')} ${project.autoAdvice ? (lang === 'en' ? 'Deployment tip' : '部署提示') : t.view}</b><p>${esc(project.view)}</p></div>
       ${shots.length?`<h3>${t.gallery} · ${shots.length}</h3><div class="pdGallery">${shots.map(art=>shotHtml(project,art,lang)).join('')}</div>`:''}
       <h3>${lang==='en'?'Project data':'项目数据'}</h3><div class="pdStats">${dataCards(project,lang,data.insights)}</div>
       <h3 data-install-target>${t.needs}</h3><p>${esc(project.needs)}</p>

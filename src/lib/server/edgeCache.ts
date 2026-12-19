@@ -14,20 +14,12 @@ const DENIED_PATH_PREFIXES = [
 ];
 
 const ALLOWED_PATH_PREFIXES = [
-  '/',
-  '/en',
   '/marketplace',
   '/en/marketplace',
-  '/pricing',
-  '/en/pricing',
   '/community',
   '/en/community',
   '/geo-studio',
   '/en/geo-studio',
-  '/guides',
-  '/en/guides',
-  '/help',
-  '/en/help',
   '/suffix',
   '/en/suffix',
   '/domain',

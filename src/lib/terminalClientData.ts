@@ -14,7 +14,7 @@ export function buildTerminalClientData(data: OssHomeData, lang: TerminalLang): 
     projects: data.projects.map((p) => {
       const types = deriveOssTypes(p);
       return {
-        repoDescription: p.repoDescription, slug: p.slug, order: p.order, name: p.name, desc: p.desc, headline: p.headline, lead: p.lead, view: p.view,
+        repoDescription: p.repoDescription, slug: p.slug, order: p.order, name: p.name, desc: p.desc, headline: p.headline, lead: p.lead, view: p.view, autoAdvice: p.autoAdvice,
         repo: p.repo, tags: p.tags, env: p.env, types, typeLabels: types.map((key) => typeLabel(key, lang)),
         category: p.category || 'other',
         art: resolveProjectArt(p), gallery: resolveProjectGallery(p).filter((art) => art.caption !== "GitHub 仓库预览图")

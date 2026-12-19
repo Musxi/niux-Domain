@@ -2,16 +2,6 @@ import { readFeedReferenceSite } from './bandConfig';
 import { recentPicks } from '../homeRecommendations';
 import { publicContent } from './siteContent';
 import { englishProject } from '../ossEnglish';
-/**
- * 首页项目库 + 开源头条的服务端读取层。
- *
- * 项目库：env.DB 存在时读 oss_projects + 最新 oss_snapshots 并拼装；
- *         无 D1（本地 dev）或查询失败时读 ossSeed 种子快照，来源分列标注。
- * 头条：  env.DB 存在时读 band_feed_inbox 审核通过、非撤回的投递；
- *         无 D1 或查询失败时读 ossSeed 的种子头条。
- *
- * 项目与头条来源分别标记（projectsSource / newsSource），绝不把种子伪装成实时数据。
- */
 import {
   OSS_NEWS_SEED,
   OSS_PROJECT_SEED,
@@ -25,9 +15,11 @@ import {
 } from '../ossSeed';
 import type { OssStarWeek } from '../ossInsights';
 
-export type DataSource = 'd1' | 'seed';
+const demo = (env?: CloudflareEnv) => !import.meta.env?.PROD && !env?.DB && env?.ALLOW_OSS_DEMO === 'true';
+export type DataSource = 'd1' | 'seed' | 'unavailable';
 
 export interface OssProjectView extends OssProject {
+  autoAdvice?: boolean;
   repoDescription?: string;
   starsText: string;
   source: DataSource;
@@ -345,7 +337,7 @@ async function readNewsFromD1(db: D1Database, siteId: string | undefined, locale
 
 /** 单条新闻详情：按站点语言环境与投递 ID 读取，包含正文与全部引用。 */
 function linkProject(item: OssNewsView, projects: Pick<OssProjectView, 'slug' | 'repo'>[]): OssNewsView {
-  if (item.relatedSlug) return item;
+  if (item.relatedSlug) return projects.some(p => p.slug === item.relatedSlug) ? item : { ...item, relatedSlug: undefined };
   const urls = [item.url, ...(item.citations || []).map(c => c.url)].map(url => url.toLowerCase());
   const matches = projects.filter(p => urls.some(url =>
     url.split(/[?#]/)[0].replace(/\/$/, '') === 'https://github.com/' + p.repo.toLowerCase() ||
@@ -354,7 +346,8 @@ function linkProject(item: OssNewsView, projects: Pick<OssProjectView, 'slug' | 
 }
 
 export async function getOssNewsDetail(env: CloudflareEnv, id: string, lang: OssNewsLocale): Promise<OssNewsView | null> {
-  const seedMatch = OSS_NEWS_SEED.find((item) => item.id === id && item.locale === lang);
+  if (!env.DB && !demo(env)) throw new Error("Feed database unavailable");
+  const seedMatch = demo(env) && OSS_NEWS_SEED.find((item) => item.id === id && item.locale === lang);
   if (env.DB) {
     const result = await env.DB.prepare(`${NEWS_SELECT} AND r.delivery_id = ? LIMIT 1`)
       .bind(await readFeedReferenceSite(env), lang, id).all<NewsRow>();
@@ -365,12 +358,11 @@ export async function getOssNewsDetail(env: CloudflareEnv, id: string, lang: Oss
     if (row) {
       const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
       const view = payload ? newsViewFromRow(row, payload) : null;
-      if (view?.relatedSlug) return view;
       if (view) {
         const catalog = await env.DB.prepare("SELECT slug, repo FROM oss_projects WHERE status = 'active'")
           .all<{slug:string; repo:string}>();
         if (!catalog.success) throw new Error('Project lookup failed');
-        return linkProject(view, catalog.results.length ? catalog.results : seedProjects());
+        return linkProject(view, catalog.results);
       }
     }
   }
@@ -393,7 +385,12 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
   let d1Projects: OssProjectView[] = [];
   let d1News: OssNewsView[] = [];
   let d1StarWeeks: OssStarWeek[] = [];
+  const preview = demo(env);
+  let projectsSource: DataSource = preview ? 'seed' : 'unavailable';
+  let newsSource: DataSource = projectsSource;
   let degraded: string | undefined;
+  const unavailable = lang === 'en' ? 'Some data is temporarily unavailable.' : '部分内容暂时不可用';
+  if (!env.DB && !preview) degraded = unavailable;
 
   if (env.DB) {
     const [catalog, headlines, stars] = await Promise.allSettled([
@@ -401,24 +398,25 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
       readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site, lang)),
       readStarWeeksFromD1(env.DB),
     ]);
-    if (catalog.status === 'fulfilled') d1Projects = catalog.value;
-    if (headlines.status === 'fulfilled') d1News = headlines.value;
+    if (catalog.status === 'fulfilled') { d1Projects = catalog.value; projectsSource = 'd1'; }
+    if (headlines.status === 'fulfilled') { d1News = headlines.value; newsSource = 'd1'; }
     if (stars.status === 'fulfilled') d1StarWeeks = stars.value;
     for (const result of [catalog, headlines, stars]) {
       if (result.status === 'rejected') {
-        degraded = 'D1 部分数据读取失败';
+        degraded = unavailable;
         console.warn('[ossStore] D1 read failed', result.reason);
       }
     }
   }
 
-  const catalog = d1Projects.length ? d1Projects : seedProjects();
+  const catalog = preview ? seedProjects() : d1Projects;
   const content = await publicContent(env);
   const overrides = new Map(content?.projects.map(row => [row.slug, row]));
   const projects = catalog.map(original => {
-    const project = { ...(lang === 'en' ? englishProject(original) : original) };
+    const project: OssProjectView = { ...(lang === 'en' ? englishProject(original) : original) };
     if (project.repoDescription && !project.lead?.trim()) project.lead = project.repoDescription;
     if (!project.view?.trim()) {
+      project.autoAdvice = !overrides.get(project.slug)?.[lang]?.view?.trim();
       const tag = !project.repoUrl.includes('/tree/') && project.snapshot.release?.tag;
       const compute = project.env.includes('算力');
       project.view = lang === 'en'
@@ -435,12 +433,9 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
     return { ...project, ...common, ...(common.art && !common.gallery ? { gallery: [] } : {}),
       ...(lang === 'en' ? en : zh) };
   });
-  const news = d1News.length ? d1News.map(item => linkProject(item, projects)) : seedNews(lang);
-  const projectsSource: DataSource = d1Projects.length ? 'd1' : 'seed';
-  const newsSource: DataSource = d1News.length ? 'd1' : 'seed';
-  const source: DataSource = projectsSource === 'd1' || newsSource === 'd1' ? 'd1' : 'seed';
-  const snapshotDate = projects.find((p) => p.snapshotDate)?.snapshotDate || OSS_SEED_SNAPSHOT_DATE;
-
+  const news = preview ? seedNews(lang) : d1News.map(item => linkProject(item, projects));
+  const source = projectsSource === 'd1' || newsSource === 'd1' ? 'd1' : projectsSource;
+  const snapshotDate = projects.map(p => p.snapshotDate).filter(Boolean).sort().at(-1) || '—';
   return {
     projects, news, source, projectsSource, newsSource, snapshotDate,
     automaticPicks: content?.picks ?? (projectsSource === 'd1' ? recentPicks(projects, news) : undefined),
@@ -450,15 +445,15 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
   };
 }
 
-/** 详情页：单项目按 slug 取（D1 优先，种子兜底）。 */
+/** 详情页：单项目按 slug 取（按当前目录选择）。 */
 export async function getOssProject(env: CloudflareEnv, slug: string, lang: OssNewsLocale = 'zh'): Promise<OssProjectView | null> {
   const data = await getOssHomeData(env, lang);
   return data.projects.find((p) => p.slug === slug) ?? null;
 }
 
-/** D1 active slug 与种子项目并集；用于动态路由与 sitemap。 */
+/** 动态路由与 sitemap 只能索引在架项目。 */
 export async function listOssSlugs(env?: CloudflareEnv): Promise<string[]> {
-  const slugs = new Set(OSS_PROJECT_SEED.map((p) => p.slug));
+  const slugs = new Set(demo(env) ? OSS_PROJECT_SEED.map((p) => p.slug) : []);
   if (env?.DB) {
     try {
       const result = await env.DB.prepare(
@@ -468,7 +463,7 @@ export async function listOssSlugs(env?: CloudflareEnv): Promise<string[]> {
         for (const row of result.results) slugs.add(row.slug);
       }
     } catch (error) {
-      console.warn('[ossStore] failed to list D1 project slugs; using seed slugs', error);
+      console.warn('[ossStore] failed to list D1 project slugs', error);
     }
   }
   return Array.from(slugs);

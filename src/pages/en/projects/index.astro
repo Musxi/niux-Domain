@@ -9,7 +9,7 @@ const [config, oss] = await Promise.all([
   ServerStore.getConfig(Astro.locals.env),
   getOssHomeData(Astro.locals.env, lang),
 ]);
-const sourceNote = `Projects ${oss.projectsSource === 'd1' ? 'D1 snapshot' : 'seed snapshot'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+const sourceNote = [oss.projectsSource === 'seed' ? 'Demo projects' : oss.projectsSource === 'd1' && oss.projects.length ? 'Project snapshot · ' + oss.snapshotDate : '', oss.degraded].filter(Boolean).join(' · ');
 ---
 
 <TerminalLayout

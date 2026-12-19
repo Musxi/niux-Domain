@@ -8,6 +8,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      verify_collection:
+        type: boolean
+        default: false
+        description: Run live public repository collection against disposable local D1
 
 permissions:
   contents: read
@@ -47,3 +52,21 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Verify public collection on isolated D1
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_collection
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/isolated.toml" <<'TOML'
+          [[d1_databases]]
+          binding = "DB"
+          database_name = "niux_db"
+          database_id = "niux_db"
+          TOML
+          node_modules/.bin/wrangler d1 execute DB --config "$RUNNER_TEMP/isolated.toml" --local --persist-to "$RUNNER_TEMP/state" --file="$PWD/db/schema.sql"
+          node_modules/.bin/wrangler pages dev dist --ip 127.0.0.1 --port 4393 --d1 DB=niux_db --persist-to "$RUNNER_TEMP/state" --binding CRON_SECRET=local-rc-test-only --compatibility-date 2024-09-09 --compatibility-flag nodejs_compat &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:4393/api/health
+          GH_TOKEN="${{ github.token }}" node scripts/verify-local-collection.mjs

@@ -17,7 +17,7 @@ export const GET: APIRoute = async ({ locals, params, url }) => {
     return json(
       { ok: true, item },
       200,
-      { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' },
+      { 'Cache-Control': 'no-store' },
     );
   } catch (error) {
     console.error('[oss/news] detail load failed', error);

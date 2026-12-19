@@ -212,7 +212,10 @@ const updateItemHtml = (n: NewsWithIndex): string => {
 };
 const feedHtml = visible.length
   ? visible.map((n) => (state.tab === 'headlines' ? headlineItemHtml(n) : updateItemHtml(n))).join('')
-  : `<div class="newsEmpty">${copy.empty}<br><button type="button" class="nx-act nx-act--primary" data-reset-feed>${copy.emptyReset}</button></div>`;
+  : !client.news.length ? `<div class="newsEmpty">${client.newsSource === 'unavailable'
+        ? (client.lang === 'en' ? 'News is temporarily unavailable.' : '头条暂时不可用，请稍后再试。')
+        : (client.lang === 'en' ? 'No news yet.' : '暂无头条。')}</div>`
+        : `<div class="newsEmpty">${copy.empty}<br><button type="button" class="nx-act nx-act--primary" data-reset-feed>${copy.emptyReset}</button></div>`;
 
 const feedSummaryText = filtered.length
   ? copy.summaries(state.tab === 'headlines' ? copy.filterHeadlines : copy.filterUpdates, filtered.length, visible.length)

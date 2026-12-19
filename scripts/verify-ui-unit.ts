@@ -1754,7 +1754,7 @@ test('v5 update summary prefers latest dynamic news, then release, then snapshot
 });
 
 test('v5 client contract exposes order, structured projectUpdate and honest seed labels', async () => {
-  const seed = await getOssHomeData({});
+  const seed = await getOssHomeData({ ALLOW_OSS_DEMO: 'true' });
   assert.equal(seed.projectsSource, 'seed');
   assert.equal(seed.newsSource, 'seed');
   assert.equal(seed.degraded, undefined);
@@ -1773,15 +1773,17 @@ test('v5 client contract exposes order, structured projectUpdate and honest seed
   assert.ok(Array.isArray(client.projects[0].gallery));
   assert.equal(client.insights.coverage.source, 'none');
   assert.ok(client.insights.categories.every((c) => ['ok', 'no_data', 'insufficient_history', 'insufficient_sample', 'small_base'].includes(c.status)));
-  const enSeed = await getOssHomeData({}, 'en');
+  const enSeed = await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }, 'en');
   const enClient = buildTerminalClientData(enSeed, 'en') as typeof client;
   assert.equal(enClient.projects[0].updateSummary, enClient.projects[0].projectUpdate.full);
   assert.match(enClient.projects[0].updateSummary, /^(Update|Release|Snapshot) · /);
 
   const degraded = await getOssHomeData({ DB: { prepare() { throw new Error('db down'); } } } as unknown as CloudflareEnv);
-  assert.equal(degraded.projectsSource, 'seed');
-  assert.equal(degraded.newsSource, 'seed');
-  assert.match(degraded.degraded || '', /D1/);
+  assert.equal(degraded.projectsSource, 'unavailable');
+  assert.equal(degraded.newsSource, 'unavailable');
+  assert.deepEqual(degraded.news, []);
+  assert.deepEqual(degraded.projects, []);
+  assert.ok(degraded.degraded);
 });
 
 test('v5 projectUpdate returns structured data matching its summary string', () => {
@@ -1852,7 +1854,7 @@ test('shared news filter keeps single-select URL state and project dimensions al
 });
 
 test('news client payload and detail drawer contracts stay lean, safe and locale-aware', async () => {
-  const seed = await getOssHomeData({}, 'en');
+  const seed = await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }, 'en');
   assert.ok(seed.news.length > 0);
   const client = buildTerminalClientData(seed, 'en') as {
     lang: string; news: Array<{ id: string; locale: string; tags: string[]; body?: string; citations?: unknown[] }>;
@@ -1894,7 +1896,7 @@ test('news client payload and detail drawer contracts stay lean, safe and locale
 
 test('project library layouts share project content, links, and real screenshot controls', async () => {
   const { libraryShelf, repositoryTotals, homePicks, relatedPanel } = await import('../src/scripts/terminalDiscovery.ts');
-  const data = buildTerminalClientData(await getOssHomeData({}), 'zh') as unknown as import('../src/scripts/terminalV5Data.ts').V5Data;
+  const data = buildTerminalClientData(await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }), 'zh') as unknown as import('../src/scripts/terminalV5Data.ts').V5Data;
   const cards = libraryShelf(data, data.projects, 'blocks');
   assert.equal(cards.replace('libBlocks','libRows'),libraryShelf(data,data.projects,'list'));
   for (const p of data.projects) {
@@ -1915,7 +1917,7 @@ test('project library layouts share project content, links, and real screenshot 
   assert.ok(!homePicks(data, []).includes('mainpick'));
   const single = homePicks(data, ['missing', sample.slug, sample.slug]);
   assert.ok(single.includes('data-nx-detail="kitesurf"') && !single.includes('pickcard'));
-  const en = buildTerminalClientData(await getOssHomeData({}, 'en'), 'en') as unknown as typeof data;
+  const en = buildTerminalClientData(await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }, 'en'), 'en') as unknown as typeof data;
   for (const p of en.projects) {
     assert.doesNotMatch([p.desc,p.headline,p.lead,p.view,p.needs,...p.tags].join(' '), /[一-龥]/);
   }

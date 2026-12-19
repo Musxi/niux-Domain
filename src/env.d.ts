@@ -67,6 +67,7 @@ interface CloudflareEnv {
   // Security & Edge Routing
   ALLOWED_ORIGINS?: string;
   PRIMARY_APP_HOSTS?: string;
+  ALLOW_OSS_DEMO?: string;
   ALLOW_DEV_MOCK_AUTH?: string;
   SESSION_SECRET?: string;
   CRON_SECRET?: string;

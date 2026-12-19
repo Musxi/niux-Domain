@@ -16,7 +16,7 @@ const [config, oss, zones] = await Promise.all([
 
 const jsonLd = buildHomeJsonLd(Astro.locals.origin, config, lang, PLATFORM_FAQS.zh);
 const user = Astro.locals.user;
-const sourceNote = `项目 ${oss.projectsSource === 'd1' ? 'D1 快照' : '种子快照'} · 头条 ${oss.newsSource === 'd1' ? 'Feed 快照' : '种子快照'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+const sourceNote = [oss.projectsSource === 'seed' ? '示例项目' : oss.projectsSource === 'd1' && oss.projects.length ? '项目快照 · ' + oss.snapshotDate : '', oss.newsSource === 'seed' ? '示例头条' : '', oss.degraded].filter(Boolean).join(' · ');
 ---
 
 <TerminalLayout

@@ -45,7 +45,7 @@ export interface V5ProjectUpdate {
 
 export interface V5Project {
   repoDescription?: string;
-  slug: string; order: number; name: string; desc: string; headline: string; lead: string; view: string; category?: string;
+  slug: string; order: number; name: string; desc: string; headline: string; lead: string; view: string; autoAdvice?: boolean; category?: string;
   repo: string; tags: string[]; env: string[]; types: string[]; typeLabels: string[];
   art: V5Art; gallery: V5Art[]; repoUrl: string; docsUrl: string;
   action: string; needs: string; cloud: boolean; tryUrl: string; modelUrl: string;

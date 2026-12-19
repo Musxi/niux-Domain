@@ -628,18 +628,18 @@ test('ossStore news locale, full delivery details and detail lookup are locale-s
   assert.ok(zhSeed.body && zhSeed.body.length > zhSeed.brief.length);
   assert.ok((zhSeed.citations || []).length >= 1);
 
-  const zhHome = await getOssHomeData({});
-  const enHome = await getOssHomeData({}, 'en');
+  const zhHome = await getOssHomeData({ ALLOW_OSS_DEMO: 'true' });
+  const enHome = await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }, 'en');
   assert.ok(zhHome.news.every((item) => item.locale === 'zh'));
   assert.ok(enHome.news.every((item) => item.locale === 'en'));
   assert.equal(zhHome.news.some((item) => item.id === enSeed.id), false);
   assert.equal(enHome.news.some((item) => item.id === zhSeed.id), false);
-  const zhDetail = await getOssNewsDetail({}, zhSeed.id, 'zh');
+  const zhDetail = await getOssNewsDetail({ ALLOW_OSS_DEMO: 'true' }, zhSeed.id, 'zh');
   assert.equal(zhDetail?.body, zhSeed.body);
   assert.deepEqual(zhDetail?.citations, zhSeed.citations);
   assert.equal(zhDetail?.tags.length, zhSeed.tags.length);
-  assert.equal(await getOssNewsDetail({}, zhSeed.id, 'en'), null);
-  assert.equal(await getOssNewsDetail({}, 'missing-id', 'zh'), null);
+  assert.equal(await getOssNewsDetail({ ALLOW_OSS_DEMO: 'true' }, zhSeed.id, 'en'), null);
+  assert.equal(await getOssNewsDetail({ ALLOW_OSS_DEMO: 'true' }, 'missing-id', 'zh'), null);
 
   const { sqlite, env } = createSqliteD1Env({ BAND_FEED_SITE_ID: 'niux' });
   try {
@@ -825,11 +825,15 @@ test('Anonymous HTML edge cache eligibility, key normalization, SWR read/write &
   };
 
   // Eligible public GET routes
-  for (const p of ['/', '/en', '/marketplace/', '/en/pricing?tab=geo', '/community/post-1', '/guides/geo']) {
+  for (const p of ['/marketplace/', '/community/post-1', '/en/community', '/domain']) {
     const { req, url } = mkReq(p, { headers: { Cookie: 'niux_theme=dark; lang=en' } });
     assert.equal(isEdgeCacheableRequest(req, url), true, `Expected ${p} to be cacheable`);
   }
 
+  for (const path of ['/', '/en', '/news','/en/news','/projects','/en/projects/immich','/guides/geo','/en/help','/pricing']) {
+    const {req,url} = mkReq(path);
+    assert.equal(isEdgeCacheableRequest(req,url), false, path);
+  }
   // Ineligible cookies, headers, query params, methods, and private routes
   const disallowedCases: Array<[string, RequestInit, string]> = [
     ['/', { headers: { Cookie: 'niux_session=abc' } }, 'niux_session cookie'],
@@ -3163,7 +3167,7 @@ test('edgeCache prefersMarkdownAccept parses q-values strictly, bypasses HTML ca
   const mkAcceptReq = (accept?: string) => {
     const headers: Record<string, string> = {};
     if (accept !== undefined) headers.Accept = accept;
-    const url = new URL('https://niux.com/');
+    const url = new URL('https://niux.com/community');
     return { req: new Request(url.toString(), { headers }), url };
   };
 

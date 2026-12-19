@@ -1,6 +1,6 @@
 // Runs on the Actions runner. Only send selected fields from public repositories to NIUX.
 import { readFile } from 'node:fs/promises';
-import { setTimeout as wait } from 'node:timers/promises';
+import { readStage } from './oss-retry.mjs';
 import { execFileSync } from 'node:child_process';
 
 const [planFile, cursor] = process.argv.slice(2);
@@ -14,26 +14,26 @@ else if (!process.env.NIUX_LOCAL_GH_CLI) throw new Error('Missing runner token')
 
 async function read(path, select) {
   const url = origin + path;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    let data;
+  const result = await readStage(path, async () => {
     if (headers.Authorization) {
-      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20000) });
-      if (response.status === 202 && attempt < 3) {
-        await wait(3000 * (attempt + 1));
-        continue;
-      }
-      if (response.status !== 200) {
-        batch[url] = { status: response.status };
-        console.error('GitHub', path, response.status);
-        return;
-      }
-      data = await response.json();
-    } else {
-      data = JSON.parse(execFileSync('gh', ['api', path], {encoding:'utf8',maxBuffer:2000000}));
+      return fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
     }
-    batch[url] = { status: 200, data: select(data) };
-    return;
-  }
+    let output;
+    try {
+      output = execFileSync('gh', ['api', '--include', path],
+        { encoding: 'utf8', maxBuffer: 2000000, timeout: 15000, stdio: 'pipe' });
+    } catch (error) {
+      if (!error.stdout?.startsWith('HTTP/')) throw error;
+      output = error.stdout;
+    }
+    const [head, ...body] = output.split(/\r?\n\r?\n/);
+    const status = Number(head.split(' ')[1]);
+    const retryAfter = head.match(/^retry-after:\s*(.+)$/im)?.[1];
+    return new Response(status === 204 ? null : body.join('\n\n'), {
+      status, headers: retryAfter ? { 'Retry-After': retryAfter } : {},
+    });
+  });
+  batch[url] = result.status === 200 ? { status: 200, data: select(result.data) } : result;
 }
 
 function readme(row, repo) {

@@ -14,7 +14,7 @@ const [config, oss, zones] = await Promise.all([
   ServerStore.getZones(Astro.locals.env),
 ]);
 const jsonLd = buildHomeJsonLd(Astro.locals.origin, config, lang, PLATFORM_FAQS.en);
-const sourceNote = `Projects ${oss.projectsSource === 'd1' ? 'D1 snapshot' : 'seed snapshot'} · News ${oss.newsSource === 'd1' ? 'Feed snapshot' : 'seed snapshot'} · ${oss.snapshotDate}${oss.degraded ? ` · ${oss.degraded}` : ''}`;
+const sourceNote = [oss.projectsSource === 'seed' ? 'Demo projects' : oss.projectsSource === 'd1' && oss.projects.length ? 'Project snapshot · ' + oss.snapshotDate : '', oss.newsSource === 'seed' ? 'Demo news' : '', oss.degraded].filter(Boolean).join(' · ');
 ---
 
 <TerminalLayout
