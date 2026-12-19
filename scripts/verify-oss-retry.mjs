@@ -11,6 +11,14 @@ test('activity retries pending, invalid and throttled responses before accepting
   assert.deepEqual(delays,[3000,6000,11000]);
 });
 
+test('cold activity can complete after the short retry window', async () => {
+  let count = 0;
+  const result = await readStage('/stats/commit_activity', () =>
+    ++count === 5 ? Response.json([{total:1}]) : new Response(null,{status:202}), () => {});
+  assert.equal(result.status,200);
+  assert.equal(count,5);
+});
+
 test('permanent errors and long server backoffs stop immediately, transport retries terminate', async () => {
   for (const status of [401,403,404,429]) {
     const result = await readStage('/repo', () => new Response(null,{status,headers:{'Retry-After':'120'}}),

@@ -1,0 +1,630 @@
+{
+  "empty": {
+    "origin": "http://127.0.0.1:4393",
+    "at": "2026-12-19T08:16:21.393Z",
+    "version": "1.0.0 (20261217v3)",
+    "since": "2026-12-19",
+    "mode": "empty",
+    "ok": true,
+    "failed": [],
+    "checks": [
+      {
+        "name": "health",
+        "pass": true,
+        "info": "1.0.0 (20261217v3)"
+      },
+      {
+        "name": "zh.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "zh.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "zh.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "zh.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "zh.news",
+        "pass": true,
+        "info": {
+          "count": 0,
+          "linked": false
+        }
+      },
+      {
+        "name": "/",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "en.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "en.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "en.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "en.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "en.news",
+        "pass": true,
+        "info": {
+          "count": 0,
+          "linked": false
+        }
+      },
+      {
+        "name": "/en",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      }
+    ]
+  },
+  "linked": {
+    "origin": "http://127.0.0.1:4393",
+    "at": "2026-12-19T08:16:32.295Z",
+    "version": "1.0.0 (20261217v3)",
+    "since": "2026-12-19",
+    "mode": "linked",
+    "ok": true,
+    "failed": [],
+    "checks": [
+      {
+        "name": "health",
+        "pass": true,
+        "info": "1.0.0 (20261217v3)"
+      },
+      {
+        "name": "zh.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "zh.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "zh.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "zh.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "zh.news",
+        "pass": true,
+        "info": {
+          "count": 1,
+          "linked": true
+        }
+      },
+      {
+        "name": "/",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "zh.detail",
+        "pass": true,
+        "info": "acceptance-immich-zh"
+      },
+      {
+        "name": "zh.wrong-language",
+        "pass": true,
+        "info": "acceptance-immich-zh"
+      },
+      {
+        "name": "en.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "en.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "en.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "en.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "en.news",
+        "pass": true,
+        "info": {
+          "count": 1,
+          "linked": true
+        }
+      },
+      {
+        "name": "/en",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "en.detail",
+        "pass": true,
+        "info": "acceptance-immich-en"
+      },
+      {
+        "name": "en.wrong-language",
+        "pass": true,
+        "info": "acceptance-immich-en"
+      }
+    ]
+  },
+  "after60": {
+    "origin": "http://127.0.0.1:4393",
+    "at": "2026-12-19T08:17:36.935Z",
+    "version": "1.0.0 (20261217v3)",
+    "since": "2026-12-19",
+    "mode": "linked",
+    "ok": true,
+    "failed": [],
+    "checks": [
+      {
+        "name": "health",
+        "pass": true,
+        "info": "1.0.0 (20261217v3)"
+      },
+      {
+        "name": "zh.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "zh.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "zh.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "zh.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "zh.news",
+        "pass": true,
+        "info": {
+          "count": 1,
+          "linked": true
+        }
+      },
+      {
+        "name": "/",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "zh.detail",
+        "pass": true,
+        "info": "acceptance-immich-zh"
+      },
+      {
+        "name": "zh.wrong-language",
+        "pass": true,
+        "info": "acceptance-immich-zh"
+      },
+      {
+        "name": "en.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "en.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "en.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "en.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "en.news",
+        "pass": true,
+        "info": {
+          "count": 1,
+          "linked": true
+        }
+      },
+      {
+        "name": "/en",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "en.detail",
+        "pass": true,
+        "info": "acceptance-immich-en"
+      },
+      {
+        "name": "en.wrong-language",
+        "pass": true,
+        "info": "acceptance-immich-en"
+      }
+    ]
+  },
+  "withdrawn": {
+    "origin": "http://127.0.0.1:4393",
+    "at": "2026-12-19T08:17:39.760Z",
+    "version": "1.0.0 (20261217v3)",
+    "since": "2026-12-19",
+    "mode": "empty",
+    "ok": true,
+    "failed": [],
+    "checks": [
+      {
+        "name": "health",
+        "pass": true,
+        "info": "1.0.0 (20261217v3)"
+      },
+      {
+        "name": "zh.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "zh.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "zh.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "zh.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "zh.news",
+        "pass": true,
+        "info": {
+          "count": 0,
+          "linked": false
+        }
+      },
+      {
+        "name": "/",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "en.demo-detail",
+        "pass": true,
+        "info": "HTTP 404"
+      },
+      {
+        "name": "en.source",
+        "pass": true,
+        "info": {
+          "projects": "d1",
+          "news": "d1",
+          "degraded": false
+        }
+      },
+      {
+        "name": "en.projects",
+        "pass": true,
+        "info": [
+          "chat",
+          "coolify",
+          "d1",
+          "immich",
+          "infire",
+          "kitesurf",
+          "kuma",
+          "ollama",
+          "phonon",
+          "portfolio"
+        ]
+      },
+      {
+        "name": "en.freshness",
+        "pass": true,
+        "info": []
+      },
+      {
+        "name": "en.news",
+        "pass": true,
+        "info": {
+          "count": 0,
+          "linked": false
+        }
+      },
+      {
+        "name": "/en",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/news",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      },
+      {
+        "name": "/en/projects",
+        "pass": true,
+        "info": "embedded projects and news vs public API"
+      }
+    ]
+  },
+  "collection": [
+    {
+      "repos": [
+        "immich-app/immich",
+        "louislam/uptime-kuma",
+        "ollama/ollama"
+      ],
+      "ok": true,
+      "captured": 3,
+      "failed": [],
+      "pending": [],
+      "processed": 3,
+      "skipped": [],
+      "nextCursor": "ollama",
+      "runId": "52eb5e00-2006-4f12-aba2-0628bf0e2d11"
+    },
+    {
+      "repos": [
+        "cloudflare/templates",
+        "vercel/examples",
+        "gradium-ai/xn-ptts"
+      ],
+      "ok": true,
+      "captured": 3,
+      "failed": [],
+      "pending": [],
+      "processed": 3,
+      "skipped": [],
+      "nextCursor": "phonon",
+      "runId": "aefe760e-ab78-4075-8b1c-9d1f412f9809"
+    },
+    {
+      "repos": [
+        "cloudflare/kitesurf",
+        "cloudflare/templates",
+        "coollabsio/coolify"
+      ],
+      "ok": true,
+      "captured": 3,
+      "failed": [],
+      "pending": [],
+      "processed": 3,
+      "skipped": [],
+      "nextCursor": "coolify",
+      "runId": "a91edb49-5dee-44a1-a78a-20fd1fe7b6e7"
+    },
+    {
+      "repos": [
+        "cloudflareresearch/infire"
+      ],
+      "ok": true,
+      "captured": 1,
+      "failed": [],
+      "pending": [],
+      "processed": 1,
+      "skipped": [],
+      "nextCursor": null,
+      "runId": "b544ddc1-059f-4a03-9dab-0cd4f8b53539"
+    }
+  ]
+}

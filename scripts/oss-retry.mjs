@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 
 export async function readStage(path, request, pause = wait) {
-  for (let attempt = 1; attempt <= 4; attempt++) {
+  for (let attempt = 1; attempt <= 6; attempt++) {
     let status = 503;
     let delay = 3000 * attempt;
     try {
@@ -22,7 +22,10 @@ export async function readStage(path, request, pause = wait) {
     } catch (error) {
       status = error.name === 'TimeoutError' ? 504 : 502;
     }
-    const again = attempt < 4 && delay <= 15000 &&
+    // GitHub may still be computing repository statistics after the short retries.
+    const computing = status === 202 && path.endsWith('/stats/commit_activity');
+    if (computing && attempt >= 4) delay = Math.max(delay, 15000);
+    const again = attempt < (computing ? 6 : 4) && delay <= 15000 &&
       (status === 202 || status === 408 || status === 429 || status >= 500);
     console.error('GitHub', path, status, 'attempt', attempt, again ? 'retry' : 'failed');
     if (!again) return { status };
