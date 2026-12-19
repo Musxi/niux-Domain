@@ -1,3 +1,4 @@
+import { pickSlugs } from '../homeRecommendations';
 import { Validators as BaseValidators } from '../../utils/validators';
 import type { Role, SystemConfig, User, UserPlan } from '../../types';
 import { DEFAULT_GEO_CONFIG } from '../geo/registry';
@@ -457,6 +458,7 @@ export function sanitizeSystemConfig(raw: any): Partial<SystemConfig> {
         : validateThemeSpecForWrite(raw.branding.theme);
 
     sanitized.branding = {
+      homePicks: Array.isArray(raw.branding.homePicks) ? pickSlugs(raw.branding.homePicks) : undefined,
       siteName: String(raw.branding.siteName || 'NiuX').slice(0, 80),
       logoUrl,
       slogan: String(raw.branding.slogan || '').slice(0, 200),

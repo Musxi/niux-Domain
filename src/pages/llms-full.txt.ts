@@ -1,10 +1,11 @@
 import type { APIRoute } from 'astro';
 import { zoneToSlug } from '../lib/defaults';
-import { GUIDES_DATA, PLATFORM_FAQS } from '../lib/guides';
+import { siteDocs } from '../lib/server/siteContent';
 import { getGeoPublicIndex, suffixApproval } from '../lib/server/geoPublicIndex';
 import { ServerStore } from '../lib/server/store';
 
 export const GET: APIRoute = async ({ locals }) => {
+  const { GUIDES_DATA, PLATFORM_FAQS } = await siteDocs(locals);
   const origin = locals.origin.replace(/\/+$/, '');
   const [config, { zones, domains }] = await Promise.all([
     ServerStore.getConfig(locals.env),

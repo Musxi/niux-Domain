@@ -39,6 +39,8 @@ const homeHref = isEn ? '/en' : '/';
 const newsHref = isEn ? '/en/news' : '/news';
 const geoHref = isEn ? '/en/geo-studio' : '/geo-studio';
 const domainsHref = `${homeHref}#domains`;
+const dashboardHref = '/dashboard';
+const adminHref = '/admin';
 
 const publicNav: NavItem[] = [
   { id: 'home', href: homeHref, label: isEn ? 'Home' : '首页', symbol: 'nx-home' },
@@ -77,8 +79,25 @@ const isActive = (item: NavItem): boolean => {
 };
 
 const isAdmin = user?.role === 'admin';
-const dashboardHref = '/dashboard';
-const adminHref = '/admin';
+const displayName = user?.name || (isEn ? 'NiuX User' : 'NiuX 用户');
+const initial = displayName.slice(0, 1).toUpperCase();
+const planText = user?.plan || (isAdmin ? 'Admin' : 'Free');
+const assetParts: string[] = [];
+if (typeof domainCount === 'number') assetParts.push(isEn ? `${domainCount} domains` : `${domainCount} 域名`);
+if (typeof walletPoints === 'number') assetParts.push(isEn ? `${walletPoints} credits` : `${walletPoints} 积分`);
+if (!assetParts.length) assetParts.push(user?.role === 'admin' ? (isEn ? 'Platform admin' : '平台管理员') : (isEn ? 'Signed in' : '已登录'));
+const assetsText = assetParts.join(' · ');
+const menuLabel = area === 'admin'
+  ? (isEn ? 'Admin console' : '管理后台')
+  : area === 'dashboard'
+    ? (isEn ? 'User console' : '用户控制台')
+    : (isEn ? 'Account menu' : '账户菜单');
+const directHref = area === 'public' ? dashboardHref : area === 'dashboard' ? homeHref : dashboardHref;
+const directLabel = area === 'public'
+  ? (isEn ? 'Open dashboard' : '进入控制台')
+  : area === 'dashboard'
+    ? (isEn ? 'Back to site' : '返回前台首页')
+    : (isEn ? 'User dashboard' : '切换至用户工作台');
 ---
 
 <button type="button" class="mobileMenu" id="mobileMenu" aria-controls="sidebar" aria-expanded="false" aria-label={isEn ? 'Open navigation' : '打开导航'}>
@@ -92,7 +111,7 @@ const adminHref = '/admin';
       <span>NiuX</span>
     </a>
     <button type="button" id="railToggle" class="railToggle" aria-label={isEn ? 'Collapse sidebar' : '收起侧栏'} aria-expanded="true">
-      <svg aria-hidden="true"><use href="#nx-rail"></use></svg>
+      <svg class="nx-ico" aria-hidden="true"><use href="#nx-rail"></use></svg>
     </button>
   </div>
 
@@ -107,7 +126,7 @@ const adminHref = '/admin';
         aria-current={isActive(item) ? 'page' : undefined}
         data-nav-id={item.id}
       >
-        <svg aria-hidden="true"><use href={`#${item.symbol}`}></use></svg>
+        <svg class="nx-ico" aria-hidden="true"><use href={`#${item.symbol}`}></use></svg>
         <span>{item.label}</span>
         {item.badge !== undefined && (
           <em
@@ -119,44 +138,59 @@ const adminHref = '/admin';
     ))}
   </nav>
 
+  {user && (
+    <>
+      <div class="railDivider"></div>
+      <a class="railDirect" href={directHref}>
+        <svg class="nx-ico" aria-hidden="true"><use href="#nx-dashboard"></use></svg>
+        <span>{directLabel}</span>
+      </a>
+    </>
+  )}
+
   <div class="railSpacer"></div>
 
   <div class="accountZone" id="accountZone">
     {user ? (
       <>
-        <div class="userHead">
-          <span class="avatar">{(user.name || 'N').slice(0, 1).toUpperCase()}</span>
-          <div><b>{user.name || (isEn ? 'NiuX User' : 'NiuX 用户')}</b><small>{user.role === 'admin' ? (isEn ? 'Administrator' : '管理员') : (isEn ? 'Signed in' : '已登录')}</small></div>
-        </div>
-        <nav class="quickLinks" role="menu" aria-label={isEn ? 'Quick links' : '快捷入口'}>
+        <button type="button" class="personCard" id="personCard" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu">
+          <span class="avatar" aria-hidden="true">{initial}</span>
+          <span class="personMeta">
+            <b>{displayName}</b>
+            <small><span class="planTag">{planText}</span>{assetsText}</small>
+          </span>
+          <svg class="nx-ico personCaret" aria-hidden="true"><use href="#nx-down"></use></svg>
+        </button>
+        <div class="accountMenu" id="accountMenu" role="menu" aria-label={isEn ? 'Account menu' : '账户菜单'} hidden>
+          <span class="menuLabel">{menuLabel}</span>
+          <span class="menuMeta">{planText} · {assetsText}</span>
           {area === 'public' ? (
             <>
-              <a href="/dashboard">{isEn ? 'Dashboard' : '控制台'}</a>
-              <a href="/dashboard/domains">{isEn ? 'My domains & DNS' : '我的域名与 DNS'}</a>
-              <a href={geoHref}>{isEn ? 'GEO audit' : 'GEO 检测与优化'}</a>
+              <a role="menuitem" href={dashboardHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-dashboard"></use></svg>{isEn ? 'Dashboard' : '数据看板'}</a>
+              <a role="menuitem" href={`${dashboardHref}/domains`} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-globe"></use></svg>{isEn ? 'Domains & DNS' : '我的域名与 DNS'}</a>
+              <a role="menuitem" href={geoHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-spark"></use></svg>{isEn ? 'GEO workbench' : 'GEO 工作台'}</a>
+              <a role="menuitem" href={`${dashboardHref}/credits`} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-wallet"></use></svg>{isEn ? 'Credits & ledger' : '积分与账本'}</a>
             </>
           ) : area === 'dashboard' ? (
             <>
-              {isAdmin && <a href={adminHref} class="quickAccent">{isEn ? 'Admin console' : '返回平台管理后台'}</a>}
-              <a href={geoHref}>{isEn ? 'Public GEO page' : 'GEO 公开产品页'}</a>
-              <a href={homeHref}>{isEn ? 'Back to site' : '返回前台首页'}</a>
+              {isAdmin && <a role="menuitem" class="menuAdmin" href={adminHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-settings"></use></svg>{isEn ? 'Admin console' : '平台管理后台'}</a>}
+              <a role="menuitem" href={`${dashboardHref}/geo`} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-spark"></use></svg>{isEn ? 'GEO workbench' : 'GEO 优化工作台'}</a>
+              <a role="menuitem" href={geoHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-globe"></use></svg>{isEn ? 'Public GEO page' : 'GEO 公开产品页'}</a>
+              <a role="menuitem" href={homeHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-home"></use></svg>{isEn ? 'Back to site' : '返回前台首页'}</a>
             </>
           ) : (
             <>
-              <a href={dashboardHref} class="quickAccent">{isEn ? 'User dashboard' : '切换至用户工作台'}</a>
-              <a href="/dashboard/geo">{isEn ? 'GEO workbench' : '直达 GEO 优化工作台'}</a>
-              <a href={homeHref}>{isEn ? 'Back to site' : '返回前台站点'}</a>
+              <a role="menuitem" class="menuAdmin" href={dashboardHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-dashboard"></use></svg>{isEn ? 'User dashboard' : '切换至用户工作台'}</a>
+              <a role="menuitem" href={`${dashboardHref}/geo`} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-spark"></use></svg>{isEn ? 'GEO workbench' : '直达 GEO 优化工作台'}</a>
+              <a role="menuitem" href={homeHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-home"></use></svg>{isEn ? 'Back to site' : '返回前台站点'}</a>
             </>
           )}
-          {area === 'public' && isAdmin && <a href={adminHref} class="quickAccent">{isEn ? 'Admin console' : '平台管理后台'}</a>}
-          {typeof walletPoints === 'number' && area === 'dashboard' && (
-            <span class="railPoints">{isEn ? 'Credits' : '积分'} <b data-user-layout-points>{walletPoints}</b></span>
+          {area === 'public' && isAdmin && (
+            <a role="menuitem" class="menuAdmin" href={adminHref} tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-settings"></use></svg>{isEn ? 'Admin console' : '平台管理后台'}</a>
           )}
-          {typeof domainCount === 'number' && area === 'dashboard' && (
-            <span class="railPoints">{isEn ? 'Domains' : '域名'} <b>{domainCount}</b></span>
-          )}
-          <button type="button" class="signOut" data-action="sign-out">{isEn ? 'Sign out' : '退出登录'}</button>
-        </nav>
+          <span class="menuSep"></span>
+          <button type="button" role="menuitem" class="menuOut" data-action="sign-out" tabindex="-1"><svg class="nx-ico" aria-hidden="true"><use href="#nx-close"></use></svg>{isEn ? 'Sign out' : '退出登录'}</button>
+        </div>
       </>
     ) : (
       <>

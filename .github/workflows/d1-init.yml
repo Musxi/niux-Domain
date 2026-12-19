@@ -104,21 +104,29 @@ jobs:
               apply db/migrations/011_oss_projects_seed.sql
               apply db/migrations/012_oss_gallery_and_editorial.sql
               apply db/migrations/013_oss_growth.sql
+              apply db/migrations/014_oss_news_locale.sql
               needs_schema_sql=0
               ;;
             010:false)
               apply db/migrations/011_oss_projects_seed.sql
               apply db/migrations/012_oss_gallery_and_editorial.sql
               apply db/migrations/013_oss_growth.sql
+              apply db/migrations/014_oss_news_locale.sql
               needs_schema_sql=0
               ;;
             011:false)
               apply db/migrations/012_oss_gallery_and_editorial.sql
               apply db/migrations/013_oss_growth.sql
+              apply db/migrations/014_oss_news_locale.sql
               needs_schema_sql=0
               ;;
             012:false)
               apply db/migrations/013_oss_growth.sql
+              apply db/migrations/014_oss_news_locale.sql
+              needs_schema_sql=0
+              ;;
+            013:false)
+              apply db/migrations/014_oss_news_locale.sql
               needs_schema_sql=0
               ;;
             001:true|002:true|003:true|004:true|modern-dns:true|modern-domains:true)

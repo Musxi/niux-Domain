@@ -52,8 +52,8 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
       { id: 'foot_pricing', label: '价格方案', href: '/pricing', enabled: true },
       { id: 'foot_community', label: '开发者社区', href: '/community', enabled: true },
     ],
-    heroTitle: '注册你的专属多后缀二级域名',
-    heroSubtitle: '面向开发者与创作者的边缘域名平台：免费即时开通，提供全球 Anycast 边缘多记录解析与毫秒级 302 跳转。',
+    heroTitle: '',
+    heroSubtitle: '',
     searchPlaceholder: '输入前缀，例如 alex',
     searchButtonText: '立即查询',
     examplePrefixes: ['blog', 'docs', 'studio', 'app'],
@@ -104,8 +104,8 @@ export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
       { id: 'foot_pricing', label: 'Pricing', href: '/en/pricing', enabled: true },
       { id: 'foot_community', label: 'Community', href: '/en/community', enabled: true },
     ],
-    heroTitle: 'Claim your custom multi-suffix subdomain',
-    heroSubtitle: 'Edge-native subdomain platform for developers and builders: free instant provisioning, global Anycast multi-record DNS, and millisecond 302 redirects.',
+    heroTitle: '',
+    heroSubtitle: '',
     searchPlaceholder: 'Enter prefix, e.g. alex',
     searchButtonText: 'Check',
     examplePrefixes: ['blog', 'docs', 'studio', 'app'],
@@ -965,10 +965,16 @@ export function splitDomainWithSuffix(
   configuredSuffixes?: string[]
 ): { label: string; suffix: string } {
   const lower = rawInput.toLowerCase().trim();
-  const baseList = configuredSuffixes && configuredSuffixes.length > 0
-    ? configuredSuffixes
-    : DEFAULT_ZONES.filter((z) => z.allowRegistration).map((z) => `.${z.fullAddress}`);
-  const suffixes = [...baseList].sort((a, b) => b.length - a.length);
+  const fallbackSuffixes = DEFAULT_ZONES.filter((z) => z.allowRegistration).map((z) => `.${z.fullAddress}`);
+  const sourceSuffixes = configuredSuffixes === undefined ? fallbackSuffixes : configuredSuffixes;
+  const suffixes = Array.from(new Set(
+    sourceSuffixes
+      .map((item) => {
+        const clean = String(item || '').trim().toLowerCase().replace(/^\.+/, '');
+        return clean ? `.${clean}` : '';
+      })
+      .filter(Boolean)
+  )).sort((a, b) => b.length - a.length);
 
   for (const s of suffixes) {
     if (lower.endsWith(s) && lower.length > s.length) {
@@ -979,13 +985,14 @@ export function splitDomainWithSuffix(
     }
   }
 
-  const chosenSuffix = preferredSuffix
-    ? preferredSuffix.startsWith('.')
-      ? preferredSuffix.toLowerCase()
-      : `.${preferredSuffix.toLowerCase()}`
-    : suffixes[0] || '.niux.com';
+  const requested = preferredSuffix
+    ? `.${preferredSuffix.trim().toLowerCase().replace(/^\.+/, '')}`
+    : '';
+  const chosenSuffix = requested && suffixes.includes(requested)
+    ? requested
+    : suffixes[0] || '';
 
-  if (lower.endsWith(chosenSuffix) && lower.length > chosenSuffix.length) {
+  if (chosenSuffix && lower.endsWith(chosenSuffix) && lower.length > chosenSuffix.length) {
     return {
       label: lower.slice(0, lower.length - chosenSuffix.length).replace(/\.+$/, ''),
       suffix: chosenSuffix,

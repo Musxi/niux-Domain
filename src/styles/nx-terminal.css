@@ -34,6 +34,8 @@ html[data-theme='terminal'] {
   --display: var(--font-sans);
   --mono: var(--font-mono);
   --viz-bg: color-mix(in srgb, var(--background) 92%, var(--card));
+  --glass: color-mix(in srgb, var(--card) 78%, transparent);
+  --nav-active-bg: color-mix(in srgb, var(--primary) 12%, var(--background));
   /* 遮罩与阴影统一从背景派生，避免裸 rgb() 硬编码色值。 */
   --overlay: color-mix(in srgb, var(--background) 72%, transparent);
   --shadow-color: color-mix(in srgb, var(--background) 82%, transparent);

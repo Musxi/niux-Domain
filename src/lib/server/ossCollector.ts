@@ -1,6 +1,6 @@
 /**
  * GitHub OSS collector: restartable small batches, real star history, explicit partial states.
- * - No token -> explicit failure (never fabricate data).
+ * - Requires a server token or a verified scheduler batch of public GitHub results.
  * - Batch cursor keeps each Workers invocation within GitHub/D1 subrequest limits.
  * - Stage failures preserve the last valid snapshot values and record coverage/errors.
  */
@@ -14,6 +14,8 @@ const DEFAULT_BATCH_LIMIT = 3;
 const MAX_BATCH_LIMIT = 5;
 
 interface GitHubRepoResponse {
+  full_name?: string;
+  description?: string | null;
   stargazers_count?: number;
   forks_count?: number;
   open_issues_count?: number;
@@ -47,7 +49,7 @@ interface PreviousSnapshot {
   coverage_json: string | null;
 }
 
-export interface CollectOptions { limit?: number; afterSlug?: string | null }
+export interface CollectOptions { batch?: GitHubBatch; limit?: number; afterSlug?: string | null }
 export interface CollectResult {
   ok: boolean;
   captured: number;
@@ -72,11 +74,20 @@ const authHeaders = (token: string): Record<string, string> => ({
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+export type GitHubBatch = Record<string, { status: number; data?: unknown }>;
+type Source = string | GitHubBatch;
+
 async function requestGitHub<T>(
   url: string,
-  token: string,
+  token: Source,
   options: { retryPending?: boolean } = {},
 ): Promise<StageResult<T>> {
+  if (typeof token !== 'string') {
+    const row = token[url];
+    if (!row) return { ok: false, status: 0, code: 'MISSING_GITHUB_RESULT' };
+    if (row.status === 200 && row.data != null) return { ok: true, data: row.data as T, status: 200 };
+    return { ok: false, status: row.status, code: 'HTTP_' + row.status, pending: row.status === 202 };
+  }
   const attempts = options.retryPending ? 3 : 1;
   let lastStatus = 0;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -161,7 +172,7 @@ function parseWeekRows(raw: unknown, nowMs: number): { rows: Array<{ weekStart: 
 }
 
 async function collectStarHistory(
-  slug: string, repo: string, token: string, backfill: boolean, nowMs: number,
+  slug: string, repo: string, token: Source, backfill: boolean, nowMs: number,
 ): Promise<{ rows: Array<{ weekStart: number; starsAdded: number }>; error?: StageError; invalidWeeks: number }> {
   const pages = backfill ? [1, 2] : [1];
   const merged = new Map<number, number>();
@@ -247,16 +258,9 @@ async function upsertStarWeeks(
 
 interface TargetRow { slug: string; repo: string }
 
-export async function collectOssSnapshots(
-  env: CloudflareEnv, nowMs = Date.now(), options: CollectOptions = {},
-): Promise<CollectResult> {
-  const token = env.GITHUB_TOKEN;
-  if (!env.DB) return { ok: false, captured: 0, failed: [], pending: [], processed: 0, skipped: [], nextCursor: null, reason: 'D1 not bound' };
-  if (!token) return { ok: false, captured: 0, failed: [], pending: [], processed: 0, skipped: [], nextCursor: null, reason: 'GITHUB_TOKEN not configured' };
-
+async function projectBatch(db: D1Database, options: CollectOptions) {
   const limit = Math.min(MAX_BATCH_LIMIT, Math.max(1, Math.floor(options.limit || DEFAULT_BATCH_LIMIT)));
   const afterSlug = options.afterSlug || null;
-  const db = env.DB;
   await ensureSeedProjects(db);
 
   const rows = await db.prepare(
@@ -266,9 +270,28 @@ export async function collectOssSnapshots(
     ? rows.results
     : OSS_PROJECT_SEED.map((p) => ({ slug: p.slug, repo: p.repo }));
   const startIndex = afterSlug ? allTargets.findIndex((target) => target.slug === afterSlug) + 1 : 0;
+  if (afterSlug && !startIndex) throw new Error('Invalid project cursor');
   const targets = allTargets.slice(startIndex, startIndex + limit);
   const hasMore = startIndex + targets.length < allTargets.length;
   const nextCursor = hasMore && targets.length ? targets[targets.length - 1].slug : null;
+
+  return { targets, nextCursor };
+}
+
+export async function snapshotPlan(db: D1Database, options: CollectOptions) {
+  const { targets } = await projectBatch(db, options);
+  return [...new Set(targets.map(t => t.repo))];
+}
+
+export async function collectOssSnapshots(
+  env: CloudflareEnv, nowMs = Date.now(), options: CollectOptions = {},
+): Promise<CollectResult> {
+  const token = options.batch ?? env.GITHUB_TOKEN;
+  if (!env.DB) return { ok: false, captured: 0, failed: [], pending: [], processed: 0, skipped: [], nextCursor: null, reason: 'D1 not bound' };
+  if (!token) return { ok: false, captured: 0, failed: [], pending: [], processed: 0, skipped: [], nextCursor: null, reason: 'GITHUB_TOKEN not configured' };
+
+  const db = env.DB;
+  const { targets, nextCursor } = await projectBatch(db, options);
 
   const runId = globalThis.crypto?.randomUUID?.() || `run-${nowMs}`;
   await db.prepare(
@@ -296,7 +319,17 @@ export async function collectOssSnapshots(
       continue;
     }
 
+    if (options.batch && (typeof meta.data.full_name !== 'string' ||
+        meta.data.full_name.toLowerCase() !== target.repo.toLowerCase() ||
+        !Number.isSafeInteger(meta.data.stargazers_count) || Number(meta.data.stargazers_count) < 0)) {
+      errors.push({slug: target.slug, stage: 'repo', status: 200, code: 'INVALID_REPO_RESULT'});
+      failed.push(target.slug);
+      continue;
+    }
     const coverage: Record<string, string> = { repo: 'ok' };
+    if (typeof meta.data.description === 'string') {
+      coverage.repoDescription = meta.data.description.trim().slice(0, 500);
+    }
     let projectFailed = false;
     let projectPending = false;
 
@@ -432,21 +465,21 @@ export async function collectOssSnapshots(
       await db.prepare(
         `INSERT INTO oss_snapshots
            (slug, snapshot_date, stars, forks, issues, license, language, langs_json, weeks_json,
-            commits, active_weeks, peak, release_json, captured_at, coverage_json, archived, pushed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)
+            commits, active_weeks, peak, release_json, captured_at, coverage_json, archived, pushed_at, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?)
          ON CONFLICT(slug, snapshot_date) DO UPDATE SET
            stars=excluded.stars, forks=excluded.forks, issues=excluded.issues,
            license=excluded.license, language=excluded.language,
            langs_json=excluded.langs_json, weeks_json=excluded.weeks_json,
            commits=excluded.commits, active_weeks=excluded.active_weeks, peak=excluded.peak,
            release_json=excluded.release_json, coverage_json=excluded.coverage_json,
-           archived=excluded.archived, pushed_at=excluded.pushed_at, captured_at=excluded.captured_at`,
+           archived=excluded.archived, pushed_at=excluded.pushed_at, updated=excluded.updated, captured_at=excluded.captured_at`,
       ).bind(
         target.slug, date,
         meta.data.stargazers_count ?? 0, meta.data.forks_count ?? 0, meta.data.open_issues_count ?? 0,
         license, meta.data.language ?? '', langsJson, JSON.stringify(weeks),
         commits, activeWeeks, peak, releaseJson,
-        JSON.stringify(coverage), meta.data.archived ? 1 : 0, meta.data.pushed_at || null,
+        JSON.stringify(coverage), meta.data.archived ? 1 : 0, meta.data.pushed_at || null, meta.data.updated_at?.slice(0, 10) || null,
       ).run();
       captured += 1;
       if (projectFailed) failed.push(target.slug);
@@ -477,9 +510,13 @@ const DISCOVERY_QUERIES: Array<{ category: OssCategory; q: string }> = [
   { category: 'dev', q: 'topic:developer-tools stars:>1000 archived:false' },
 ];
 
+export function discoveryPlan() {
+  return DISCOVERY_QUERIES.map(({ q }) => new URLSearchParams({ q, sort: 'stars', order: 'desc', per_page: '10' }).toString());
+}
+
 /** Low-frequency candidate discovery. Writes to a review queue only; never auto-publishes projects. */
-export async function collectOssCandidates(env: CloudflareEnv): Promise<CandidateResult> {
-  const token = env.GITHUB_TOKEN;
+export async function collectOssCandidates(env: CloudflareEnv, batch?: GitHubBatch): Promise<CandidateResult> {
+  const token = batch ?? env.GITHUB_TOKEN;
   if (!env.DB) return { ok: false, discovered: 0, errors: [], reason: 'D1 not bound' };
   if (!token) return { ok: false, discovered: 0, errors: [], reason: 'GITHUB_TOKEN not configured' };
   const errors: CandidateResult['errors'] = [];

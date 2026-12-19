@@ -1,12 +1,12 @@
 import type { APIRoute } from 'astro';
-import { collectOssSnapshots } from '../../../../lib/server/ossCollector';
+import { collectOssSnapshots, snapshotPlan, type GitHubBatch } from '../../../../lib/server/ossCollector';
 import { assertCsrf, isValidCronBearer, json, requireAdmin } from '../../../../lib/server/http';
 
 /**
  * 项目库快照采集入口（小批次可续跑）。
  * - Cron：Authorization: Bearer <CRON_SECRET>
  * - 管理端：登录管理员 + CSRF
- * 没有 GITHUB_TOKEN 时明确失败，不伪造数据、不静默成功。
+ * 定时任务可直接提供 GitHub 的公开数据。手动采集仍需服务端凭据。
  */
 export const POST: APIRoute = async (ctx) => {
   const isCron = isValidCronBearer(ctx.request, ctx.locals.env);
@@ -17,19 +17,28 @@ export const POST: APIRoute = async (ctx) => {
     if (csrf) return csrf;
   }
 
-  let payload: { limit?: unknown; afterSlug?: unknown } = {};
+  let payload: { plan?: boolean; batch?: GitHubBatch; limit?: unknown; afterSlug?: unknown };
   try {
-    payload = await ctx.request.json() as { limit?: unknown; afterSlug?: unknown };
-  } catch (error) {
-    if (ctx.request.headers.get('content-length') !== '0' && ctx.request.headers.get('content-type')) {
-      console.warn('[oss/sync] invalid JSON body', error);
+    const raw = await ctx.request.text();
+    payload = raw.trim() ? JSON.parse(raw) : {};
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        (payload.batch !== undefined && (!isCron || !payload.batch ||
+          typeof payload.batch !== 'object' || Array.isArray(payload.batch)))) {
+      return json({ok:false, code:'INVALID_OSS_REQUEST'}, 400);
     }
+  } catch {
+    return json({ok:false, code:'INVALID_OSS_REQUEST'}, 400);
   }
   const limit = typeof payload.limit === 'number' ? payload.limit : Number(payload.limit) || undefined;
   const afterSlug = typeof payload.afterSlug === 'string' ? payload.afterSlug : null;
 
   try {
-    const result = await collectOssSnapshots(ctx.locals.env, Date.now(), { limit, afterSlug });
+    if (isCron && payload.plan && ctx.locals.env.DB) {
+      return json({ ok: true, repos: await snapshotPlan(ctx.locals.env.DB, {limit, afterSlug}) });
+    }
+    const result = await collectOssSnapshots(ctx.locals.env, Date.now(), {
+      limit, afterSlug, batch: isCron ? payload.batch : undefined,
+    });
     if (result.reason) return json({ ...result, ok: false }, 503);
     return json({ ...result, ok: result.ok }, 200);
   } catch (error) {

@@ -5,6 +5,8 @@
  * 登录走 @band-auth/web 官方弹窗（openAuthDialog 原地打开，失败时页面内提示），不自绘表单。
  */
 import { escapeHtml, openAuthDialog, showToast } from './ui';
+import { v5Data, setSearchData, type V5Data } from './terminalV5Data';
+import { renderProjectDrawer, renderNewsDrawerById } from './terminalDetail';
 
 interface LangShare { name: string; pct: number }
 interface Project {
@@ -16,6 +18,7 @@ interface Project {
   release: { tag: string; date: string } | null; updated: string;
 }
 interface NewsItem {
+  id?: string; locale?: string; tags?: string[];
   topic: string; year?: string; date: string; source: string; title: string; url: string;
   relatedSlug: string; brief: string; note: string; opinion: string; editorial: boolean;
 }
@@ -139,7 +142,8 @@ function syncSavedUi(): void {
     const isSaved = saved.has(slug);
     const label = en ? (isSaved ? 'Remove bookmark' : 'Bookmark project') : (isSaved ? '取消收藏' : '收藏项目');
     el.setAttribute('aria-pressed', String(isSaved));
-    el.setAttribute('aria-label', label);
+    const name = data?.projects.find(p => p.slug === slug)?.name || slug;
+    el.setAttribute('aria-label', label + ' ' + name);
     el.title = label;
     const text = el.querySelector<HTMLElement>('[data-nx-save-label]');
     if (text) text.textContent = en ? (isSaved ? 'Saved' : 'Save') : (isSaved ? '已收藏' : '收藏');
@@ -148,12 +152,16 @@ function syncSavedUi(): void {
 
 /* ---------- drawer stack + focus management ---------- */
 interface DrawerEntry {
+  key?: string;
+  scroll?: number;
+  focusIndex?: number;
   kind: 'search' | 'saved' | 'project' | 'news' | 'checklist' | 'connect';
   context: string;
   title: string;
   body: string;
   wide?: boolean;
   after?: (body: HTMLElement) => void;
+  onClose?: () => void;
 }
 
 const MODAL_KINDS: ReadonlySet<DrawerEntry['kind']> = new Set(['search', 'saved']);
@@ -165,6 +173,7 @@ const drawerContext = document.querySelector<HTMLElement>('[data-nx-context]');
 const backBtn = document.querySelector<HTMLButtonElement>('[data-nx-back]');
 let drawerEntries: DrawerEntry[] = [];
 let drawerOpener: HTMLElement | null = null;
+let activeDrawerCleanup: (() => void) | null = null;
 let lightbox: HTMLElement | null = null;
 let lightboxOpener: HTMLElement | null = null;
 
@@ -178,8 +187,15 @@ function syncBodyLock(): void {
   document.body.classList.toggle('nx-modal-open', isDrawerOpen() || isLightboxOpen());
 }
 
+function teardownActiveDrawer(): void {
+  const cleanup = activeDrawerCleanup;
+  activeDrawerCleanup = null;
+  cleanup?.();
+}
+
 function closeDrawer(): void {
   if (!drawer || !overlay) return;
+  teardownActiveDrawer();
   overlay.hidden = true;
   drawer.hidden = true;
   drawer.classList.remove('open', 'is-modal', 'nx-drawer--wide');
@@ -194,15 +210,24 @@ function closeDrawer(): void {
 function renderDrawerTop(): void {
   if (!drawer || !drawerBody || !drawerContext) return;
   const entry = drawerEntries[drawerEntries.length - 1];
+  if (entry?.kind === 'saved') entry.body = buildSavedEntry().body;
   if (!entry) { closeDrawer(); return; }
+  teardownActiveDrawer();
   drawerContext.textContent = entry.context;
   drawer.classList.toggle('is-modal', MODAL_KINDS.has(entry.kind));
   drawer.classList.toggle('nx-drawer--wide', entry.wide === true);
   drawerBody.innerHTML = `<h2 tabindex="-1">${escapeHtml(entry.title)}</h2>${entry.body}`;
   if (backBtn) backBtn.hidden = drawerEntries.length <= 1;
+  activeDrawerCleanup = entry.onClose || null;
   entry.after?.(drawerBody);
+  syncSavedUi();
   if (entry.kind !== 'search') {
-    window.requestAnimationFrame(() => drawerBody.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true }));
+    window.requestAnimationFrame(() => {
+      if (drawerEntries.at(-1) !== entry) return;
+      drawer.scrollTop = entry.scroll ?? 0;
+      const focused = drawerBody.querySelectorAll<HTMLElement>('button,a')[entry.focusIndex ?? -1];
+      (focused || drawerBody.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    });
   }
 }
 
@@ -219,7 +244,15 @@ function pushDrawer(entry: DrawerEntry): void {
     drawer.classList.add('open');
     drawer.classList.toggle('is-modal', MODAL_KINDS.has(entry.kind));
   }
-  drawerEntries.push(entry);
+  const current = drawerEntries.at(-1);
+  if (current && entry.key && current.key === entry.key) return;
+  if (current) {
+    current.scroll = drawer.scrollTop;
+    current.focusIndex = Array.from(drawerBody.querySelectorAll('button,a')).findIndex((el) => el === document.activeElement);
+  }
+  const previous = entry.key ? drawerEntries.findIndex((item) => item.key === entry.key) : -1;
+  if (previous >= 0) drawerEntries.splice(previous + 1);
+  else drawerEntries.push(entry);
   syncBodyLock();
   renderDrawerTop();
 }
@@ -346,7 +379,7 @@ function renderDigest(): void {
     el.innerHTML = filtered.length
       ? filtered.slice(0, visible).map((n) => `<article class="railItem">
     <div class="details"><strong>${topicLabel(n.topic)}</strong><span>${escapeHtml(n.source)}</span><time datetime="${escapeHtml(dateIso(n))}">${escapeHtml(dateDisplay(n))}</time></div>
-    <h3><button type="button" class="read" data-nx-news="${escapeHtml(n.title)}">${escapeHtml(n.title)}</button></h3>
+    <h3><button type="button" class="read" data-nx-news="${escapeHtml(n.id || n.title)}">${escapeHtml(n.title)}</button></h3>
   </article>`).join('')
       : `<p class="searchEmpty">${en ? 'No news in this category.' : '当前分类下暂无头条。'}</p>`;
   }
@@ -380,23 +413,6 @@ function renderDigest(): void {
 }
 
 /* ---------- drawer content ---------- */
-function ghPanel(p: Project): string {
-  const en = isEnLang();
-  return `<section class="ghPanel" aria-label="GitHub">
-    <div class="ghMetrics">
-      <div><b>${fmtNum(p.stars)}</b><small>GitHub stars</small></div>
-      <div><b>${fmtNum(p.forks)}</b><small>Forks</small></div>
-      <div><b>${fmtNum(p.issues)}</b><small>Open issues</small></div>
-      <div><b>${escapeHtml(p.license || '—')}</b><small>${en ? 'License' : '许可证'}</small></div>
-    </div>
-    <div class="ghChartHead"><span>${en ? '52-week commits' : '近 52 周提交'} · ${en ? 'total' : '共'} ${fmtNum(p.commits)}${en ? '' : ' 次'}</span><small>${en ? 'Active weeks' : '活跃周'} ${p.activeWeeks} / 52 · ${en ? 'Peak week' : '峰值周'} ${p.peak}${en ? '' : ' 次'}</small></div>
-    ${sparkBars(p.weeks, 'big')}
-    <div class="ghChartHead"><span>${en ? 'Language share' : '语言构成'}</span><small>${en ? 'By GitHub repository byte share' : '按 GitHub 仓库代码字节占比'}</small></div>
-    ${langBar(p.langs)}
-    <div class="ghFine"><span>${en ? 'Updated' : '最近更新'} ${escapeHtml(p.updated)}</span><span>${p.release ? `${en ? 'Latest release' : '最新版本'} ${escapeHtml(p.release.tag)} · ${escapeHtml(p.release.date)}` : (en ? 'No GitHub release yet' : '暂无 GitHub Release')}</span></div>
-  </section>`;
-}
-
 function checklistText(p: Project, en: boolean): string {
   return [
     p.name,
@@ -451,40 +467,16 @@ function showConnect(slug: string): void {
   pushDrawer({ kind: 'connect', context: en ? 'Developer domains' : '开发者域名', title: en ? `${p.name} is live` : `${p.name} 已经上线？`, body });
 }
 
-function showProject(slug: string): void {
-  const p = data?.projects.find((x) => x.slug === slug);
-  if (!p) return;
-  const en = isEnLang();
-  const isSaved = saved.has(p.slug);
-  const saveLabel = en ? (isSaved ? 'Remove bookmark' : 'Bookmark project') : (isSaved ? '取消收藏' : '收藏项目');
-  const detailHref = `${en ? '/en' : ''}/projects/${encodeURIComponent(p.slug)}`;
-  const actionLink = p.docsUrl
-    ? `<a class="primary" href="${escapeHtml(p.docsUrl)}" target="_blank" rel="noopener noreferrer">${en ? 'Official docs' : '官方安装说明'} ↗</a>`
-    : p.tryUrl
-      ? `<a class="primary" href="${escapeHtml(p.tryUrl)}" target="_blank" rel="noopener noreferrer">${en ? 'Try online' : '在线试听'} ↗</a>`
-      : `<a class="primary" href="${escapeHtml(p.repoUrl)}" target="_blank" rel="noopener noreferrer">${p.action === '查看源码' ? (en ? 'View source' : '查看源码') : (en ? 'Source & docs' : '源码与说明')} ↗</a>`;
-  const sourceLink = p.docsUrl
-    ? `<a href="${escapeHtml(p.repoUrl)}" target="_blank" rel="noopener noreferrer">${en ? 'Source & docs' : '源码与说明'} ↗</a>`
-    : '';
-  const newsLinks = data?.news.filter((n) => n.relatedSlug === slug)
-    .map((n) => `<p><button type="button" class="op" data-nx-news="${escapeHtml(n.title)}">${escapeHtml(n.title)} <span>→</span></button></p>`).join('') || '';
-  const body = `<p class="detailStars"><span class="stars"><svg aria-hidden="true"><use href="#nx-star"></use></svg>${fmtNum(p.stars)} GitHub stars</span></p>
-    <p>${escapeHtml(p.desc)}${en ? '. ' : '。'}${escapeHtml(p.lead)}</p>
-    <div class="introTags" style="margin:10px 0">${p.tags.map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>
-    <button type="button" class="bookmark drawerBookmark" data-nx-save="${escapeHtml(p.slug)}" aria-label="${saveLabel} ${escapeHtml(p.name)}" aria-pressed="${isSaved}" title="${saveLabel}"><svg aria-hidden="true"><use href="#nx-save"></use></svg></button>
-    ${ghPanel(p)}
-    <h3>${en ? 'What to prepare before running' : '运行前要准备什么'}</h3><p>${escapeHtml(p.needs)}</p>
-    <div class="opinion"><b><svg aria-hidden="true"><use href="#nx-edit"></use></svg>${en ? 'NiuX view' : 'NiuX 观点'}</b><p>${escapeHtml(p.view)}</p></div>
-    <div class="actions">${actionLink}${p.modelUrl ? `<a href="${escapeHtml(p.modelUrl)}" target="_blank" rel="noopener noreferrer">${en ? 'Models & license' : '模型与许可'} ↗</a>` : ''}${sourceLink}<a href="${detailHref}">${en ? 'Read full guide' : '阅读完整介绍'} →</a></div>
-    ${p.cloud ? `<p class="note">${en ? 'Templates open in a new tab. Sign in with your own account and verify resources and billing before deploying.' : '模板会在新标签页打开。用自己的账号登录，核对资源和费用后再确认部署。'}</p>` : ''}
-    <button type="button" class="op" data-nx-checklist="${escapeHtml(p.slug)}">${en ? 'View deployment checklist' : '查看部署清单'} <span>${en ? 'Copy locally' : '复制到本地'}</span></button>
-    <button type="button" class="op" data-nx-connect="${escapeHtml(p.slug)}">${en ? 'Already deployed?' : '项目已经上线？'} <span>${en ? 'Keep URL or apply a domain' : '沿用原网址或申请域名'}</span></button>
-    ${newsLinks ? `<h3>${en ? 'Related news' : '相关动态'}</h3>${newsLinks}` : ''}`;
-  pushDrawer({ kind: 'project', context: en ? 'Open source project' : '开源项目', title: p.name, body });
-}
-
 function showNewsItem(n: NewsItem): void {
   const en = isEnLang();
+  const item = n.id && v5Data()?.news.find(row => row.id === n.id);
+  if (item && renderNewsDrawerById(item)) return;
+  if (n.id && renderNewsDrawerById({
+    id: n.id, locale: n.locale || (en ? 'en' : 'zh'), tags: n.tags || [],
+    topic: n.topic, year: n.year || itemYear(n), date: n.date, source: n.source, title: n.title, url: n.url,
+    relatedSlug: n.relatedSlug || '', brief: n.brief || '', note: n.note || '', opinion: n.opinion || '',
+    editorial: Boolean(n.editorial), headline: false, badge: '', source_kind: '',
+  })) return;
   const related = n.relatedSlug ? data?.projects.find((p) => p.slug === n.relatedSlug) : null;
   const relatedHtml = related
     ? `<h3>${en ? 'Related project' : '关联项目'}</h3><button type="button" class="op" data-nx-project="${escapeHtml(related.slug)}">${escapeHtml(related.name)} <span>${escapeHtml(related.action)}</span></button><p>${escapeHtml(related.lead)}</p>`
@@ -498,15 +490,18 @@ function showNewsItem(n: NewsItem): void {
 }
 
 function showNews(title: string): void {
-  const n = data?.news.find((x) => x.title === title);
+  const n = data?.news.find(x => x.id === title) || data?.news.find(x => x.title === title);
   if (n) showNewsItem(n);
 }
 
 /* ---------- search ---------- */
-function mountSearch(body: HTMLElement): void {
+function mountSearch(body: HTMLElement, initial = ''): void {
   const input = body.querySelector<HTMLInputElement>('#nx-query');
   const results = body.querySelector<HTMLElement>('#nx-results');
   if (!input || !results) return;
+  input.value = initial;
+  const current = drawerEntries.at(-1);
+  if (current) current.after = root => mountSearch(root, input.value);
   let activeIndex = -1;
 
   const renderResults = (): void => {
@@ -531,7 +526,7 @@ function mountSearch(body: HTMLElement): void {
       : '';
     const newsHtml = news.length
       ? `<p class="searchGroup">${en ? 'News' : '开源头条'}</p><div class="searchResults" role="listbox" aria-label="${en ? 'News results' : '头条结果'}">${news.map((n) =>
-        `<button type="button" class="searchResult" role="option" aria-selected="false" data-nx-news="${escapeHtml(n.title)}"><b>${escapeHtml(n.title)}</b><small>${escapeHtml(n.source)} · ${escapeHtml(topicLabel(n.topic))}</small></button>`,
+        `<button type="button" class="searchResult" role="option" aria-selected="false" data-nx-news="${escapeHtml(n.id || n.title)}"><b>${escapeHtml(n.title)}</b><small>${escapeHtml(n.source)} · ${escapeHtml(topicLabel(n.topic))}</small></button>`,
       ).join('')}</div>`
       : '';
     results.innerHTML = projectHtml + newsHtml ||
@@ -567,7 +562,7 @@ function mountSearch(body: HTMLElement): void {
   input.focus();
 
   if (!data) {
-    void fetch('/api/oss/home', { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+    void fetch(`/api/oss/home?lang=${isEnLang() ? 'en' : 'zh'}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json() as Promise<HomeData>;
@@ -576,6 +571,7 @@ function mountSearch(body: HTMLElement): void {
         if (!payload || !Array.isArray(payload.projects) || !Array.isArray(payload.news)) {
           throw new Error('invalid search payload');
         }
+        setSearchData(payload as unknown as V5Data);
         data = { ...payload, lang: isEnLang() ? 'en' : 'zh' };
         renderResults();
       })
@@ -615,7 +611,7 @@ function buildSavedEntry(): DrawerEntry {
       const desc = p?.headline || p?.desc || slug;
       const href = `${en ? '/en' : ''}/projects/${encodeURIComponent(slug)}`;
       return `<div class="savedItem">
-        <a href="${escapeHtml(href)}"><b>${escapeHtml(name)}</b><small>${escapeHtml(desc)}</small></a>
+        <a href="${escapeHtml(href)}" ${p ? `data-nx-project="${escapeHtml(slug)}"` : ''}><b>${escapeHtml(name)}</b><small>${escapeHtml(desc)}</small></a>
         <button type="button" class="savedRemove" data-nx-remove-save="${escapeHtml(slug)}">${en ? 'Remove' : '移除'}</button>
       </div>`;
     }).join('');
@@ -740,7 +736,7 @@ function renderDispatches(): void {
         const related = n.relatedSlug ? data?.projects.find((p) => p.slug === n.relatedSlug) : null;
         return `<article class="dispatch ${escapeHtml(n.topic)}">
       <div class="details"><strong>${topicLabel(n.topic)}</strong><span>${escapeHtml(n.source)}</span><time datetime="${escapeHtml(dateIso(n))}">${escapeHtml(dateDisplay(n))}</time></div>
-      <h3><button type="button" class="read" data-nx-news="${escapeHtml(n.title)}">${escapeHtml(n.title)}</button></h3>
+      <h3><button type="button" class="read" data-nx-news="${escapeHtml(n.id || n.title)}">${escapeHtml(n.title)}</button></h3>
       <p>${escapeHtml(n.brief)}</p>
       ${related ? `<div class="insight"><b>${en ? 'NiuX view' : 'NiuX 观点'}</b><button type="button" data-nx-project="${escapeHtml(related.slug)}" style="color:inherit;text-decoration:underline">${escapeHtml(related.name)}</button></div>` : ''}
       <div class="entryFoot">${related ? `<button type="button" class="related" data-nx-project="${escapeHtml(related.slug)}"><svg aria-hidden="true"><use href="#nx-repo"></use></svg>${escapeHtml(related.name)}</button>` : ''}${n.url.startsWith('/') ? `<a class="original" href="${escapeHtml(n.url)}">${en ? 'Read more' : '阅读全文'} →</a>` : `<a class="original" href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer">${en ? 'Original' : '原文'} →</a>`}</div>
@@ -787,6 +783,7 @@ function syncNewsControls(): void {
 
 /* ---------- bindings ---------- */
 function bindSvcTabs(): void {
+  if (document.querySelector('[data-v5-home-page]')) return;
   const tabs = Array.from(document.querySelectorAll<HTMLElement>('[data-nx-svc]'));
   if (!tabs.length) return;
   const activate = (tab: HTMLElement, focus = false) => {
@@ -815,6 +812,7 @@ function bindSvcTabs(): void {
 }
 
 function bindHome(): void {
+  if (document.querySelector('[data-v5-home-page]')) return;
   if (!document.querySelector('[data-nx-home]')) return;
   const filters = document.getElementById('filters') as HTMLSelectElement | null;
   if (filters && data) {
@@ -944,6 +942,7 @@ function resetNewsFilters(): void {
 }
 
 function bindLookup(): void {
+  if (document.querySelector('[data-v5-home-page]')) return;
   document.querySelectorAll<HTMLFormElement>('form#lookup').forEach((form) => {
     const input = form.querySelector<HTMLInputElement>('#prefix');
     const select = form.querySelector<HTMLSelectElement>('#suffix');
@@ -979,6 +978,7 @@ function bindLookup(): void {
 }
 
 function bindGeoForm(): void {
+  if (document.querySelector('[data-v5-home-page]')) return;
   const form = document.getElementById('geoForm') as HTMLFormElement | null;
   if (!form) return;
   const input = form.querySelector<HTMLInputElement>('#geoUrl, [name="domain"]');
@@ -1162,7 +1162,11 @@ function bindGlobal(): void {
     if (target.closest('[data-nx-back]')) { popDrawer(); return; }
 
     const projectBtn = target.closest<HTMLElement>('[data-nx-project]');
-    if (projectBtn) { showProject(projectBtn.dataset.nxProject || ''); return; }
+    if (projectBtn && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    event.preventDefault();
+    renderProjectDrawer(projectBtn.dataset.nxProject || '');
+    return;
+  }
 
     const checklistBtn = target.closest<HTMLElement>('[data-nx-checklist]');
     if (checklistBtn) { showChecklist(checklistBtn.dataset.nxChecklist || ''); return; }
@@ -1273,7 +1277,7 @@ function bindGlobal(): void {
     saved.clear();
     next.forEach((slug) => saved.add(slug));
     syncSavedUi();
-    if (document.querySelector('[data-nx-home]')) renderShelf();
+    if (document.querySelector('[data-nx-home]') && !document.querySelector('[data-v5-home-page]')) renderShelf();
     refreshSavedDrawer();
   });
 }
@@ -1307,6 +1311,7 @@ function init(): void {
   closeDrawer,
   openLightbox,
   escapeHtml,
+  syncSavedUi,
   isSaved: (slug: string) => saved.has(slug),
   toggleSaved: (slug: string) => {
     const next = !saved.has(slug);

@@ -562,7 +562,7 @@ test('Unified terminal shell, self-hosted fonts, theme contract, new routes and 
     'src/components/terminal/ProjectsView.astro',
   ]) {
     const view = fs.readFileSync(path.join(ROOT, file), 'utf-8');
-    assert.equal(view.includes('data-nx-lightbox'), false, `${file} must not expose list-page lightbox`);
+    assert.equal(/<(article|div|section)[^>]*data-nx-lightbox/.test(view), false, `${file} must bind lightbox to a button/control`);
   }
   for (const file of [
     'src/scripts/terminalV5.ts', 'src/scripts/terminalHome.ts', 'src/scripts/terminalNews.ts',

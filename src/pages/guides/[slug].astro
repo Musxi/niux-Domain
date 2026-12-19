@@ -1,7 +1,8 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import GuideDetailView from '../../components/views/GuideDetailView.astro';
-import { GUIDES_DATA } from '../../lib/guides';
+import { siteDocs } from '../../lib/server/siteContent';
+const { GUIDES_DATA } = await siteDocs(Astro.locals);
 import { buildBreadcrumbJsonLd, buildGuideJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
 

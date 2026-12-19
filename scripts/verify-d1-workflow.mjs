@@ -30,6 +30,8 @@ const migration012 = read('db/migrations/012_oss_gallery_and_editorial.sql').tri
 const migration012Path = 'db/migrations/012_oss_gallery_and_editorial.sql';
 const migration013 = read('db/migrations/013_oss_growth.sql').trim();
 const migration013Path = 'db/migrations/013_oss_growth.sql';
+const migration014 = read('db/migrations/014_oss_news_locale.sql').trim();
+const migration014Path = 'db/migrations/014_oss_news_locale.sql';
 
 test('manual only, opt-in writes and verification, shared maintenance lock, no expressions in shell', () => {
   assert.deepEqual(Object.keys(init.on), ['workflow_dispatch']);
@@ -247,6 +249,7 @@ test('009 and 010 finish through explicit editorial and seed migrations without 
     'db/migrations/011_oss_projects_seed.sql',
     migration012Path,
     migration013Path,
+    migration014Path,
   ])) db009.exec(sql);
   plan(db009, 'current', []);
   assert.deepEqual({ ...db009.prepare(
@@ -262,9 +265,9 @@ test('009 and 010 finish through explicit editorial and seed migrations without 
     VALUES ('legacy', 'Legacy', 'owner/repo', 'https://example.test/repo', 'custom', 'Custom')`);
   const writes010 = run(apply, '', { SCHEMA_STATE: '010', NEEDS_005: 'false' });
   assert.equal(writes010.status, 0, writes010.stderr);
-  assert.deepEqual(writes010.files, ['db/migrations/011_oss_projects_seed.sql', migration012Path, migration013Path]);
+  assert.deepEqual(writes010.files, ['db/migrations/011_oss_projects_seed.sql', migration012Path, migration013Path, migration014Path]);
   db010.exec(migration011);
-  for (const sql of plan(db010, '011', [migration012Path, migration013Path])) db010.exec(sql);
+  for (const sql of plan(db010, '011', [migration012Path, migration013Path, migration014Path])) db010.exec(sql);
   plan(db010, 'current', []);
   assert.deepEqual({ ...db010.prepare(
     `SELECT "desc" AS description, headline FROM oss_projects WHERE slug = 'legacy'`
@@ -273,14 +276,16 @@ test('009 and 010 finish through explicit editorial and seed migrations without 
   db010.close();
 });
 
-test('production-style 011 layout upgrades through 012 and 013 without schema.sql', () => {
-  const schema011 = schema.trimEnd().slice(0, -migration013.length).trimEnd().slice(0, -migration012.length).trimEnd();
+test('production-style 011 layout upgrades through 012, 013 and 014 without schema.sql', () => {
+  const schema011 = schema.trimEnd().slice(0, -migration014.length).trimEnd().slice(0, -migration013.length).trimEnd().slice(0, -migration012.length).trimEnd();
   const db = new DatabaseSync(':memory:');
   db.exec(schema011);
-  const [m12, m13] = plan(db, '011', [migration012Path, migration013Path]);
+  const [m12, m13, m14] = plan(db, '011', [migration012Path, migration013Path, migration014Path]);
   db.exec(m12);
-  plan(db, '012', [migration013Path]);
+  plan(db, '012', [migration013Path, migration014Path]);
   db.exec(m13);
+  plan(db, '013', [migration014Path]);
+  db.exec(m14);
   plan(db, 'current', []);
   db.close();
 });
@@ -433,7 +438,11 @@ test('011 applies gallery and editorial columns without replaying seed data', ()
     VALUES ('site', 'change', 'sync', 'delivery', 'upsert', 1, 'active', 0, '{}', '[]')`);
   db.exec(`INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status)
     VALUES ('site', 'delivery', 1, 1, 'active', 'pending')`);
-  for (const sql of plan(db, '011', [migration012Path, migration013Path])) db.exec(sql);
+  db.exec(`INSERT INTO band_feed_revisions (site_id, change_id, sync_id, delivery_id, op, revision, lifecycle, superseded, delivery_json, source_names_json)
+    VALUES ('site', 'change-en', 'sync', 'delivery-en', 'upsert', 1, 'active', 0, '{"extensions":{"locale":"EN_GB"}}', '[]');
+    INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status)
+    VALUES ('site', 'delivery-en', 2, 1, 'active', 'ignored')`);
+  for (const sql of plan(db, '011', [migration012Path, migration013Path, migration014Path])) db.exec(sql);
   plan(db, 'current', []);
   const project = db.prepare('SELECT gallery_json FROM oss_projects WHERE slug = ?').get('immich');
   assert.match(project.gallery_json, /\/images\/project-story\/folder-view-1\.webp/);
@@ -442,6 +451,9 @@ test('011 applies gallery and editorial columns without replaying seed data', ()
   const inbox = db.prepare('SELECT headline, badge, opinion, note FROM band_feed_inbox WHERE delivery_id = ?').get('delivery');
   assert.deepEqual({ ...inbox }, { headline: 0, badge: null, opinion: null, note: null });
   assert.throws(() => db.exec('UPDATE band_feed_inbox SET headline = 2'), /CHECK/);
+  assert.equal(db.prepare('SELECT locale FROM band_feed_inbox WHERE delivery_id = ?').get('delivery').locale, 'zh');
+  assert.deepEqual({...db.prepare("SELECT locale, news_status FROM band_feed_inbox WHERE delivery_id='delivery-en'").get()}, {locale:'en',news_status:'ignored'});
+  assert.throws(() => db.exec("UPDATE band_feed_inbox SET locale = 'fr'"), /CHECK/);
   assert.ok(db.prepare('SELECT count(*) AS n FROM oss_projects').get().n > 1);
   db.close();
 });

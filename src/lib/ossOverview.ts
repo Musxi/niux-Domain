@@ -14,10 +14,10 @@ interface TypeDef {
 }
 
 const TYPE_DEFS: TypeDef[] = [
-  { key: 'cloud', zh: '云端与边缘', en: 'Cloud & Edge', tags: ['cloudflare workers', 'vercel', '需付费计划'], envs: ['cloudflare', 'vercel'] },
-  { key: 'selfhost', zh: '自托管服务', en: 'Self-hosted', tags: ['docker', 'docker compose', 'nas / linux', 'linux / vps', 'nas', 'linux', 'vps', '服务器'], envs: ['vps'] },
-  { key: 'ai', zh: 'AI 与本地模型', en: 'AI & Local Models', tags: ['workers ai', '本机 cpu', '本机', 'gpu', '模型'], envs: ['算力'] },
-  { key: 'dev', zh: '开发与模板', en: 'Dev & Templates', tags: ['官方模板', '浏览器', '本机开发', '研究参考', 'd1'], envs: [] },
+  { key: 'cloud', zh: '云端与边缘', en: 'Cloud & Edge', tags: ['cloudflare workers', 'vercel', '需付费计划', 'paid plan required'], envs: ['cloudflare', 'vercel'] },
+  { key: 'selfhost', zh: '自托管服务', en: 'Self-hosted', tags: ['docker', 'docker compose', 'nas / linux', 'linux / vps', 'nas', 'linux', 'vps', '服务器', 'server'], envs: ['vps'] },
+  { key: 'ai', zh: 'AI 与本地模型', en: 'AI & Local Models', tags: ['workers ai', '本机 cpu', '本机', 'gpu', '模型', 'local cpu', 'local'], envs: ['算力'] },
+  { key: 'dev', zh: '开发与模板', en: 'Dev & Templates', tags: ['官方模板', '浏览器', '本机开发', '研究参考', 'd1', 'official template', 'browser', 'local development', 'research'], envs: [] },
   { key: 'other', zh: '其他', en: 'Other', tags: [], envs: [] },
 ];
 
@@ -118,14 +118,37 @@ export function buildOssOverview(projects: OverviewProject[], lang: TerminalLang
   return { trends, ranking, eco: { weekly: allWeeks, langs, envs, totalCommits } };
 }
 
-/** 每条项目的最新更新总结：优先最新非精选动态，其次最新 release，兜底快照日期。 */
-export function projectUpdateSummary(project: OverviewProject, news: OverviewNews[]): string {
+export type ProjectUpdateKind = 'update' | 'version' | 'snapshot';
+
+export interface ProjectUpdate {
+  kind: ProjectUpdateKind;
+  label: string;
+  text: string;
+  date: string;
+  full: string;
+}
+
+/** 项目最新更新结构化结果：优先最新非精选动态，其次最新 release，兜底快照日期。 */
+export function projectUpdate(project: OverviewProject, news: OverviewNews[], lang: TerminalLang = 'zh'): ProjectUpdate {
   const related = news.filter((item) => item.relatedSlug === project.slug).slice().sort((a, b) => b.date.localeCompare(a.date));
   const latest = related.find((item) => !item.headline) || related[0] || null;
   const year = String(project.snapshot.updated || '').slice(0, 4) || String(new Date().getUTCFullYear());
   const newsIso = latest ? `${year}-${latest.date.replace('.', '-')}` : '';
   const release = project.snapshot.release;
-  if (latest && (!release || newsIso >= release.date)) return `更新 · ${latest.title} · ${latest.date}`;
-  if (release) return `版本 · ${release.tag} 发布 · ${release.date}`;
-  return `快照 · 仓库活跃快照 · ${project.snapshot.updated}`;
+  const t = lang === 'en'
+    ? { update: 'Update', version: 'Release', snapshot: 'Snapshot', published: 'published', active: 'Repository activity snapshot' }
+    : { update: '更新', version: '版本', snapshot: '快照', published: '发布', active: '仓库活跃快照' };
+  if (latest && (!release || newsIso >= release.date)) {
+    return { kind: 'update', label: t.update, text: latest.title, date: latest.date, full: `${t.update} · ${latest.title} · ${latest.date}` };
+  }
+  if (release) {
+    const text = lang === 'en' ? `${release.tag} ${t.published}` : `${release.tag} ${t.published}`;
+    return { kind: 'version', label: t.version, text, date: release.date, full: `${t.version} · ${text} · ${release.date}` };
+  }
+  return { kind: 'snapshot', label: t.snapshot, text: t.active, date: project.snapshot.updated, full: `${t.snapshot} · ${t.active} · ${project.snapshot.updated}` };
+}
+
+/** 每条项目的最新更新总结：优先最新非精选动态，其次最新 release，兜底快照日期。 */
+export function projectUpdateSummary(project: OverviewProject, news: OverviewNews[], lang: TerminalLang = 'zh'): string {
+  return projectUpdate(project, news, lang).full;
 }

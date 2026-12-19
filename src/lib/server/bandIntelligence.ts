@@ -340,13 +340,16 @@ async function syncFeedChangesForSite(
       // Opaque upstream IDs are never sorted. Local seq preserves Feed order.
       // Bodyless superseded events stay in the ledger but do not replace current state.
       statements.push(db.prepare(`
-        INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle)
-        SELECT site_id, delivery_id, seq, revision, lifecycle
+        INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, locale)
+        SELECT site_id, delivery_id, seq, revision, lifecycle,
+          CASE WHEN (lower(replace(coalesce(nullif(trim(json_extract(delivery_json, '$.extensions.language')), ''), trim(json_extract(delivery_json, '$.extensions.locale'))), '_', '-')) || '-') LIKE 'en-%'
+            THEN 'en' ELSE 'zh' END
         FROM band_feed_revisions
         WHERE site_id = ? AND sync_id = ? AND superseded = 0
         ORDER BY seq DESC
         ON CONFLICT(site_id, delivery_id) DO UPDATE SET
           change_seq = excluded.change_seq, revision = excluded.revision, lifecycle = excluded.lifecycle,
+          locale = CASE WHEN excluded.lifecycle = 'withdrawn' THEN band_feed_inbox.locale ELSE excluded.locale END,
           news_status = CASE WHEN excluded.revision > band_feed_inbox.revision THEN 'pending' ELSE news_status END,
           geo_status = CASE WHEN excluded.revision > band_feed_inbox.revision OR excluded.lifecycle = 'withdrawn'
                             THEN 'none' ELSE geo_status END

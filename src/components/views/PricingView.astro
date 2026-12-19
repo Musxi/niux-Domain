@@ -1,7 +1,8 @@
 ---
 import type { GeoTierId, Language, SystemConfig, User } from '../../types';
 import { GEO_ACTION_META, GEO_TIER_ORDER, normalizeGeoTierId } from '../../lib/geo/registry';
-import { PLATFORM_FAQS } from '../../lib/guides';
+import { siteDocs } from '../../lib/server/siteContent';
+const { PLATFORM_FAQS } = await siteDocs(Astro.locals);
 import { getLocaleCurrency, localizedPath, resolveLocalizedPrice } from '../../lib/i18n';
 import { isSimulatedPaymentAllowed } from '../../lib/server/security';
 

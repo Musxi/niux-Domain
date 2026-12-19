@@ -41,6 +41,7 @@ jobs:
         env:
           NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GH_TOKEN: ${{ github.token }}
           SCAN_BATCHES: ${{ inputs.scan_batches || '25' }}
           RECONCILE_BATCHES: ${{ inputs.reconcile_batches || '5' }}
           FEED_SYNC_BATCHES: ${{ inputs.feed_sync_batches || '10' }}
@@ -156,12 +157,20 @@ jobs:
           OSS_COMPLETE=0
           while [ "$OSS_BATCHES" -lt 40 ]; do
             OSS_BATCHES=$((OSS_BATCHES + 1))
-            BODY=$(node -e 'const after=process.argv[1]||""; process.stdout.write(JSON.stringify(after ? {limit:3, afterSlug:after} : {limit:3}))' "$OSS_CURSOR")
+            BODY=$(node -e 'const after=process.argv[1]||""; process.stdout.write(JSON.stringify({limit:3, afterSlug:after, plan:true}))' "$OSS_CURSOR")
+            if ! curl -fsS --max-time 60 -X POST "${BASE_URL}/api/admin/oss/sync" \
+              -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+              -d "$BODY" -o /tmp/oss_plan.json ||
+               ! node scripts/prepare-oss-batch.mjs /tmp/oss_plan.json "$OSS_CURSOR" > /tmp/oss_body.json; then
+              echo "::error::GitHub snapshot preparation failed"
+              FAILED=1
+              break
+            fi
             STATUS=$(curl -sS --connect-timeout 10 --max-time 240 -o /tmp/oss_sync_resp.json -w "%{http_code}" \
               -X POST "${BASE_URL}/api/admin/oss/sync" \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \
-              -d "$BODY" || true)
+              --data-binary @/tmp/oss_body.json || true)
             STATUS="${STATUS:-000}"
             echo "OSS batch $OSS_BATCHES HTTP $STATUS: $(cat /tmp/oss_sync_resp.json 2>/dev/null || true)"
             if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
@@ -210,15 +219,15 @@ jobs:
           # Candidate discovery is weekly (Monday 00 UTC); manual dispatch can run it on demand.
           if { [ "$(date -u +%u)" = "1" ] && [ "$(date -u +%H)" = "00" ]; } || [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
             echo "Starting OSS candidate discovery"
-            STATUS=$(curl -sS --connect-timeout 10 --max-time 120 -o /tmp/oss_discover_resp.json -w "%{http_code}" \
-              -X POST "${BASE_URL}/api/admin/oss/discover" \
-              -H "Authorization: Bearer ${CRON_SECRET}" \
-              -H "Content-Type: application/json" \
-              -d '{}' || true)
-            STATUS="${STATUS:-000}"
-            echo "OSS discovery HTTP $STATUS: $(cat /tmp/oss_discover_resp.json 2>/dev/null || true)"
-            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
-              echo "::error::OSS candidate discovery failed with HTTP $STATUS."
+            if ! curl -fsS --max-time 60 -X POST "${BASE_URL}/api/admin/oss/discover" \
+              -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+              -d '{"plan":true}' -o /tmp/oss_plan.json ||
+               ! node scripts/prepare-oss-batch.mjs /tmp/oss_plan.json > /tmp/oss_body.json ||
+               ! curl -fsS --max-time 120 -X POST "${BASE_URL}/api/admin/oss/discover" \
+              -H "Authorization: Bearer ${CRON_SECRET}" -H "Content-Type: application/json" \
+              --data-binary @/tmp/oss_body.json -o /tmp/oss_discover_resp.json ||
+               ! node -e 'if(require("/tmp/oss_discover_resp.json").ok !== true) process.exit(1)'; then
+              echo "::error::OSS candidate discovery failed"
               FAILED=1
             fi
           fi
@@ -256,3 +265,10 @@ jobs:
           done
 
           exit "$FAILED"
+
+      - name: Sync reviewed site content
+        if: always() && !cancelled() && vars.NIUX_SITE_CONTENT_SYNC == 'true'
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: node scripts/sync-site-content.mjs

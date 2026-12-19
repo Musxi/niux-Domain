@@ -40,10 +40,9 @@ export function buildCanonicalAndAlternates(origin: string, pathname: string) {
 export function buildHomeJsonLd(origin: string, config: SystemConfig, lang: Language, faqs: GuideFaq[]) {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const siteName = config.branding.siteName || 'NiuX';
-  const desc =
-    lang === 'zh'
-      ? config.content.zh.heroSubtitle
-      : config.content.en.heroSubtitle;
+  const desc = config.content[lang].heroSubtitle || (lang === 'zh'
+    ? '发现开源项目、追踪版本动态并使用自己的资源部署。'
+    : 'Discover open source projects, track releases and deploy on your own infrastructure.');
 
   return [
     {

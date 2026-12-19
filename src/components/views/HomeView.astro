@@ -8,7 +8,8 @@ import type {
   SystemConfig,
 } from '../../types';
 import { CATEGORIES, resolveEffectiveApprovalPolicy, zoneToSlug } from '../../lib/defaults';
-import { PLATFORM_FAQS } from '../../lib/guides';
+import { siteDocs } from '../../lib/server/siteContent';
+const { PLATFORM_FAQS } = await siteDocs(Astro.locals);
 import { localizedPath, UI_STRINGS } from '../../lib/i18n';
 import type { NetworkTelemetrySnapshot } from '../../lib/telemetry';
 import HeroTelemetryPanel from '../astro/HeroTelemetryPanel.astro';

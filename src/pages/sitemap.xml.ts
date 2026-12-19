@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { zoneToSlug } from '../lib/defaults';
-import { GUIDES_DATA } from '../lib/guides';
+import { siteDocs } from '../lib/server/siteContent';
 import { getGeoPublicIndex } from '../lib/server/geoPublicIndex';
 import { listOssSlugs } from '../lib/server/ossStore';
 
@@ -14,6 +14,7 @@ function escXml(str: string): string {
 }
 
 export const GET: APIRoute = async ({ locals }) => {
+  const { GUIDES_DATA } = await siteDocs(locals);
   const origin = locals.origin.replace(/\/+$/, '');
   const [{ zones, domains }, projectSlugs] = await Promise.all([
     getGeoPublicIndex(locals.env, 'sitemap'),

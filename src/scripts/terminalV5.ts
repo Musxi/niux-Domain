@@ -2,7 +2,8 @@
 import './terminalHome';
 import './terminalNews';
 import './terminalLibrary';
-import { renderNewsDrawer, renderProjectDrawer } from './terminalDetail';
+import { v5Data } from "./terminalV5Data";
+import { renderNewsDrawerById, renderNewsDrawer, renderProjectDrawer } from './terminalDetail';
 
 function initAccountMenu(): void {
   const card = document.getElementById('personCard');
@@ -24,6 +25,7 @@ function initAccountMenu(): void {
     const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     const current = items.indexOf(document.activeElement as HTMLElement);
     if (event.key === 'Escape') { event.preventDefault(); close(true); return; }
+    if (event.key === 'Tab') { close(); return; }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       const next = event.key === 'Home' ? 0
@@ -49,6 +51,14 @@ function initDetailTriggers(): void {
     if (domain?.dataset.nxToDomain) { goDomain(domain.dataset.nxToDomain); return; }
     const geo = target.closest<HTMLElement>('[data-nx-to-geo]');
     if (geo?.dataset.nxToGeo) { goGeo(geo.dataset.nxToGeo); return; }
+    const story = target.closest<HTMLElement>('[data-news-id]');
+    if (story) {
+      const item = v5Data()?.news.find((n) => n.id === story.dataset.newsId);
+      if (item) renderNewsDrawerById(item);
+      return;
+    }
+    const newsIdx = target.closest<HTMLElement>('[data-news-idx]');
+    if (newsIdx) { renderNewsDrawer(Number(newsIdx.dataset.newsIdx)); return; }
     const news = target.closest<HTMLElement>('[data-v5-news]');
     if (news) { renderNewsDrawer(Number(news.dataset.v5News)); return; }
     const detail = target.closest<HTMLElement>('[data-nx-detail]');
@@ -57,6 +67,7 @@ function initDetailTriggers(): void {
     const interactive = target.closest('a,button,[data-nx-save],[data-nx-copy],[data-nx-lightbox]');
     if (interactive && interactive !== detail) return;
     renderProjectDrawer(detail.dataset.nxDetail);
+    if (target.closest('[data-install]')) requestAnimationFrame(()=>document.querySelector('[data-install-target]')?.scrollIntoView({block:'center'}));
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;

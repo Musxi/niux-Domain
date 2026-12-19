@@ -3,132 +3,304 @@
  * v5 开源头条：双 Tab（精选头条 / 实时动态流）+ 项目维度筛选 + 右栏生态看板与项目库索引。
  * 初始态由 SSR 按 URL 参数渲染；后续筛选与加载由 terminalNews.ts 基于 #nx-home-data 完成。
  */
+import { envLabel } from '../../scripts/terminalV5Data';
 import type { OssHomeData } from '../../lib/server/ossStore';
-import { serializeTerminalClientData } from '../../lib/terminalClientData';
-import { buildOssOverview, deriveOssTypes, projectUpdateSummary, typeLabel } from '../../lib/ossOverview';
-import { resolveProjectGallery } from '../../lib/ossArt';
-import OssCharts from './OssCharts.astro';
+import { relatedPanel } from '../../scripts/terminalDiscovery';
+import { buildTerminalClientData, serializeTerminalClientData } from '../../lib/terminalClientData';
+import { filterNewsItems, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState } from '../../lib/ossNewsFilter';
+import {
+  ecoBarsSvg, esc, fmtNum, fmtStars, icon, projectUpdateOf, resolveArt, spark, typeLabelOf,
+  type V5Data, type V5News, type V5Project,
+} from '../../scripts/terminalV5Data';
 
 interface Props { data: OssHomeData; lang?: 'zh' | 'en' }
 const { data, lang = 'zh' } = Astro.props;
 const isEn = lang === 'en';
+const client = buildTerminalClientData(data, lang) as unknown as V5Data;
 const clientData = serializeTerminalClientData(data, lang);
-const overview = buildOssOverview(data.projects, lang);
-const projectBySlug = (slug?: string) => data.projects.find((p) => p.slug === slug);
-const headlineCount = data.news.filter((n) => n.headline).length;
-
+const projects = client.projects;
+const overview = client.overview;
+const news = client.news;
 const params = Astro.url.searchParams;
-const valid = (value: string | null, options: string[]) => value && options.includes(value) ? value : '';
-const envOptions = Array.from(new Set(data.projects.flatMap((p) => p.env)));
-const typeOptions = ['cloud', 'selfhost', 'ai', 'dev'];
-const langOptions = Array.from(new Set(data.projects.map((p) => p.snapshot.language)));
-const sourceOptions = Array.from(new Set(data.news.map((n) => n.source)));
-const tab = params.get('tab') === 'updates' ? 'updates' : 'headlines';
-const env = valid(params.get('env'), envOptions);
-const type = valid(params.get('type'), typeOptions);
-const language = valid(params.get('lang'), langOptions);
-const source = valid(params.get('source'), sourceOptions);
-const project = valid(params.get('project'), data.projects.map((p) => p.slug));
-
-const matches = (n: typeof data.news[number]) => {
-  if (tab === 'headlines' && !n.headline) return false;
-  if (source && n.source !== source) return false;
-  if (project && n.relatedSlug !== project) return false;
-  if (!env && !type && !language) return true;
-  const p = projectBySlug(n.relatedSlug);
-  if (!p) return false;
-  if (env && !p.env.includes(env)) return false;
-  if (type && !deriveOssTypes(p).includes(type as 'cloud')) return false;
-  if (language && p.snapshot.language !== language) return false;
-  return true;
-};
-const filtered = data.news.filter(matches);
-const visible = filtered.slice(0, 5);
-const countText = `${isEn ? (tab === 'headlines' ? 'Curated' : 'Live') : (tab === 'headlines' ? '精选' : '实时')} ${filtered.length} · ${isEn ? 'showing' : '已显示'} ${visible.length}`;
-const fmt = (value: number) => Number(value || 0).toLocaleString('en-US');
-const short = (value: string) => String(value || '').slice(5, 10).replace('-', '.');
 const libraryHref = isEn ? '/en/projects' : '/projects';
+const snapshotDots = String(client.snapshotDate || '').replace(/-/g, '.');
+
+const copy = isEn ? {
+  crumbHome: 'Home',
+  crumbPage: 'Open Source News',
+  eyebrow: 'CURATED STORIES · LIVE UPDATES',
+  h1: 'Open Source News',
+  sub: 'Curated stories cover notable releases, hot and new projects, and ecosystem events. Day-to-day project dispatches and updates live in Live updates. Filters follow the project library: deployment environment, project type and primary language.',
+  snapshot: `Snapshot ${snapshotDots}`,
+  tabsLabel: 'News feeds',
+  tabHeadlines: 'Curated',
+  tabUpdates: 'Live updates',
+  feedAria: 'Open source news feed',
+  reset: 'Reset filters',
+  filterToggle: 'Filters',
+  filterHide: 'Hide filters',
+  activeLabel: 'Selected',
+  removeFilter: (label: string) => `Remove filter: ${label}`,
+  filtersLabel: 'Filter by tags and project dimensions',
+  allFilter: 'All',
+  tagFilter: 'Tags',
+  envFilter: 'Deploy',
+  typeFilter: 'Type',
+  languageFilter: 'Language',
+  sourceFilter: 'Source',
+  tagLabel: 'Filter by tag',
+  envLabel: 'Filter by deployment environment',
+  typeLabel: 'Filter by project type',
+  langLabel: 'Filter by primary language',
+  sourceLabel: 'Filter by source',
+  relatedProject: 'Related project',
+  clearProject: 'Clear related project filter',
+  clearProjectText: 'Clear ✕',
+  loadMore: (n: number) => `Load more (${n} left) ↓`,
+  empty: 'No items match this filter.',
+  emptyReset: 'Reset filters',
+  ecoEyebrow: 'ECOSYSTEM SNAPSHOT',
+  ecoTitle: 'Ecosystem board',
+  ecoNote: 'Last 52 weeks',
+  ecoTotal: (commits: string, count: number) => `<b>${commits}</b><span>52-week commits · ${count} project snapshots</span>`,
+  ecoLangs: 'Language mix',
+  ecoEnvs: 'Deployment environments',
+  libEyebrow: 'DEDUP INDEX · BY ENVIRONMENT',
+  libTitle: 'Project library index',
+  libAria: 'Open full project library',
+  libTitleAttr: 'Project library',
+  libGroupLabel: 'Filter project index by environment',
+  libAll: 'All',
+  libNote: (list: number, total: number) => `Dedup index: ${list} / ${total} projects · sorted by 52-week commits · click a project for its profile and related items`,
+  newsCount: (n: number) => `${n} updates`,
+  why: 'Why it matters',
+  ecoStory: 'Ecosystem story',
+  ecoUpdate: 'Ecosystem update',
+  badgeDefault: 'Curated',
+  filterHeadlines: 'Curated',
+  filterUpdates: 'Live',
+  summary: (filtered: string, shown: number) => `${filtered} ${shown} · showing ${shown}`,
+  summaryEmpty: '0 items',
+  showing: 'showing',
+  resetShort: 'Reset',
+  summaries: (kind: string, total: number, shown: number) => `${kind} ${total} · showing ${shown}`,
+  openProject: (name: string) => `Open ${name} project details`,
+  enlargeProject: (name: string) => `Enlarge ${name} preview`,
+  filterByEnvChip: 'Filter project library',
+  libMeta: (type: string, language: string, count: number) => `${type} · ${language} · ${count} updates`,
+  noItems: 'No projects match this filter.',
+} : {
+  crumbHome: '首页',
+  crumbPage: '开源头条',
+  eyebrow: '精选与动态流',
+  h1: '开源头条',
+  sub: '精选看重点，动态流收录全部报道和项目更新。',
+  snapshot: `快照 ${snapshotDots}`,
+  tabsLabel: '开源头条内容流',
+  tabHeadlines: '精选',
+  tabUpdates: '动态流',
+  feedAria: '开源头条内容流',
+  reset: '重置筛选',
+  filterToggle: '筛选',
+  filterHide: '收起筛选',
+  activeLabel: '已选',
+  removeFilter: (label: string) => `移除筛选：${label}`,
+  filtersLabel: '按标签与项目维度筛选',
+  allFilter: '全部',
+  tagFilter: '标签',
+  envFilter: '部署',
+  typeFilter: '类型',
+  languageFilter: '语言',
+  sourceFilter: '来源',
+  tagLabel: '按标签筛选',
+  envLabel: '按部署环境筛选',
+  typeLabel: '按项目类型筛选',
+  langLabel: '按主语言筛选',
+  sourceLabel: '按来源筛选',
+  relatedProject: '关联项目',
+  clearProject: '清除关联项目筛选',
+  clearProjectText: '清除 ✕',
+  loadMore: (n: number) => `加载更多（还剩 ${n} 条）↓`,
+  empty: '当前筛选没有符合条件的内容。',
+  emptyReset: '重置筛选',
+  ecoEyebrow: '生态数控',
+  ecoTitle: '生态数据看板',
+  ecoNote: '近 52 周',
+  ecoTotal: (commits: string, count: number) => `<b>${commits}</b><span>52 周累计提交 · ${count} 个项目快照</span>`,
+  ecoLangs: '技术栈语言占比',
+  ecoEnvs: '部署环境统计',
+  libEyebrow: '去重索引 · 按环境筛选',
+  libTitle: '项目库索引',
+  libAria: '进入完整项目库',
+  libTitleAttr: '完整项目库',
+  libGroupLabel: '按部署环境筛选项目库',
+  libAll: '全部',
+  libNote: (list: number, total: number) => `去重索引：${list} / ${total} 个项目 · 按 52 周提交排序 · 点击项目查看档案与相关内容`,
+  newsCount: (n: number) => `${n} 条快讯`,
+  why: 'NiuX 观点',
+  ecoStory: '生态',
+  ecoUpdate: '生态动态',
+  badgeDefault: '精选',
+  filterHeadlines: '精选',
+  filterUpdates: '实时',
+  summary: (filtered: string, shown: number) => `${filtered} 条 · 已显示 ${shown} 条`,
+  summaryEmpty: '0 条',
+  showing: '已显示',
+  resetShort: '重置筛选',
+  summaries: (kind: string, total: number, shown: number) => `${kind} ${total} 条 · 已显示 ${shown} 条`,
+  openProject: (name: string) => `查看 ${name} 项目详情`,
+  enlargeProject: (name: string) => `放大查看 ${name} 配图`,
+  filterByEnvChip: '按部署环境筛选项目库',
+  libMeta: (type: string, language: string, count: number) => `${type} · ${language} · ${count} 条快讯`,
+  noItems: '当前筛选没有符合条件的内容。',
+};
+
+const slugs = projects.map((p) => p.slug);
+const options = newsFilterOptions(news, projects);
+const state = sanitizeNewsFilterState({
+  tab: params.get('tab') === 'updates' ? 'updates' : 'headlines',
+  tag: params.get('tag') || '',
+  env: params.get('env') || '',
+  type: params.get('type') || '',
+  lang: params.get('lang') || '',
+  source: params.get('source') || '',
+  project: params.get('project') || '',
+}, options, slugs);
+
+const limit = 5; // 默认每批 5 条
+const newsWithIndex: NewsWithIndex[] = news.map((n, index) => ({ ...n, index }));
+const projectBySlug = (slug?: string) => projects.find((p) => p.slug === slug);
+const projectOf = (n: Pick<V5News, 'relatedSlug'>) => projectBySlug(n.relatedSlug);
+const newsCountFor = (slug: string) => news.filter((n) => n.relatedSlug === slug).length;
+const filtered = filterNewsItems(newsWithIndex, projects, state);
+const visible = filtered.slice(0, limit);
+const remain = filtered.length - visible.length;
+const activeFilter = newsFilterActive(state);
+const projectChip = state.project ? projectBySlug(state.project) : null;
+
+type NewsWithIndex = V5News & { index: number };
+const feedThumbHtml = (p: V5Project, n: V5News, cls = ''): string => {
+  const art = resolveArt(p);
+  const img = art.src ? `<img src="${esc(art.src)}" alt="${esc(p.name)} ${isEn ? 'project preview' : '项目配图'}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')">` : '';
+  const zoom = p.gallery.some(a=>a.src===art.src);
+    const action = zoom ? `data-nx-lightbox="${esc(art.src)}"` : `data-news-id="${esc(n.id)}"`;
+    const label = zoom ? copy.enlargeProject(p.name) : (isEn?'Read: ':'阅读头条：')+n.title;
+  return `<button type="button" class="nx-thumb feedThumb${cls ? ` ${cls}` : ''}${art.src ? ' is-zoomable' : ' is-fallback'}" data-lang="${esc(p.language.toLowerCase())}" ${action} aria-label="${esc(label)}">${img}<span class="nx-fallback" aria-hidden="true"><b>${esc(p.name)}</b><small>${esc(p.repo)}</small><em>${esc(p.language)}</em></span></button>`;
+};
+const headlineItemHtml = (n: NewsWithIndex): string => {
+  const p = projectOf(n);
+  return `<article class="hlItem${p ? ' hasProject' : ''}">
+    <div class="hlBody">
+      <div class="feedMeta"><span class="hlBadge">${esc(n.badge || copy.badgeDefault)}</span><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoStory}</span>`}</div>
+      <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
+      <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
+      <div class="hlPoint"><b>${copy.why}</b><span>${esc(n.opinion)}</span></div>
+    </div>
+    ${p ? feedThumbHtml(p, n, 'hlThumb') : ''}
+  </article>`;
+};
+const updateItemHtml = (n: NewsWithIndex): string => {
+  const p = projectOf(n);
+  return `<article class="feedItem${p ? ' hasProject' : ''}">
+    <div class="feedBody">
+      <div class="feedMeta"><strong>${esc(n.source)}</strong><span>${esc(n.date)}</span>${p ? `<button type="button" class="feedProjectTag" data-nx-detail="${esc(p.slug)}">${isEn?"Project":"查看项目"} · ${esc(p.name)}</button>` : `<span class="hlEco">${copy.ecoUpdate}</span>`}</div>
+      <h3><button type="button" data-news-id="${esc(n.id)}">${esc(n.title)}</button></h3>
+      <p class="feedBrief" data-news-id="${esc(n.id)}">${esc(n.brief)}</p>
+    </div>
+    ${p ? feedThumbHtml(p, n) : ''}
+  </article>`;
+};
+const feedHtml = visible.length
+  ? visible.map((n) => (state.tab === 'headlines' ? headlineItemHtml(n) : updateItemHtml(n))).join('')
+  : `<div class="newsEmpty">${copy.empty}<br><button type="button" class="nx-act nx-act--primary" data-reset-feed>${copy.emptyReset}</button></div>`;
+
+const feedSummaryText = filtered.length
+  ? copy.summaries(state.tab === 'headlines' ? copy.filterHeadlines : copy.filterUpdates, filtered.length, visible.length)
+  : copy.summaryEmpty;
+const headlineCount = news.filter((n) => n.headline).length;
+
+const chip = (attr: string, value: string, label: string, pressed: boolean) =>
+  `<button type="button" class="filterChip" ${attr}="${esc(value)}" aria-pressed="${pressed}">${esc(label)}</button>`;
+const tagChipsHtml = [chip('data-filter-tag', '', copy.allFilter, !state.tag), ...options.tags.map((t) => chip('data-filter-tag', t, t, state.tag === t))].join('');
+const envChipsHtml = [chip('data-filter-env', '', copy.allFilter, !state.env), ...options.envs.map((e) => chip('data-filter-env', e, envLabel(e, lang), state.env === e))].join('');
+const typeChipsHtml = [chip('data-filter-type', '', copy.allFilter, !state.type), ...options.types.map((t) => chip('data-filter-type', t, typeLabelOf(client, t), state.type === t))].join('');
+const langChipsHtml = [chip('data-filter-lang', '', copy.allFilter, !state.lang), ...options.langs.map((l) => chip('data-filter-lang', l, l, state.lang === l))].join('');
+const sourceChipsHtml = [chip('data-filter-source', '', copy.allFilter, !state.source), ...options.sources.map((src) => chip('data-filter-source', src, src, state.source === src))].join('');
+const projectChipHtml = projectChip
+  ? `<span>${copy.relatedProject} <button type="button" class="feedProjectName" data-nx-detail="${esc(state.project)}">${esc(projectChip.name)}</button></span><button type="button" class="chipClear" data-clear-project aria-label="${copy.clearProject}">${copy.clearProjectText}</button>`
+  : '';
+const activeEntries: Array<{ key: string; label: string; value: string }> = [
+  state.tag ? { key: 'tag', label: copy.tagFilter, value: state.tag } : null,
+  state.env ? { key: 'env', label: copy.envFilter, value: envLabel(state.env, lang) } : null,
+  state.type ? { key: 'type', label: copy.typeFilter, value: typeLabelOf(client, state.type) } : null,
+  state.lang ? { key: 'lang', label: copy.languageFilter, value: state.lang } : null,
+  state.source ? { key: 'source', label: copy.sourceFilter, value: state.source } : null,
+].filter((entry): entry is { key: string; label: string; value: string } => Boolean(entry));
+const activeFilterCount = activeEntries.length + (state.project ? 1 : 0);
+const activeChipsHtml = activeEntries.map(({ key, label, value }) => `<button type="button" class="filterActiveChip" data-clear-filter="${key}" aria-label="${esc(copy.removeFilter(label))}"><span class="filterActiveKey">${esc(label)}</span>${esc(value)}<span class="filterActiveX" aria-hidden="true">✕</span></button>`).join('');
+const filterExpanded = activeFilter;
+
+const panel = relatedPanel(client,filtered,state.project);
 ---
 
 <div class="v5-news" data-v5-news-page data-nx-lang={lang}>
-  <nav class="crumbs" aria-label="Breadcrumb"><a href={isEn ? '/en' : '/'}>{isEn ? 'Home' : '首页'}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{isEn ? 'Open Source News' : '开源头条'}</span></nav>
-  <header class="pageHeadV5">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href={isEn ? '/en' : '/'}>{copy.crumbHome}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{copy.crumbPage}</span></nav>
+  <header class="pageHead">
     <div>
-      <p class="eyebrow">{isEn ? 'CURATED HEADLINES · LIVE UPDATES' : '精选看点与实时动态'}</p>
-      <h1>{isEn ? 'Open Source News' : '开源头条'}</h1>
-      <p>{isEn
-        ? 'Curated headlines cover major releases, hot projects, new projects and ecosystem events. The live feed keeps every project update in time order.'
-        : '「开源头条」只收录大更新、热门项目、新项目与有新闻看点的生态事件；项目日常的实时快讯与更新播报在「动态流」。筛选维度沿用项目库的部署环境、类型与主语言。'}</p>
+      <p class="eyebrow">{copy.eyebrow}</p>
+      <h1>{copy.h1}</h1>
+      <p class="pageSub">{copy.sub}</p>
     </div>
-    <time datetime={data.snapshotDate}>{data.snapshotDate}</time>
+    <time datetime={client.snapshotDate}>{copy.snapshot}</time>
   </header>
 
-  <div class="newsLayoutV5">
-    <section class="feedDeskV5" aria-label={isEn ? 'News feed' : '内容流'}>
-      <div class="newsTabsV5" role="tablist" aria-label={isEn ? 'Feed type' : '内容流切换'}>
-        <button type="button" role="tab" data-v5-tab="headlines" aria-selected={tab === 'headlines' ? 'true' : 'false'} tabindex={tab === 'headlines' ? 0 : -1}>{isEn ? 'Curated headlines' : '开源头条'}<span>{headlineCount}</span></button>
-        <button type="button" role="tab" data-v5-tab="updates" aria-selected={tab === 'updates' ? 'true' : 'false'} tabindex={tab === 'updates' ? 0 : -1}>{isEn ? 'Live updates' : '动态流'}<span>{data.news.length}</span></button>
-        <span class="newsTabsHintV5">{tab === 'headlines' ? (isEn ? 'Major releases, hot and new projects, ecosystem stories' : '精选大更新、热门项目、新项目与生态看点') : (isEn ? 'Real-time dispatches; repeat updates are expected' : '项目实时快讯与更新播报，允许同一项目多次出现')}</span>
+  <div class:list={['newsLayout', !panel && 'noRelated']}>
+    <section class="newsMain" id="feedTitle" aria-label={copy.feedAria}>
+      <div class="newsTabs" role="tablist" aria-label={copy.tabsLabel}>
+        <button type="button" role="tab" id="tabHeadlines" data-news-tab="headlines" data-v5-tab="headlines" aria-selected={state.tab === 'headlines' ? 'true' : 'false'} aria-controls="v5FeedList" tabindex={state.tab === 'headlines' ? 0 : -1}>{copy.tabHeadlines}<span class="tabCount" id="tabCountHeadlines">{headlineCount}</span></button>
+        <button type="button" role="tab" id="tabUpdates" data-news-tab="updates" data-v5-tab="updates" aria-selected={state.tab === 'updates' ? 'true' : 'false'} aria-controls="v5FeedList" tabindex={state.tab === 'updates' ? 0 : -1}>{copy.tabUpdates}<span class="tabCount" id="tabCountUpdates">{news.length}</span></button>
       </div>
-      <div class="feedHeadV5">
-        <div><h2 id="v5FeedTitle">{tab === 'headlines' ? (isEn ? 'Curated headlines' : '开源头条（精选）') : (isEn ? 'Live updates' : '动态流（实时播报）')}</h2><span id="v5FeedSummary">{countText}</span></div>
-        <button type="button" id="v5FeedReset" class="chipClear" hidden={!(env || type || language || source || project)}>{isEn ? 'Reset filters' : '重置筛选'}</button>
+
+      <div class="feedHead">
+        <span id="feedSummary" class="feedSummary" aria-live="polite">{feedSummaryText}</span>
+        <div class="feedHeadActions">
+          <button type="button" id="feedReset" class="chipClear" hidden={!activeFilter}>{copy.reset}</button>
+          <button type="button" id="filterToggle" class="filterToggle" aria-expanded={filterExpanded ? 'true' : 'false'} aria-controls="feedFilters">
+            <span id="filterToggleText">{filterExpanded ? copy.filterHide : copy.filterToggle}</span>
+            <span id="filterCount" class="filterCount" hidden={!activeFilterCount}>{activeFilterCount}</span>
+            <span class="filterCaret" aria-hidden="true">▾</span>
+          </button>
+        </div>
       </div>
-      <div class="feedFiltersV5" role="group" aria-label={isEn ? 'Project filters' : '项目维度筛选'}>
-        <select id="v5Env" aria-label={isEn ? 'Filter by environment' : '按部署环境筛选'}><option value="">{isEn ? 'All environments' : '全部环境'}</option>{envOptions.map((e) => <option value={e} selected={e === env}>{e}</option>)}</select>
-        <select id="v5Type" aria-label={isEn ? 'Filter by type' : '按项目类型筛选'}><option value="">{isEn ? 'All types' : '全部类型'}</option>{typeOptions.map((t) => <option value={t} selected={t === type}>{typeLabel(t as 'cloud', lang)}</option>)}</select>
-        <select id="v5Lang" aria-label={isEn ? 'Filter by language' : '按主语言筛选'}><option value="">{isEn ? 'All languages' : '全部语言'}</option>{langOptions.map((l) => <option value={l} selected={l === language}>{l}</option>)}</select>
-        <select id="v5Source" aria-label={isEn ? 'Filter by source' : '按来源筛选'}><option value="">{isEn ? 'All sources' : '全部来源'}</option>{sourceOptions.map((s) => <option value={s} selected={s === source}>{s}</option>)}</select>
+      <div id="activeFilters" class="filterActive" hidden={!activeEntries.length}>{activeEntries.length ? `<span class="filterActiveLabel">${copy.activeLabel}</span>${activeChipsHtml}` : ''}</div>
+      <div id="feedFilters" class="feedFilters" role="group" aria-label={copy.filtersLabel} hidden={!filterExpanded}>
+        <div class="filterRow" role="group" aria-label={copy.tagLabel}>
+          <span class="filterLabel">{copy.tagFilter}</span>
+          <div class="filterChips" id="fTags" set:html={tagChipsHtml}></div>
+        </div>
+        <div class="filterRow" role="group" aria-label={copy.envLabel}>
+          <span class="filterLabel">{copy.envFilter}</span>
+          <div class="filterChips" id="fEnvChips" set:html={envChipsHtml}></div>
+        </div>
+        <div class="filterRow" role="group" aria-label={copy.typeLabel}>
+          <span class="filterLabel">{copy.typeFilter}</span>
+          <div class="filterChips" id="fTypeChips" set:html={typeChipsHtml}></div>
+        </div>
+        <div class="filterRow" role="group" aria-label={copy.langLabel}>
+          <span class="filterLabel">{copy.languageFilter}</span>
+          <div class="filterChips" id="fLangChips" set:html={langChipsHtml}></div>
+        </div>
+        <div class="filterRow" role="group" aria-label={copy.sourceLabel}>
+          <span class="filterLabel">{copy.sourceFilter}</span>
+          <div class="filterChips" id="fSourceChips" set:html={sourceChipsHtml}></div>
+        </div>
       </div>
-      {project && <div class="feedProjectChipV5" id="v5ProjectChip"><span>{isEn ? 'Project' : '关联项目'} <b>{projectBySlug(project)?.name || project}</b></span><button type="button" id="v5ProjectClear">✕</button></div>}
-      <div id="v5FeedList" aria-live="polite">
-        {visible.map((n) => {
-          const p = projectBySlug(n.relatedSlug);
-          const art = p ? resolveProjectGallery(p)[0] : null;
-          return (
-            <article class={`feedRowV5${p ? ' hasProject' : ''}`}>
-              <div class="feedBodyV5">
-                <div class="feedMetaV5"><strong>{n.source}</strong><span>{n.date}</span>{n.badge && <span class="hlBadgeV5">{n.badge}</span>}{p && <button type="button" class="feedProjectTagV5" data-nx-detail={p.slug}>{p.name}</button>}</div>
-                <h3><button type="button" data-v5-news={String(data.news.indexOf(n))}>{n.title}</button></h3>
-                <p class="feedBriefV5">{n.brief}</p>
-                {tab === 'headlines' && <div class="hlPointV5"><b>{isEn ? 'Why it matters' : '看点'}</b><span>{n.opinion}</span></div>}
-              </div>
-              {p && art && <span class="nx-thumb feedThumbV5" aria-hidden="true"><img src={art.src} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')"><span class="nx-fallback" aria-hidden="true"><b>{p.name}</b><small>{p.repo}</small><em>{p.snapshot.language}</em></span></span>}
-            </article>
-          );
-        })}
-        {!visible.length && <p class="pdEmpty">{isEn ? 'No items in this filter.' : '当前筛选没有符合条件的内容。'}</p>}
-      </div>
-      <button type="button" id="v5FeedMore" aria-expanded="false" hidden={filtered.length <= 5}>{isEn ? `Load ${filtered.length - 5} more` : `加载更多（还剩 ${filtered.length - 5} 条）`} ↓</button>
+      <div id="feedProjectChip" class="feedProjectChip" hidden={!state.project} set:html={projectChipHtml}></div>
+      <div id="v5FeedList" class="mainFeedList" aria-live="polite" set:html={feedHtml}></div>
+      <button type="button" id="feedMore" class="feedMore" aria-expanded="false" hidden={remain <= 0} set:html={remain > 0 ? esc(copy.loadMore(remain)) : ''}></button>
     </section>
 
-    <aside class="newsSideV5" aria-label={isEn ? 'Ecosystem board and project index' : '生态看板与项目库索引'}>
-      <section class="sidePanelV5">
-        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'ECOSYSTEM' : '生态数控'}</p><h2>{isEn ? 'Ecosystem board' : '生态数据看板'}</h2></div><span>{isEn ? '52 weeks' : '近 52 周'}</span></div>
-        <p class="ecoTotalsV5"><b>{fmt(overview.eco.totalCommits)}</b><span>{isEn ? 'commits across' : '52 周累计提交 ·'} {data.projects.length} {isEn ? 'projects' : '个项目快照'}</span></p>
-        <OssCharts weeks={overview.eco.weekly} variant="bars" label="52-week commit bars" />
-        <div class="ecoSubV5"><h3>{isEn ? 'Language mix' : '技术栈语言占比'}</h3>{overview.eco.langs.map((l) => <div class="ecoLangV5"><span>{l.name}</span><span class="ecoLangBarV5"><i style={`width:${l.pct}%`}></i></span><b>{l.pct}%</b></div>)}</div>
-        <div class="ecoSubV5"><h3>{isEn ? 'Deployment environments' : '部署环境统计'}</h3><div class="ecoEnvV5">{overview.eco.envs.map((e) => <span>{e.name} <b>{e.count}</b></span>)}</div></div>
-      </section>
-
-      <section class="sidePanelV5">
-        <div class="panelHeadV5"><div><p class="eyebrow">{isEn ? 'DEDUP INDEX' : '去重索引 · 按环境筛选'}</p><h2>{isEn ? 'Project library index' : '项目库索引'}</h2></div><a class="panelIconLink" href={libraryHref} aria-label={isEn ? 'Open project library' : '进入完整项目库'} title={isEn ? 'Project library' : '完整项目库'}><svg aria-hidden="true"><use href="#nx-next"></use></svg></a></div>
-        <div class="libChipsV5" role="group" aria-label={isEn ? 'Filter project index' : '按部署环境筛选项目库'}><button type="button" data-v5-lib-env="" aria-pressed="true">{isEn ? 'All' : '全部'}</button>{overview.eco.envs.map((e) => <button type="button" data-v5-lib-env={e.name} aria-pressed="false">{e.name}</button>)}</div>
-        <div id="v5ProjectIndex">
-          {data.projects.slice().sort((a, b) => b.snapshot.commits - a.snapshot.commits).map((p) => {
-            const art = resolveProjectGallery(p)[0];
-            const newsCount = data.news.filter((n) => n.relatedSlug === p.slug).length;
-            return (
-              <button type="button" class="pIdxRowV5" data-nx-detail={p.slug} data-env={p.env.join('|')}>
-                <span class="nx-thumb pIdxThumbV5">{art && <img src={art.src} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')" />}<span class="nx-fallback" aria-hidden="true"><b>{p.name}</b><small>{p.repo}</small><em>{p.snapshot.language}</em></span></span>
-                <span class="pIdxMainV5"><b>{p.name}</b><small>{p.snapshot.language} · {newsCount} {isEn ? 'items' : '条快讯'}</small><em title={projectUpdateSummary(p, data.news)}>{projectUpdateSummary(p, data.news)}</em></span>
-                <span class="pIdxRightV5"><span class="miniSpark">{p.snapshot.weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / Math.max(1, ...p.snapshot.weeks)) * 100))}%"></i>`).join('')}</span><b>★ {p.starsText}</b></span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-    </aside>
+    <aside class="newsSide" hidden={!panel} set:html={panel}></aside>
   </div>
-  <script type="application/json" id="nx-home-data" set:html={clientData} />
+  <script type="application/json" id="nx-home-data" set:html={clientData}></script>
 </div>

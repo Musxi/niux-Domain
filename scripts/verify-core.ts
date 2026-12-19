@@ -70,7 +70,8 @@ import {
   POST as geoVisibilityPost,
 } from '../src/pages/api/geo/visibility-check.ts';
 import { GET as edgeAssetGet } from '../src/pages/edge-assets/[domain]/[file].ts';
-import { getOssHomeData } from '../src/lib/server/ossStore.ts';
+import { getOssHomeData, getOssNewsDetail } from '../src/lib/server/ossStore.ts';
+import { OSS_NEWS_SEED } from '../src/lib/ossSeed.ts';
 
 let passed = 0;
 const runTests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
@@ -138,6 +139,14 @@ test('splitDomainWithSuffix & resolveEffectiveApprovalPolicy handle multi-suffix
   assert.deepEqual(splitDomainWithSuffix('studio.custom.io', '.niux.com', configured), {
     label: 'studio',
     suffix: '.custom.io',
+  });
+  assert.deepEqual(splitDomainWithSuffix('foo', '.evil.com', configured), {
+    label: 'foo',
+    suffix: '.dev.niux.com',
+  });
+  assert.deepEqual(splitDomainWithSuffix('foo', '.niux.com', []), {
+    label: 'foo',
+    suffix: '',
   });
 
   const zones: any[] = [
@@ -606,6 +615,84 @@ test('ossStore reads projects and feed news from real D1 schema without degradin
     assert.ok(data.news[0].date >= data.news[1].date, 'news must be sorted by normalized date descending');
     assert.equal(typeof data.news[0]?.headline, 'boolean');
     assert.equal(typeof data.news[0]?.badge, 'string');
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('ossStore news locale, full delivery details and detail lookup are locale-scoped', async () => {
+  assert.ok(OSS_NEWS_SEED.some((item) => item.locale === 'zh'));
+  assert.ok(OSS_NEWS_SEED.some((item) => item.locale === 'en'));
+  const zhSeed = OSS_NEWS_SEED.find((item) => item.locale === 'zh')!;
+  const enSeed = OSS_NEWS_SEED.find((item) => item.locale === 'en')!;
+  assert.ok(zhSeed.body && zhSeed.body.length > zhSeed.brief.length);
+  assert.ok((zhSeed.citations || []).length >= 1);
+
+  const zhHome = await getOssHomeData({});
+  const enHome = await getOssHomeData({}, 'en');
+  assert.ok(zhHome.news.every((item) => item.locale === 'zh'));
+  assert.ok(enHome.news.every((item) => item.locale === 'en'));
+  assert.equal(zhHome.news.some((item) => item.id === enSeed.id), false);
+  assert.equal(enHome.news.some((item) => item.id === zhSeed.id), false);
+  const zhDetail = await getOssNewsDetail({}, zhSeed.id, 'zh');
+  assert.equal(zhDetail?.body, zhSeed.body);
+  assert.deepEqual(zhDetail?.citations, zhSeed.citations);
+  assert.equal(zhDetail?.tags.length, zhSeed.tags.length);
+  assert.equal(await getOssNewsDetail({}, zhSeed.id, 'en'), null);
+  assert.equal(await getOssNewsDetail({}, 'missing-id', 'zh'), null);
+
+  const { sqlite, env } = createSqliteD1Env({ BAND_FEED_SITE_ID: 'niux' });
+  try {
+    const insert = (deliveryId: string, locale: string, payload: unknown) => {
+      sqlite.prepare(
+        `INSERT INTO band_feed_revisions
+         (site_id, change_id, sync_id, delivery_id, op, revision, lifecycle, superseded, delivery_json, source_names_json)
+         VALUES ('niux', ?, 'sync_test', ?, 'upsert', 1, 'active', 0, ?, '["Feed Source"]')`,
+      ).run(`chg_${deliveryId}`, deliveryId, JSON.stringify(payload));
+      const { seq } = sqlite.prepare('SELECT seq FROM band_feed_revisions WHERE site_id = ? AND change_id = ?')
+        .get('niux', `chg_${deliveryId}`) as { seq: number };
+      sqlite.prepare(
+        `INSERT INTO band_feed_inbox (site_id, delivery_id, change_seq, revision, lifecycle, news_status, locale)
+         VALUES ('niux', ?, ?, 1, 'active', 'pending', ?)`,
+      ).run(deliveryId, seq, locale);
+    };
+    insert('del_zh', 'zh', {
+      content: { title: '中文完整头条', summary: '中文摘要', body: '第一段\n\n第二段', seo: { keywords: ['标签A', '标签A', ' 标签B '] } },
+      citations: [
+        { url: 'https://example.com/a', label: '来源 A' },
+        { url: 'https://example.com/a', label: '重复' },
+        { url: 'javascript:alert(1)', label: '非法' },
+        { url: 'https://example.com/b', label: '' },
+      ],
+      clocks: { publishedAt: '2026-12-17T04:00:00Z' },
+    });
+    insert('del_zh_default', 'zh', { content: { title: '默认语言项', body: '正文' } });
+    insert('del_en', 'en', { content: { title: 'English item', body: 'Full English body' }, tags: ['ai'] });
+
+    const zh = await getOssHomeData(env, 'zh');
+    const en = await getOssHomeData(env, 'en');
+    assert.deepEqual(zh.news.map((item) => item.id).sort(), ['del_zh', 'del_zh_default']);
+    assert.deepEqual(en.news.map((item) => item.id), ['del_en']);
+    const item = zh.news.find((row) => row.id === 'del_zh')!;
+    assert.equal(item.locale, 'zh');
+    assert.equal(item.brief, '中文摘要');
+    assert.equal(item.body, '第一段\n\n第二段');
+    assert.deepEqual(item.tags, ['标签A', '标签B']);
+    assert.deepEqual(item.citations, [
+      { label: '来源 A', url: 'https://example.com/a' },
+      { label: 'example.com', url: 'https://example.com/b' },
+    ]);
+    assert.equal(item.note, '');
+    assert.equal(item.opinion, '');
+    const bodyOnly = zh.news.find((row) => row.id === 'del_zh_default')!;
+    assert.equal(bodyOnly.brief, '');
+    assert.equal(bodyOnly.body, '正文');
+
+    const detail = await getOssNewsDetail(env, 'del_zh', 'zh');
+    assert.equal(detail?.body, '第一段\n\n第二段');
+    assert.equal(detail?.citations?.length, 2);
+    assert.equal(await getOssNewsDetail(env, 'del_zh', 'en'), null);
+    assert.equal((await getOssNewsDetail(env, 'del_en', 'en'))?.body, 'Full English body');
   } finally {
     sqlite.close();
   }
@@ -1297,6 +1384,43 @@ function createSqliteD1Env(extraEnv: Record<string, any> = {}) {
     } as CloudflareEnv,
   };
 }
+
+test('scheduled content publishes bilingual data atomically and rejects stale or invalid editions', async () => {
+  const { POST } = await import('../src/pages/api/admin/site-content.ts');
+  const { getOssHomeData } = await import('../src/lib/server/ossStore.ts');
+  const { siteDocs } = await import('../src/lib/server/siteContent.ts');
+  const { sqlite, env } = createSqliteD1Env({ CRON_SECRET: 'local-test-only' });
+  const publish = (input: unknown, authorized = true) => POST({
+    locals: { env },
+    request: new Request('https://example.test/api/admin/site-content', {
+      method: 'POST', headers: authorized ? { Authorization: 'Bearer local-test-only' } : {},
+      body: JSON.stringify(input),
+    }),
+  } as any);
+  try {
+    const input = {revision: 2, picks: ['immich'], projects: [{slug:'immich',
+      zh:{desc:'同步内容'}, en:{desc:'Synced copy'}}], zh:{faqs:[{q:'何时更新？',a:'每日'}]}};
+    assert.ok((await publish(input, false)).status >= 400);
+    assert.equal((await publish(input)).status, 200);
+    assert.equal((await publish(input)).status, 200);
+    assert.equal((await publish({...input, revision:1})).status, 409);
+    assert.equal((await publish({...input, picks:[]})).status, 409);
+    assert.equal((await publish({...input, revision:3, picks:['unknown-project']})).status, 400);
+    assert.equal((await publish({...input, revision:3, projects:[{slug:'immich',art:'invalid'}]})).status, 400);
+    const en = await getOssHomeData(env,'en');
+    assert.equal(en.edition?.revision, 2);
+    assert.equal(en.projects.find(p => p.slug === 'immich')?.desc, 'Synced copy');
+    assert.equal((await getOssHomeData(env)).projects.find(p => p.slug === 'immich')?.desc, '同步内容');
+    assert.deepEqual((await siteDocs({env})).PLATFORM_FAQS.zh, input.zh.faqs);
+    assert.deepEqual(en.automaticPicks, ['immich']);
+    const { recentPicks } = await import('../src/lib/homeRecommendations.ts');
+    const last = en.projects.at(-1)!.slug;
+    const rows = [last,'unknown'].map(relatedSlug => ({relatedSlug, source_kind:'d1',publishedAt:'2099-01-01'}));
+    const ranked = recentPicks(en.projects,rows);
+    assert.equal(ranked[0],last);
+    assert.ok(!ranked.includes('unknown') && ranked.length === 4);
+  } finally { sqlite.close(); }
+});
 
 test('GEO loads only owned domains in date order and counts active hosting for this owner', async () => {
   const { sqlite, env } = createSqliteD1Env();
@@ -2523,6 +2647,21 @@ test('ServerStore enforces non-admin isPaid=false, same-host CNAME/REDIRECT & pl
     };
 
     // 23a. Non-admin passing isPaid: true, paymentAmount: 99 must be forced to isPaid: false
+    const badSuffixCheck = await ServerStore.checkDomainAvailability(env, 'foo', '.com');
+    assert.equal(badSuffixCheck.available, false, 'Check must reject suffixes outside active registration zones');
+    await assert.rejects(
+      () => ServerStore.registerDomain(env, normalUser, {
+        domainName: 'foo',
+        preferredSuffix: '.com',
+        registrantName: 'Normal User',
+        registrantEmail: 'normal@niux.com',
+        initialRecordType: 'CNAME',
+        initialRecordValue: 'app.github.io',
+      }),
+      /暂未开放/,
+      'Registration must reject suffixes outside active registration zones'
+    );
+
     const regOut = await ServerStore.registerDomain(env, normalUser, {
       domainName: 'forgedpaid.niux.com',
       registrantName: 'Normal User',

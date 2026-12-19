@@ -39,8 +39,13 @@ export interface V5Today {
   updates: V5TodayItem[]; releases: V5TodayItem[];
 }
 
+export interface V5ProjectUpdate {
+  kind: string; label: string; text: string; date: string; full: string;
+}
+
 export interface V5Project {
-  slug: string; name: string; desc: string; headline: string; lead: string; view: string; category?: string;
+  repoDescription?: string;
+  slug: string; order: number; name: string; desc: string; headline: string; lead: string; view: string; category?: string;
   repo: string; tags: string[]; env: string[]; types: string[]; typeLabels: string[];
   art: V5Art; gallery: V5Art[]; repoUrl: string; docsUrl: string;
   action: string; needs: string; cloud: boolean; tryUrl: string; modelUrl: string;
@@ -48,9 +53,18 @@ export interface V5Project {
   language: string; langs: V5LangShare[]; weeks: number[]; commits: number;
   activeWeeks: number; peak: number; release: { tag: string; date: string } | null;
   updated: string; snapshotDate: string; source: string; updateSummary: string;
+  projectUpdate?: V5ProjectUpdate;
+}
+
+export interface V5NewsCitation { label: string; url: string }
+
+export interface V5NewsDetail extends V5News {
+  body?: string;
+  citations?: V5NewsCitation[];
 }
 
 export interface V5News {
+  id: string; locale: string; tags: string[];
   topic: string; year: string; date: string; isoDate?: string; source: string; title: string; url: string;
   relatedSlug: string; brief: string; note: string; opinion: string;
   editorial: boolean; headline: boolean; badge: string; source_kind: string;
@@ -76,9 +90,21 @@ export interface V5Data {
   lang: string;
 }
 
+let fetchedData: V5Data | null = null;
+export function setSearchData(data: V5Data) { fetchedData = data; }
+
+export function envLabel(value: string, lang: string) {
+  if (lang !== 'en') return value;
+  return value === '本地部署' ? 'Local' : value === '算力' ? 'Compute' : value;
+}
+
+export function libraryHref(slug: string, lang: string) {
+  return (lang === 'en' ? '/en' : '') + '/projects?project=' + encodeURIComponent(slug);
+}
+
 export function v5Data(): V5Data | null {
   const node = document.getElementById('nx-home-data');
-  if (!node?.textContent) return null;
+  if (!node?.textContent) return fetchedData;
   try {
     return JSON.parse(node.textContent) as V5Data;
   } catch (error) {
@@ -88,10 +114,11 @@ export function v5Data(): V5Data | null {
 }
 
 export type NxShell = {
-  pushDrawer: (entry: { kind: 'project' | 'news' | 'saved' | 'search'; context: string; title: string; body: string; wide?: boolean }) => void;
+  pushDrawer: (entry: { key?: string; kind: 'project' | 'news' | 'saved' | 'search'; context: string; title: string; body: string; wide?: boolean; after?: (body: HTMLElement) => void; onClose?: () => void }) => void;
   closeDrawer: () => void;
   openLightbox: (src: string, alt: string) => void;
   escapeHtml: (value: string) => string;
+  syncSavedUi: () => void;
   isSaved: (slug: string) => boolean;
   toggleSaved: (slug: string) => boolean;
 };
@@ -103,23 +130,93 @@ export function shell(): NxShell | null {
 export const esc = (value: unknown): string => String(value ?? '')
   .replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
 
-export const fmtNum = (value: number): number | string => Number(value || 0).toLocaleString('en-US');
+export const fmtNum = (value: number): string => Number(value || 0).toLocaleString('en-US');
+
+export const fmtStars = (value: number): string => {
+  const n = Number(value || 0);
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
+};
+
+export const icon = (id: string, cls = ''): string =>
+  `<svg class="nx-ico${cls ? ` ${cls}` : ''}" aria-hidden="true"><use href="#nx-${id}"></use></svg>`;
+
+export const unique = <T,>(list: T[]): T[] => Array.from(new Set(list));
 
 export function spark(weeks: number[], cls = 'miniSpark'): string {
   const max = Math.max(1, ...weeks);
-  return `<span class="${cls}" aria-hidden="true">${weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / max) * 100))}%"></i>`).join('')}</span>`;
+  return `<span class="${cls}" aria-hidden="true">${weeks.map((v) => `<i style="height:${Math.max(0, Math.round((v / max) * 100))}%"></i>`).join('')}</span>`;
 }
+
+export const sparkHtml = spark;
 
 export function langBar(langs: V5LangShare[], cls = 'langBar'): string {
-  return `<span class="${cls}" aria-hidden="true">${langs.map((l) => `<i style="width:${l.pct}%"></i>`).join('')}</span>`;
+  return `<span class="${cls}" aria-hidden="true">${langs.map((l) => `<i style="width:${Math.max(0, Math.min(100, Number(l.pct) || 0))}%"></i>`).join('')}</span>`;
 }
 
-export function trendSvg(weeks: number[]): string {
-  const width = 520, height = 160, pad = 8;
-  const max = Math.max(1, ...weeks);
-  const step = (width - pad * 2) / Math.max(1, weeks.length - 1);
-  const points = weeks.map((v, i) => [pad + i * step, height - pad - (v / max) * (height - pad * 2)]);
-  const line = points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const area = `${line} L ${(pad + (weeks.length - 1) * step).toFixed(1)} ${height - pad} L ${pad} ${height - pad} Z`;
-  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="52-week commit trend"><path d="${area}" fill="var(--accent)" opacity=".2"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+export const langBarHtml = langBar;
+
+export function langLegendHtml(langs: V5LangShare[]): string {
+  return `<div class="langLegend">${langs.map((l) => `<span><i class="langDot"></i>${esc(l.name)} <b>${Number(l.pct) || 0}%</b></span>`).join('')}</div>`;
+}
+
+export function resolveArt(p: Pick<V5Project, 'art' | 'gallery'>): { src: string; isExternal: boolean; caption: string } {
+  const first = p.gallery?.[0];
+  if (first?.src) return { src: first.src, isExternal: !!first.isExternal, caption: first.caption || '' };
+  if (p.art?.src) return { src: p.art.src, isExternal: !!p.art.isExternal, caption: p.art.caption || '' };
+  return { src: '', isExternal: false, caption: '' };
+}
+
+export function projectUpdateOf(p: Pick<V5Project, 'projectUpdate' | 'updateSummary'>): V5ProjectUpdate {
+  if (p.projectUpdate) return p.projectUpdate;
+  return { kind: 'snapshot', label: '快照', text: '仓库活跃快照', date: '', full: p.updateSummary || '' };
+}
+
+export function relatedNewsFor(data: Pick<V5Data, 'news'>, slug: string): Array<V5News & { index: number }> {
+  const seen = new Set<string>();
+  const out: Array<V5News & { index: number }> = [];
+  data.news.forEach((n, index) => {
+    if (n.relatedSlug !== slug) return;
+    const key = `${n.source}|${n.date}|${n.title}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ ...n, index });
+  });
+  return out;
+}
+
+export function newsProjectHref(slug: string, lang: string): string {
+  return `${lang === 'en' ? '/en/news' : '/news'}?tab=updates&project=${encodeURIComponent(slug)}#feedTitle`;
+}
+
+export function typeLabelOf(data: Pick<V5Data, 'overview'>, key: string): string {
+  return data.overview.trends[key]?.label || key;
+}
+
+export function ecoBarsSvg(weekly: number[], lang = 'zh'): string {
+  const w = 400, h = 84, n = Math.max(1, weekly.length), max = Math.max(1, ...weekly), gap = 2, bw = (w - gap * (n - 1)) / n;
+  const bars = weekly.map((v, i) => {
+    const bh = Math.max(2, (Number(v || 0) / max) * (h - 8));
+    return `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="var(--accent)" opacity="${i >= n - 13 ? '.92' : '.42'}"/>`;
+  }).join('');
+  const label = lang === 'en' ? '52-week commit bars' : '全库 52 周提交柱图';
+  return `<svg class="ecoBars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${label}">${bars}</svg>`;
+}
+
+let chartSeq = 0;
+const chartPrefix = Math.random().toString(36).slice(2, 7);
+
+export function trendSvg(weeks: number[], lang = 'zh'): string {
+  if (!weeks.length) return '';
+  const w = 520, h = 160, pad = 8, max = Math.max(1, ...weeks);
+  const step = (w - pad * 2) / Math.max(1, weeks.length - 1);
+  const pts = weeks.map((v, i) => [pad + i * step, h - pad - (Number(v || 0) / max) * (h - pad * 2)]);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  const area = `${line} L ${(pad + (weeks.length - 1) * step).toFixed(1)} ${h - pad} L ${pad} ${h - pad} Z`;
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="${pad}" x2="${w - pad}" y1="${(h * f).toFixed(1)}" y2="${(h * f).toFixed(1)}" stroke="currentColor" stroke-opacity=".12" stroke-dasharray="3 5"/>`).join('');
+  const peakIdx = Math.max(0, weeks.indexOf(max));
+  const gid = `nx-trend-fill-${chartPrefix}-${++chartSeq}`;
+  const label = lang === 'en' ? `${weeks.length}-week commit trend` : `${weeks.length} 周提交趋势`;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${label}"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>${grid}<path d="${area}" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${pts[peakIdx][0].toFixed(1)}" cy="${pts[peakIdx][1].toFixed(1)}" r="3.2" fill="var(--accent)"/></svg>`;
 }

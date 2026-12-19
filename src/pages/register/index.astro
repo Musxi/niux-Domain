@@ -13,7 +13,9 @@ if (nameParam) {
     return Astro.redirect(`/register/${encodeURIComponent(fqdn)}`, 302);
   }
 }
-const suffixes = zones.map((z) => `.${z.fullAddress.replace(/^\./, '')}`);
+const suffixes = zones
+  .filter((z) => z.allowRegistration)
+  .map((z) => `.${z.fullAddress.trim().toLowerCase().replace(/^\.+/, '')}`);
 ---
 
 <BaseLayout
@@ -33,7 +35,7 @@ const suffixes = zones.map((z) => `.${z.fullAddress.replace(/^\./, '')}`);
     <form id="lookup" class="lookupForm" novalidate>
       <input aria-label="域名前缀" id="prefix" placeholder="studio" maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
       <select id="suffix" aria-label="选择域名后缀">
-        {(suffixes.length ? suffixes : ['.niux.com', '.dev.niux.com', '.vip.niux.com']).map((s) => <option value={s}>{s}</option>)}
+        {(suffixes.length ? suffixes : ['']).map((s) => <option value={s}>{s || '暂未开放注册'}</option>)}
       </select>
       <button type="submit">查域名</button>
     </form>

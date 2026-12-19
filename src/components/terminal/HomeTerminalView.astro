@@ -1,148 +1,265 @@
 ---
-/**
- * v5 首页：三阶递进 + 类型趋势与活跃榜 + 方案 C 环境矩阵项目库 + 域名/GEO 双 Tab。
- * 所有项目内容来自 ossStore（D1 优先、种子降级），SSR 渲染并注入同一份客户端数据。
- */
+import { homePicks } from '../../scripts/terminalDiscovery';
 import type { OssHomeData } from '../../lib/server/ossStore';
-import { serializeTerminalClientData } from '../../lib/terminalClientData';
-import { buildOssOverview, projectUpdateSummary } from '../../lib/ossOverview';
-import OssCharts from './OssCharts.astro';
+import type { DomainListing } from '../../types';
+import { buildTerminalClientData, serializeTerminalClientData } from '../../lib/terminalClientData';
+import type { V5Data } from '../../scripts/terminalV5Data';
 
-interface Props { data: OssHomeData; lang?: 'zh' | 'en' }
-const { data, lang = 'zh' } = Astro.props;
+interface Props { title: string; subtitle: string; picks?: string[]; data: OssHomeData; lang?: 'zh' | 'en'; zones?: DomainListing[] }
+const { title, subtitle, picks, data, lang = 'zh', zones = [] } = Astro.props;
 const isEn = lang === 'en';
-const overview = buildOssOverview(data.projects, lang);
+const client = buildTerminalClientData(data, lang) as unknown as V5Data;
+
 const clientData = serializeTerminalClientData(data, lang);
 
-const envOrder = ['Cloudflare', 'VPS', '本地部署', 'Vercel', '算力'];
-const envs = Array.from(new Set(data.projects.flatMap((p) => p.env)));
-const orderedEnvs = [...envOrder.filter((e) => envs.includes(e)), ...envs.filter((e) => !envOrder.includes(e))];
-const groups = orderedEnvs.map((env) => ({
-  env,
-  projects: data.projects.filter((p) => p.env[0] === env),
-})).filter((group) => group.projects.length > 0);
-const allWeeks = overview.eco.weekly;
-const fmt = (n: number) => Number(n || 0).toLocaleString('en-US');
+const geoHref = isEn ? '/en/geo-studio' : '/geo-studio';
+const dashboardDomainsHref = isEn ? '/dashboard/domains' : '/dashboard/domains';
+const registerSuffixes = zones
+  .filter((zone) => zone.allowRegistration)
+  .map((zone) => `.${zone.fullAddress.trim().toLowerCase().replace(/^\.+/, '')}`);
+
+const copy = isEn ? {
+  eyebrow: 'PICK A PROJECT · CLAIM A DOMAIN · AUDIT GEO VISIBILITY',
+  heroTitle: 'From picking a project to going live,<br />own your open-source stack end to end.',
+  heroSub: 'NiuX helps you find open-source projects worth deploying, explains what they solve, who they fit and what to prepare; then gives each project a memorable developer domain and helps AI engines read and cite it through GEO audits.',
+  stepsLabel: 'Three-step path',
+  steps: [
+    { target: 'projects', no: '01 · Choose a project', h: 'Find open-source projects worth deploying yourself', p: 'Filter by deployment environment, see 52-week activity, language mix and editorial notes.', go: 'Browse library →' },
+    { target: 'domain', no: '02 · Claim a developer domain', h: 'Give a live project a memorable address', p: 'Check prefix and suffix, verify your account and site ownership, then enable public redirects.', go: 'Check domain →' },
+    { target: 'geo', no: '03 · Audit GEO visibility', h: 'Make AI engines read, cite and recommend your project', p: 'Check crawl and structure first, improve factual sources, then re-test citations with the same questions.', go: 'Start audit →' },
+  ],
+  overviewLabel: 'Open-source ecosystem overview',
+  trendEyebrow: 'REAL SNAPSHOTS · TYPES DERIVED FROM TAGS',
+  trendTitle: '52-week activity by type',
+  last52: 'Last 52 weeks',
+  rankingEyebrow: 'RANKED BY 52-WEEK COMMITS',
+  rankingTitle: 'Most active projects',
+  projectsTitle: 'Deployable project library',
+  totalPrefix: 'total',
+  totalUnit: '',
+  sorter: 'Environment',
+  allEnvs: 'All environments',
+  openLibrary: 'Open project library',
+  layouts: [
+    { key: 'a', label: 'A Terminal index', desc: 'Layout A · Terminal index: scan projects row by row like a package manager, with core data and editorial notes only — no large images, ideal for quick comparison.' },
+    { key: 'b', label: 'B Spotlight catalog', desc: 'Layout B · Spotlight + compact catalog: one highly active project as a horizontal feature (copy left, image right), with the rest as a compact text catalog.' },
+    { key: 'c', label: 'C Environment matrix', desc: 'Layout C · Deployment environment matrix: group projects into Bento panels by Cloudflare, VPS, local deployment and more — pick by your own environment first.' },
+  ],
+  emptyHint: 'No projects in this environment yet.',
+  matrixNote: 'Grouped by each project’s first deployment environment; switch the Environment filter above to focus on one.',
+  servicesEyebrow: 'AFTER GOING LIVE',
+  servicesTitle: 'Developer domains & GEO',
+  servicesSub: 'Start from one site address: give the project a memorable entry point, then help AI engines read and cite it.',
+  svcTabsLabel: 'Developer services',
+  tabDomain: 'Developer domain',
+  tabGeo: 'GEO audit & optimization',
+  svcHint: 'Both start with the same domain',
+  domainTitle: 'Give a live project a memorable address',
+  domainDesc: 'Name checks do not reserve anything, and unverified names never redirect. Before submitting, verify your NiuX account and site ownership; a pending review uses one free slot, and 302 redirects only activate after approval.',
+  domainFlow: [
+    ['Check name', 'Choose a suffix and see if it is available'],
+    ['Verify ownership', 'Confirm your account and site control'],
+    ['Manual review', 'Enable the public redirect after approval'],
+  ],
+  myDomains: 'My domains & DNS →',
+  requirements: 'Requirements',
+  lookupTitle: 'Check a developer domain',
+  lookupPlaceholder: 'studio',
+  lookupBtn: 'Check',
+  conditions: 'Checks do not reserve a name; unverified names never redirect.',
+  geoTitle: 'Make AI engines read, cite and recommend your project',
+  geoDesc: 'Submit your project’s existing domain or public URL. First check whether AI can crawl and understand your intro and docs; then improve page structure, factual sources and FAQs; finally re-test with the same questions to see which URL AI answers cite.',
+  geoFlow: [
+    ['Audit', 'Can pages be crawled, structured clearly, and sourced?'],
+    ['Optimize', 'Add titles, summaries, FAQs and citable facts'],
+    ['Re-test', 'Same model and questions, compare citations'],
+  ],
+  geoSources: 'Crawl & sitemap',
+  geoTitles: 'Title & structured data',
+  geoFacts: 'Citable sources',
+  geoAnswers: 'AI answer source check',
+  geoLink: 'Open GEO studio →',
+  geoFormTitle: 'Audit your project URL',
+  geoBtn: 'Start audit',
+  geoSteps: [
+    ['01 Check', 'Can AI reach your project intro?', 'Review crawl rules, sitemap and public docs.'],
+    ['02 Optimize', 'Does the page explain what it is and who it fits?', 'Rewrite title and summary, add setup requirements and FAQs.'],
+    ['03 Re-test', 'Which URL do AI answers cite?', 'Re-run the same questions and model; separate mentions from citations.'],
+  ],
+  geoNote: 'Audits and optimization run in the GEO studio; your URL is prefilled after submitting.',
+  axis: ['52 weeks ago', '26 weeks ago', 'This week'],
+  projects: (n: number) => `${n} projects`,
+  commits: (n: string) => `${n} commits`,
+  rankFootLeft: 'Ranked by 52-week commits · Top 5',
+  snapshot: 'Snapshot',
+  domain: 'Domain',
+  geo: 'GEO audit',
+  save: 'Save',
+  details: 'Details',
+  viewDetails: 'View details',
+  openProject: 'Open project',
+  filterByEnv: 'Filter by environment',
+  layoutLabel: 'Home library layout',
+  sortedBy: 'Sort by',
+  noRepoUrl: 'No public URL yet',
+} : {
+  eyebrow: '选开源项目 · 配开发者域名 · 做 GEO 搜索曝光',
+  heroTitle: '从选项目到部署上线，<br />一站式拥有自己的开源服务。',
+  heroSub: 'NiuX 帮你找到值得部署的开源项目，讲清它解决什么问题、适合谁、部署前要准备什么；再为它配上易记的开发者域名，并通过 GEO 检测与优化让 AI 读懂、引用你的项目。',
+  stepsLabel: '三阶递进路径',
+  steps: [
+    { target: 'projects', no: '01 · 选开源项目', h: '找到值得自己部署的开源项目', p: '按部署环境筛选，看 52 周活跃度、技术栈占比与编辑短评。', go: '看项目库 →' },
+    { target: 'domain', no: '02 · 配开发者域名', h: '给已上线的项目一个易记地址', p: '查询前缀与后缀，验证账号与网站管理权后启用公开跳转。', go: '查域名 →' },
+    { target: 'geo', no: '03 · 做 GEO 搜索曝光', h: '让 AI 读懂、引用并推荐你的项目', p: '先检测抓取与结构，再优化事实来源，用同一组问题复测引用。', go: '开始检测 →' },
+  ],
+  overviewLabel: '开源生态概览',
+  trendEyebrow: '真实快照聚合 · 按标签派生类型',
+  trendTitle: '开源类型活跃趋势',
+  last52: '近 52 周',
+  rankingEyebrow: '按 52 周提交排序',
+  rankingTitle: '热门开源活跃榜',
+  projectsTitle: '可部署项目库',
+  totalPrefix: '共',
+  totalUnit: '个',
+  sorter: '部署环境',
+  allEnvs: '全部环境',
+  openLibrary: '进入完整项目库',
+  layouts: [
+    { key: 'a', label: 'A 终端索引', desc: '方案 A · 终端索引列表：像包管理器一样逐行扫描，只展示核心数据与文字观点，无大图，适合快速比较。' },
+    { key: 'b', label: 'B 主推目录', desc: '方案 B · 主推 + 紧凑目录：1 个高活跃项目横版主推（左文右图），其余项目以紧凑文字目录排列。' },
+    { key: 'c', label: 'C 环境矩阵', desc: '方案 C · 部署环境矩阵：按 Cloudflare / VPS / 本地部署等环境分组成 Bento 面板，先按自己的环境选项目。' },
+  ],
+  emptyHint: '当前环境暂时没有项目。',
+  matrixNote: '按项目的首选部署环境归类；切换上方「部署环境」可只看某一个环境。',
+  servicesEyebrow: '上线之后',
+  servicesTitle: '开发者域名与 GEO',
+  servicesSub: '从同一个网站地址出发：给项目一个易记入口，再让 AI 读懂并引用你的项目。',
+  svcTabsLabel: '开发者服务',
+  tabDomain: '开发者域名',
+  tabGeo: 'GEO 检测与优化',
+  svcHint: '都从同一个域名开始',
+  domainTitle: '给已上线的项目一个易记地址',
+  domainDesc: '查询名称不预留，未验证不跳转。提交申请前需要验证 NiuX 账号与网站管理权，审核期间占用 1 个免费名额；审核通过后才启用 302 跳转。',
+  domainFlow: [
+    ['查询名称', '选择后缀，确认是否可申请'],
+    ['验证归属', '核对账号与网站管理权'],
+    ['人工审核', '通过后启用公开跳转'],
+  ],
+  myDomains: '我的域名与 DNS →',
+  requirements: '申请条件',
+  lookupTitle: '查一个开发者域名',
+  lookupPlaceholder: 'studio',
+  lookupBtn: '查域名',
+  conditions: '查询不预留名称，未验证不跳转。',
+  geoTitle: '让 AI 读懂、引用并推荐你的项目',
+  geoDesc: '提交项目现有的域名或公开网址即可。先检查项目介绍和文档是否方便 AI 抓取与理解，再按结果优化页面结构、事实来源与常见问答，最后用同一组问题复测 AI 答案里引用了哪个网址。',
+  geoFlow: [
+    ['检测', '页面能否抓取、结构是否清晰、来源是否可核对'],
+    ['优化', '补齐标题、摘要、FAQ 与可引用的事实来源'],
+    ['复测', '同模型同问题，对比 AI 引用变化'],
+  ],
+  geoSources: '抓取与站点地图',
+  geoTitles: '标题与结构化信息',
+  geoFacts: '可引用的事实来源',
+  geoAnswers: 'AI 回答来源核对',
+  geoLink: '查看检测与优化步骤 →',
+  geoFormTitle: '先检测你的项目网址',
+  geoBtn: '开始检测',
+  geoSteps: [
+    ['01 检查', 'AI 能抓到你的项目介绍吗？', '核对抓取规则、站点地图与公开文档。'],
+    ['02 优化', '页面是否说清“是什么、适合谁”？', '改写标题与摘要，补充安装要求与常见问题。'],
+    ['03 复测', 'AI 回答引用了哪个网址？', '用相同问题和模型再测，区分“提到项目名”与“引用你的文档”。'],
+  ],
+  geoNote: '检测与优化在 GEO 工作台完成，提交后自动带入该网址。',
+  axis: ['52 周前', '26 周前', '本周'],
+  projects: (n: number) => `${n} 个项目`,
+  commits: (n: string) => `${n} 次提交`,
+  rankFootLeft: '按 52 周提交数排序 · Top 5',
+  snapshot: '快照',
+  domain: '配域名',
+  geo: '测 GEO',
+  save: '收藏',
+  details: '详情',
+  viewDetails: '查看详情',
+  openProject: '查看',
+  filterByEnv: '按部署环境筛选',
+  layoutLabel: '首页项目库布局方案',
+  sortedBy: '部署环境',
+  noRepoUrl: '暂无公开网址',
+};
+
+
 ---
 
-<div class="nx-home nx-home-v5" data-nx-home data-nx-lang={lang}>
-  <header class="heroV5">
-    <p class="eyebrow">{isEn ? 'FROM PROJECT TO PUBLISHING' : '从选项目到发布上线'}</p>
-    <h1>{isEn ? 'Pick an open-source project. Own where it runs.' : '选一个开源项目，部署到自己的设备上。'}</h1>
-    <p class="heroSub">{isEn
-      ? 'Compare deployable projects, register a developer domain, then check how AI engines discover your site — one path, no guesswork.'
-      : '按部署环境比较热门项目，看懂 52 周活跃与技术栈；再配开发者域名、测 GEO 搜索曝光，把项目真正跑起来。'}</p>
-  </header>
+<div class="nx-home" data-nx-home data-v5-home-page data-nx-lang={lang}>
+  <section id="today" data-today-kind="headlines" hidden></section>
 
-  <section class="stepsV5" id="steps" aria-label={isEn ? 'Three steps' : '三阶递进'}>
-    <a class="stepV5" href="#projects"><b>01 / {isEn ? 'CHOOSE' : '选项目'}</b><h3>{isEn ? 'Compare deployable projects' : '比较可部署项目'}</h3><p>{isEn ? 'Grouped by deployment environment with real repository activity.' : '按部署环境分组，看真实仓库活跃与编辑短评。'}</p><span class="stepGo">{isEn ? 'Browse library' : '看项目库'} →</span></a>
-    <a class="stepV5" href="#domains"><b>02 / {isEn ? 'REGISTER' : '配域名'}</b><h3>{isEn ? 'Claim a developer domain' : '拥有开发者域名'}</h3><p>{isEn ? 'Search a prefix and connect it to your deployed project.' : '查询可用的前缀，把域名指向你自己的服务。'}</p><span class="stepGo">{isEn ? 'Check domain' : '查域名'} →</span></a>
-    <a class="stepV5" href="#domains"><b>03 / {isEn ? 'DISCOVER' : '做曝光'}</b><h3>{isEn ? 'Audit GEO visibility' : '检测 GEO 搜索曝光'}</h3><p>{isEn ? 'See how AI engines may discover and cite your site.' : '用真实网址检查 AI 引擎可见性与引用线索。'}</p><span class="stepGo">{isEn ? 'Start audit' : '开始检测'} →</span></a>
-  </section>
-
-  <section class="overviewV5" aria-label={isEn ? 'Ecosystem overview' : '开源生态概览'}>
-    <div class="panelV5">
-      <div class="panelHeadV5"><h2>{isEn ? '52-week activity by type' : '开源类型活跃趋势'}</h2><span>{fmt(overview.eco.totalCommits)} {isEn ? 'commits' : '次提交'}</span></div>
-      <div class="typeTabsV5" id="v5Types" role="group" aria-label={isEn ? 'Filter by type' : '按类型筛选'}>
-        {['all', 'cloud', 'selfhost', 'ai', 'dev'].map((key) => (
-          <button type="button" data-v5-type={key} aria-pressed={key === 'all' ? 'true' : 'false'}>
-            {overview.trends[key]?.label || key}<span class="topicCount"> {overview.trends[key]?.count || 0}</span>
-          </button>
-        ))}
-      </div>
-      <div class="trendChartV5" id="v5Trend"><OssCharts weeks={allWeeks} label="52-week commit trend" /></div>
-      <p class="trendMetaV5" id="v5TrendMeta"><span><b>{overview.trends.all.label}</b> · {overview.trends.all.count} {isEn ? 'projects' : '个项目'}</span><span>{isEn ? '52-week commits' : '近 52 周提交'} <b>{fmt(overview.trends.all.commits)}</b></span><span>{isEn ? 'Snapshot' : '快照'} {data.snapshotDate}</span></p>
-    </div>
-    <div class="panelV5">
-      <div class="panelHeadV5"><h2>{isEn ? 'Most active projects' : '热门开源活跃榜'}</h2><span>Top 5</span></div>
-      <div class="rankListV5" id="v5Rank">
-        {overview.ranking.map((item, index) => (
-          <button type="button" class="rankRowV5" data-nx-detail={item.slug}>
-            <span class="rankNoV5">{String(index + 1).padStart(2, '0')}</span>
-            <span class="rankInfoV5"><b>{item.name}</b><small>{item.language} · ★ {fmt(item.stars)}</small></span>
-            <span class="rankMetricV5">{fmt(item.commits)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  </section>
-
-  <section id="projects" class="projectsV5" aria-labelledby="projectsTitle">
+  <section id="projects"><div id="picks" set:html={homePicks(client, picks ?? data.automaticPicks, title, subtitle)}></div></section>
+  <section id="domains" class="serviceWrap" aria-labelledby="serviceTitle">
     <div class="sectionHead">
       <div>
-        <h2 id="projectsTitle">{isEn ? 'Deployable project library' : '可部署项目库'} <span class="sectionCount">{data.projects.length} {isEn ? 'projects' : '个项目'}</span></h2>
-        <p class="nx-muted">{isEn ? 'Grouped by first deployment environment. Click an environment to filter the full library.' : '按首选部署环境分组；点击环境标题进入完整项目库筛选。'}</p>
-      </div>
-      <div class="projectTools">
-        <label class="sorter"><span>{isEn ? 'Environment' : '部署环境'}</span><select id="v5Filters" aria-label={isEn ? 'Filter by environment' : '按部署环境筛选'}><option value="all">{isEn ? 'All' : '全部环境'}</option>{envs.map((env) => <option value={env}>{env}</option>)}</select></label>
-        <a class="panelIconLink" href={isEn ? '/en/projects' : '/projects'} aria-label={isEn ? 'Open project library' : '进入完整项目库'} title={isEn ? 'Project library' : '完整项目库'}><svg aria-hidden="true"><use href="#nx-next"></use></svg></a>
+        <p class="eyebrow">{copy.servicesEyebrow}</p>
+        <h2 id="serviceTitle">{copy.servicesTitle}</h2>
+        <p>{copy.servicesSub}</p>
       </div>
     </div>
-    <div class="v5Grid" id="v5Shelf">
-      {groups.map((group) => {
-        const span = group.projects.length >= 3 ? '' : ' span-4';
-        return (
-          <section class={`v5Panel${span}`} data-env={group.env} aria-label={`${group.env} ${isEn ? 'environment' : '部署环境'}`}>
-            <header class="v5PanelHead">
-              <a href={`${isEn ? '/en/projects' : '/projects'}?env=${encodeURIComponent(group.env)}`} aria-label={`${isEn ? 'Open project library filtered by' : '在项目库查看'} ${group.env}`} title={group.env}>
-                <span class="v5Env">{group.env}</span><small>{group.projects.length} {isEn ? 'projects' : '个项目'}</small>
-              </a>
-              <b>{fmt(group.projects.reduce((sum, p) => sum + p.snapshot.commits, 0))} {isEn ? 'commits' : '次提交'}</b>
-            </header>
-            <div>
-              {group.projects.map((p) => (
-                <article class="v5Item" data-slug={p.slug} data-nx-detail={p.slug} tabindex="0" aria-label={`${isEn ? 'Open project' : '查看项目'} ${p.name}`}>
-                  <span class="v5Dot" aria-hidden="true"></span>
-                  <div class="v5Info">
-                    <h3><button type="button" data-nx-detail={p.slug}>{p.name}</button></h3>
-                    <span class="v5Meta"><span>{p.snapshot.language}</span><span aria-hidden="true"><span class="miniSpark">{p.snapshot.weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / Math.max(1, ...p.snapshot.weeks)) * 100))}%"></i>`).join('')}</span></span><span>★ {p.starsText}</span><span title={projectUpdateSummary(p, data.news)}>{projectUpdateSummary(p, data.news)}</span></span>
-                  </div>
-                  <span class="v5Actions">
-                    <button type="button" class="nx-act" data-nx-to-domain={p.slug}>{isEn ? 'Domain' : '配域名'}</button>
-                    <button type="button" class="nx-act" data-nx-to-geo={p.slug}>GEO</button>
-                  </span>
-                </article>
-              ))}
+    <div class="servicePanel">
+      <div class="svcTabs" role="tablist" aria-label={copy.svcTabsLabel}>
+        <button type="button" role="tab" id="tab-domain" aria-controls="svc-domain" aria-selected="true" data-nx-svc="domain">{copy.tabDomain}</button>
+        <button type="button" role="tab" id="tab-geo" aria-controls="svc-geo" aria-selected="false" data-nx-svc="geo" tabindex="-1">{copy.tabGeo}</button>
+        <span class="svcHint">{copy.svcHint}</span>
+      </div>
+      <div class="svcBody" id="svc-domain" role="tabpanel" aria-labelledby="tab-domain">
+        <div class="svcCopy">
+          <h3>{copy.domainTitle}</h3>
+          <p>{copy.domainDesc}</p>
+          <ol class="svcFlow">
+            {copy.domainFlow.map(([title, text]) => <li><b>{title}</b><span>{text}</span></li>)}
+          </ol>
+          <div class="svcLinks"><a href={dashboardDomainsHref}>{copy.myDomains}</a><a href="/help/github-pages">{copy.requirements}</a></div>
+        </div>
+        <div class="svcAction">
+          <h4>{copy.lookupTitle}</h4>
+          <form id="lookup" class="lookupForm" novalidate>
+            <input aria-label={isEn ? 'Domain prefix' : '域名前缀'} id="prefix" name="prefix" placeholder={copy.lookupPlaceholder} maxlength="63" required autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <select id="suffix" name="suffix" aria-label={isEn ? 'Choose domain suffix' : '选择域名后缀'}>
+              {registerSuffixes.length
+                ? registerSuffixes.map((suffix) => <option value={suffix}>{suffix}</option>)
+                : <option value="">{isEn ? 'Registration closed' : '暂未开放注册'}</option>}
+            </select>
+            <button type="submit">{copy.lookupBtn}</button>
+          </form>
+          <p class="lookupResult" data-lookup-result role="status" hidden></p>
+          <p class="conditions">{copy.conditions}</p>
+        </div>
+      </div>
+      <div class="svcBody" id="svc-geo" role="tabpanel" aria-labelledby="tab-geo" hidden>
+        <div class="svcCopy">
+          <h3>{copy.geoTitle}</h3>
+          <p>{copy.geoDesc}</p>
+          <ol class="svcFlow">
+            {copy.geoFlow.map(([title, text]) => <li><b>{title}</b><span>{text}</span></li>)}
+          </ol>
+          <div class="svcChecks"><span>{copy.geoSources}</span><span>{copy.geoTitles}</span><span>{copy.geoFacts}</span><span>{copy.geoAnswers}</span></div>
+          <div class="svcLinks"><a href={geoHref}>{copy.geoLink}</a></div>
+        </div>
+        <div class="svcAction geoIntro">
+          <form id="geoForm" class="geoForm" novalidate>
+            <h4>{copy.geoFormTitle}</h4>
+            <div class="geoField">
+              <input id="geoUrl" name="domain" type="text" inputmode="url" placeholder="https://your-project.example" aria-label={isEn ? 'Project URL' : '项目网址'} autocomplete="off" spellcheck="false" required />
+              <button type="submit">{copy.geoBtn}</button>
             </div>
-          </section>
-        );
-      })}
-    </div>
-    <p class="v5Note">{isEn ? 'Data comes from D1 snapshots or the seed baseline; no hardcoded project list.' : '数据来自 D1 快照或种子基线，项目列表不写死在页面里。'}</p>
-  </section>
-
-  <section id="domains" class="panelV5" aria-labelledby="domainsTitle">
-    <div class="panelHeadV5"><h2 id="domainsTitle">{isEn ? 'Developer workspace' : '开发者工作区'}</h2><span>{isEn ? 'Domain + GEO' : '域名与 GEO'}</span></div>
-    <div class="svcTabs" role="tablist" aria-label={isEn ? 'Workspace tabs' : '工作区 Tab'}>
-      <button type="button" role="tab" data-nx-svc="domain" aria-selected="true" tabindex="0">{isEn ? 'Developer domains' : '开发者域名'}</button>
-      <button type="button" role="tab" data-nx-svc="geo" aria-selected="false" tabindex="-1">{isEn ? 'GEO audit' : 'GEO 检测与优化'}</button>
-    </div>
-    <div class="svcBody" id="svc-domain">
-      <div class="svcGrid">
-        <form class="svcForm" id="lookup">
-          <input id="prefix" name="prefix" autocomplete="off" placeholder={isEn ? 'prefix' : '前缀'} aria-label={isEn ? 'Domain prefix' : '域名前缀'} />
-          <select id="suffix" name="suffix" aria-label={isEn ? 'Domain suffix' : '域名后缀'} value=".niux.com"><option value="niux.com">.niux.com</option></select>
-          <button class="svcPrimary" type="submit">{isEn ? 'Check availability' : '查询可用性'}</button>
-          <p class="fieldError" data-domain-error hidden></p>
-        </form>
-        <div>
-          <p class="svcHint">{isEn ? 'Pick a project above, then prefix your developer domain with its slug.' : '在上方项目里点「配域名」，这里会自动预填项目 slug。'}</p>
-          <div class="svcChecks"><span>Wildcard DNS</span><span>HTTPS</span><span>GitHub Pages</span><span>Cloudflare Pages</span></div>
-          <div class="svcLinks"><a href="/help/github-pages">{isEn ? 'GitHub Pages guide' : '绑定 GitHub Pages 指南'}</a><a href="/help/geo-fundamentals">GEO</a></div>
+          </form>
+          <p class="lookupResult" data-geo-result role="status" hidden></p>
+          <div class="geoSteps">
+            {copy.geoSteps.map(([small, title, text]) => <div><small>{small}</small><b>{title}</b><p>{text}</p></div>)}
+          </div>
+          <p class="note">{copy.geoNote}</p>
         </div>
       </div>
     </div>
-    <div class="svcBody" id="svc-geo" hidden>
-      <div class="svcGrid">
-        <form class="svcForm" id="geoForm">
-          <input id="geoUrl" name="domain" type="url" placeholder="https://your-project.example" aria-label={isEn ? 'Project URL' : '项目网址'} />
-          <button class="svcPrimary" type="submit">{isEn ? 'Start audit' : '开始检测'}</button>
-          <p class="fieldError" data-geo-error hidden></p>
-        </form>
-        <p class="svcHint">{isEn ? 'We check discoverability signals and hand the result to the GEO workbench.' : '检查 AI 引擎可见性线索，结果进入 GEO 工作台。'}</p>
-      </div>
-    </div>
   </section>
 
-  <script type="application/json" id="nx-home-data" set:html={clientData} />
+  <script type="application/json" id="nx-home-data" set:html={clientData}></script>
 </div>

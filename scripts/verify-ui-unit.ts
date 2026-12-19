@@ -63,7 +63,12 @@ import {
   validateThemeSpecForWrite,
 } from '../src/lib/theme-spec.ts';
 import { rewriteUpstreamSetCookie } from '../src/lib/server/bandProxy.ts';
-import { buildOssOverview, deriveOssTypes, projectUpdateSummary, typeLabel } from '../src/lib/ossOverview.ts';
+import { buildOssOverview, deriveOssTypes, projectUpdate, projectUpdateSummary, typeLabel } from '../src/lib/ossOverview.ts';
+import { buildTerminalClientData, serializeTerminalClientData } from '../src/lib/terminalClientData.ts';
+import {
+  defaultNewsFilterState, filterNewsItems, newsFilterActive, newsFilterOptions, sanitizeNewsFilterState,
+} from '../src/lib/ossNewsFilter.ts';
+import { getOssHomeData } from '../src/lib/server/ossStore.ts';
 import { resolveProjectArt, resolveProjectGallery } from '../src/lib/ossArt.ts';
 import { buildOssInsights, buildOssToday, formatRate, newsIsoDate, shanghaiDate, type OssStarWeek } from '../src/lib/ossInsights.ts';
 
@@ -1745,6 +1750,183 @@ test('v5 update summary prefers latest dynamic news, then release, then snapshot
   assert.match(projectUpdateSummary(p, [{ relatedSlug: 'synthetic', headline: false, date: '12.14', title: 'Synthetic dynamic update' }]), /^更新 · Synthetic dynamic update · 12\.14$/);
   assert.match(projectUpdateSummary(p, [{ relatedSlug: 'synthetic', headline: true, date: '12.01', title: 'Synthetic headline' }]), /^版本 · v2 发布 · 2026-12-10$/);
   assert.equal(projectUpdateSummary({ ...p, snapshot: { ...p.snapshot, release: null } }, []), '快照 · 仓库活跃快照 · 2026-12-15');
+  assert.equal(projectUpdateSummary({ ...p, snapshot: { ...p.snapshot, release: null } }, [], 'en'), 'Snapshot · Repository activity snapshot · 2026-12-15');
+});
+
+test('v5 client contract exposes order, structured projectUpdate and honest seed labels', async () => {
+  const seed = await getOssHomeData({});
+  assert.equal(seed.projectsSource, 'seed');
+  assert.equal(seed.newsSource, 'seed');
+  assert.equal(seed.degraded, undefined);
+  assert.ok(seed.projects.length > 0);
+  const client = buildTerminalClientData(seed, 'zh') as {
+    projects: Array<{ order: number; updateSummary: string; projectUpdate: { kind: string; label: string; text: string; date: string; full: string }; gallery: unknown[]; art: { src: string; isExternal: boolean } }>;
+    projectsSource: string; newsSource: string; insights: { coverage: { source: string }; categories: Array<{ status: string }> };
+  };
+  assert.equal(client.projectsSource, 'seed');
+  assert.equal(client.newsSource, 'seed');
+  assert.equal(typeof client.projects[0].order, 'number');
+  assert.equal(client.projects[0].order, seed.projects[0].order);
+  assert.equal(typeof client.projects[0].projectUpdate, 'object');
+  assert.equal(client.projects[0].projectUpdate.full, client.projects[0].updateSummary);
+  assert.ok(['update', 'version', 'snapshot'].includes(client.projects[0].projectUpdate.kind));
+  assert.ok(Array.isArray(client.projects[0].gallery));
+  assert.equal(client.insights.coverage.source, 'none');
+  assert.ok(client.insights.categories.every((c) => ['ok', 'no_data', 'insufficient_history', 'insufficient_sample', 'small_base'].includes(c.status)));
+  const enSeed = await getOssHomeData({}, 'en');
+  const enClient = buildTerminalClientData(enSeed, 'en') as typeof client;
+  assert.equal(enClient.projects[0].updateSummary, enClient.projects[0].projectUpdate.full);
+  assert.match(enClient.projects[0].updateSummary, /^(Update|Release|Snapshot) · /);
+
+  const degraded = await getOssHomeData({ DB: { prepare() { throw new Error('db down'); } } } as unknown as CloudflareEnv);
+  assert.equal(degraded.projectsSource, 'seed');
+  assert.equal(degraded.newsSource, 'seed');
+  assert.match(degraded.degraded || '', /D1/);
+});
+
+test('v5 projectUpdate returns structured data matching its summary string', () => {
+  const p = {
+    slug: 'synthetic', name: 'Synthetic', tags: [], env: [],
+    snapshot: { stars: 1, forks: 0, issues: 0, license: '', language: 'Go', langs: [], weeks: Array.from({ length: 52 }, () => 0), commits: 0, activeWeeks: 0, peak: 0, release: { tag: 'v2', date: '2026-12-10' }, updated: '2026-12-15' },
+  };
+  const dynamic = projectUpdate(p, [{ relatedSlug: 'synthetic', headline: false, date: '12.14', title: 'Synthetic dynamic update' }]);
+  assert.deepEqual(dynamic, { kind: 'update', label: '更新', text: 'Synthetic dynamic update', date: '12.14', full: '更新 · Synthetic dynamic update · 12.14' });
+  const release = projectUpdate(p, [{ relatedSlug: 'synthetic', headline: true, date: '12.01', title: 'Synthetic headline' }], 'en');
+  assert.deepEqual(release, { kind: 'version', label: 'Release', text: 'v2 published', date: '2026-12-10', full: 'Release · v2 published · 2026-12-10' });
+  const snapshot = projectUpdate({ ...p, snapshot: { ...p.snapshot, release: null } }, [], 'zh');
+  assert.deepEqual(snapshot, { kind: 'snapshot', label: '快照', text: '仓库活跃快照', date: '2026-12-15', full: '快照 · 仓库活跃快照 · 2026-12-15' });
+});
+
+test('v5 client interactions keep layout, filter, URL sync and related-news dedupe wiring', () => {
+  const read = (file: string) => fs.readFileSync(path.join(process.cwd(), 'src/scripts', file), 'utf-8');
+  const home = read('terminalHome.ts');
+  assert.ok(home.includes('data-step-target') && home.includes('data-nx-svc') && home.includes("aria-invalid"));
+  assert.ok(home.includes('data-pic'));
+  const news = read('terminalNews.ts');
+  assert.ok(news.includes("set('tab'") && news.includes("set('project'") && news.includes('data-news-tab'));
+  const library = read('terminalLibrary.ts');
+  assert.ok(library.includes('history.replaceState') && library.includes("set('layout'") && library.includes('libraryShelf'));
+  const data = read('terminalV5Data.ts');
+  assert.ok(data.includes('const seen = new Set<string>()') && data.includes('relatedNewsFor'));
+  const detail = fs.readFileSync(path.join(process.cwd(), 'src/components/terminal/ProjectDetailView.astro'), 'utf-8');
+  assert.ok(detail.includes('projectBody(client, entry)'));
+});
+
+test('shared news filter keeps single-select URL state and project dimensions aligned', () => {
+  const projects = [
+    { slug: 'alpha', env: ['VPS', 'Cloudflare'], types: ['selfhost', 'cloud'], language: 'Go' },
+    { slug: 'beta', env: ['算力'], types: ['ai'], language: 'Python' },
+  ];
+  const items = [
+    { headline: true, tags: ['更新', '发布'], source: '中文源', relatedSlug: 'alpha', date: '12.16' },
+    { headline: false, tags: ['更新'], source: '中文源', relatedSlug: 'alpha', date: '12.17' },
+    { headline: true, tags: ['发布'], source: '中文源', relatedSlug: 'beta', date: '12.15' },
+    { headline: true, tags: ['生态'], source: '中文源', relatedSlug: '', date: '12.18' },
+  ];
+  const options = newsFilterOptions(items, projects);
+  assert.deepEqual(options.tags, ['发布', '更新', '生态']);
+  assert.deepEqual(options.envs, ['VPS', 'Cloudflare', '算力']);
+  assert.deepEqual(options.types, ['cloud', 'selfhost', 'ai', 'dev']);
+  assert.deepEqual(options.langs, ['Go', 'Python']);
+  assert.deepEqual(options.sources, ['中文源']);
+
+  const base = defaultNewsFilterState();
+  assert.equal(newsFilterActive(base), false);
+  const sanitized = sanitizeNewsFilterState({
+    ...base, tab: 'updates', tag: '不存在', env: '云', type: 'cloud', lang: 'Go', source: '未知', project: 'missing',
+  }, options, projects.map((p) => p.slug));
+  assert.deepEqual(sanitized, { ...base, tab: 'updates', type: 'cloud', lang: 'Go' });
+  assert.equal(newsFilterActive(sanitized), true);
+
+  assert.deepEqual(filterNewsItems(items, projects, base).map((i) => i.date), ['12.18', '12.16', '12.15']);
+  const updates = filterNewsItems(items, projects, { ...base, tab: 'updates' });
+  assert.deepEqual(updates.map((i) => i.date), ['12.18', '12.17', '12.16', '12.15']);
+  const tagged = filterNewsItems(items, projects, { ...base, tag: '更新' });
+  assert.deepEqual(tagged.map((i) => i.date), ['12.16']);
+  const envFiltered = filterNewsItems(items, projects, { ...base, env: '算力' });
+  assert.deepEqual(envFiltered.map((i) => i.date), ['12.15']);
+  const langFiltered = filterNewsItems(items, projects, { ...base, lang: 'Go', type: 'selfhost' });
+  assert.deepEqual(langFiltered.map((i) => i.date), ['12.16']);
+  const projectFiltered = filterNewsItems(items, projects, { ...base, project: 'beta' });
+  assert.deepEqual(projectFiltered.map((i) => i.date), ['12.15']);
+});
+
+test('news client payload and detail drawer contracts stay lean, safe and locale-aware', async () => {
+  const seed = await getOssHomeData({}, 'en');
+  assert.ok(seed.news.length > 0);
+  const client = buildTerminalClientData(seed, 'en') as {
+    lang: string; news: Array<{ id: string; locale: string; tags: string[]; body?: string; citations?: unknown[] }>;
+  };
+  assert.equal(client.lang, 'en');
+  assert.ok(client.news.every((item) => item.id && item.locale === 'en' && Array.isArray(item.tags)));
+  assert.ok(client.news.every((item) => item.body === undefined && item.citations === undefined));
+  const serialized = serializeTerminalClientData(seed, 'en');
+  assert.equal(serialized.includes('</script'), false);
+
+  const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf-8');
+  const detail = read('src/scripts/terminalDetail.ts');
+  assert.ok(detail.includes('/api/oss/news/${encodeURIComponent(news.id)}?lang=${lang}'));
+  assert.ok(detail.includes('new AbortController()') && detail.includes('signal: current.signal'));
+  assert.ok(detail.includes('data-nd-retry') && detail.includes('wide: true'));
+  assert.ok(detail.includes('onClose:') && detail.includes('controller?.abort()'));
+  const shellSource = read('src/scripts/terminalShell.ts');
+  assert.ok(shellSource.includes('teardownActiveDrawer') && shellSource.includes('activeDrawerCleanup = entry.onClose'));
+  assert.ok(detail.includes('bodyText !== brief'));
+  assert.ok(read('src/scripts/terminalNews.ts').includes('captureFilterFocus') && read('src/scripts/terminalNews.ts').includes('restoreFilterFocus'));
+  assert.ok(detail.includes('ndProject') && detail.includes('base.citations') && detail.includes('paragraphHtml'));
+  const route = read('src/pages/api/oss/news/[id].ts');
+  assert.ok(route.includes('ID_PATTERN') && route.includes("params.id") && route.includes("searchParams.get('lang') === 'en'"));
+  assert.ok(route.includes('getOssNewsDetail') && route.includes('Cache-Control'));
+  const newsView = read('src/components/terminal/NewsTerminalView.astro');
+  assert.ok(newsView.includes('data-filter-tag') && newsView.includes('data-filter-env') && newsView.includes('data-filter-type'));
+  assert.ok(newsView.includes('fLangChips') && newsView.includes('fSourceChips') && newsView.includes('params.get(\'tab\')'));
+  assert.ok(newsView.includes('data-filter-lang') && newsView.includes('data-filter-source'));
+  assert.ok(newsView.includes('filterToggle') && newsView.includes('activeFilters') && newsView.includes('aria-controls="feedFilters"'));
+  assert.equal(/<select/.test(newsView), false);
+  assert.equal(/feedTitleGroup|newsTabsHint/.test(newsView), false);
+  const newsClient = read('src/scripts/terminalNews.ts');
+  assert.ok(newsClient.includes("set('tag'") && newsClient.includes("set('source'") && newsClient.includes('newsFilterOptions'));
+  assert.ok(newsClient.includes('data-filter-lang') && newsClient.includes('data-filter-source') && newsClient.includes('data-clear-filter'));
+  const newsCss = read('src/styles/nx-news.css');
+  assert.ok(newsCss.includes('.feedFilters[hidden]') && newsCss.includes('.filterActiveChip') && newsCss.includes('.filterToggle'));
+  assert.equal(newsView.includes('filterSelect'), false);
+});
+
+test('project library layouts share project content, links, and real screenshot controls', async () => {
+  const { libraryShelf, repositoryTotals, homePicks, relatedPanel } = await import('../src/scripts/terminalDiscovery.ts');
+  const data = buildTerminalClientData(await getOssHomeData({}), 'zh') as unknown as import('../src/scripts/terminalV5Data.ts').V5Data;
+  const cards = libraryShelf(data, data.projects, 'blocks');
+  assert.equal(cards.replace('libBlocks','libRows'),libraryShelf(data,data.projects,'list'));
+  for (const p of data.projects) {
+    const html = libraryShelf(data,[p],'list');
+    assert.ok(html.includes('data-nx-save') && html.includes('libBlockDesc') && html.includes('libLicense'));
+    assert.equal(html.includes('data-nx-lightbox'),Boolean(p.gallery.length));
+    assert.equal(html.includes('tab=updates'),data.news.some(n=>n.relatedSlug===p.slug));
+  }
+  assert.equal(repositoryTotals([...data.projects,...data.projects]).count,new Set(data.projects.map(p=>p.repo)).size);
+  assert.ok(homePicks(data).includes('data-news-id'));
+  assert.equal(relatedPanel(data,[],''),'');
+  const { projectBody } = await import('../src/scripts/terminalDetail.ts');
+  const sample = data.projects.find(p => p.slug === 'kitesurf')!;
+  const page = projectBody(data, sample);
+  assert.ok(page.includes(sample.weeks.length + ' 周提交趋势'));
+  assert.ok(!page.includes('部署指南') && page.includes('data-nx-checklist'));
+  assert.ok(!projectBody(data, {...sample, weeks: []}).includes('/0 周'));
+  assert.ok(!homePicks(data, []).includes('mainpick'));
+  const single = homePicks(data, ['missing', sample.slug, sample.slug]);
+  assert.ok(single.includes('data-nx-detail="kitesurf"') && !single.includes('pickcard'));
+  const en = buildTerminalClientData(await getOssHomeData({}, 'en'), 'en') as unknown as typeof data;
+  for (const p of en.projects) {
+    assert.doesNotMatch([p.desc,p.headline,p.lead,p.view,p.needs,...p.tags].join(' '), /[一-龥]/);
+  }
+  assert.doesNotMatch(homePicks(en).replace(/<[^>]+>/g,''), /[一-龥]/);
+  const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf-8');
+  const css = read('src/styles/nx-v5-shell.css');
+  assert.ok(css.includes(':focus-visible') && css.includes('scale(1.045)') && css.includes('prefers-reduced-motion'));
+  const newsCss = read('src/styles/nx-news.css');
+  assert.ok(newsCss.includes('.feedThumb:hover') && newsCss.includes('(hover: none)'));
+  const projectCss = read('src/styles/nx-projects.css');
+  assert.ok(projectCss.includes('.libBlock:focus-within') && projectCss.includes('.libListDesc') && projectCss.includes('(hover: none)'));
 });
 
 test('oss growth insights enforce complete weeks, thresholds and single-category counting', () => {

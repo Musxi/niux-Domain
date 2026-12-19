@@ -332,6 +332,7 @@ export interface PlanRights {
 
 // Branding Configuration
 export interface BrandingConfig {
+  homePicks?: string[];
   siteName: string;
   logoUrl: string; // Can be empty
   slogan: string;

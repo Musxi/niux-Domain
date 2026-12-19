@@ -58,16 +58,28 @@ export interface OssProject {
   snapshot: OssSnapshot;
 }
 
+export type OssNewsLocale = 'zh' | 'en';
+
+export interface OssNewsCitation {
+  label: string;
+  url: string;
+}
+
 export interface OssNewsItem {
+  id: string;
+  locale: OssNewsLocale;
   topic: 'feature' | 'updates' | 'ai' | 'community';
   date: string;
   source: string;
   title: string;
   url: string;
   relatedSlug?: string;
+  tags: string[];
   brief: string;
+  body?: string;
   note: string;
   opinion: string;
+  citations?: OssNewsCitation[];
   editorial?: boolean;
   headline?: boolean;
   badge?: string;
@@ -253,66 +265,217 @@ export const OSS_PROJECT_SEED: OssProject[] = [
 
 export const OSS_NEWS_SEED: OssNewsItem[] = [
   {
+    id: 'zh-immich-library-guide',
+    locale: 'zh',
     topic: 'feature', date: '12.14', headline: true, badge: '编辑精选', source: 'NiuX 编辑部', title: '用 Immich 管理旧照片，要重新整理文件夹吗？',
     url: '/projects/immich', relatedSlug: 'immich', editorial: true,
+    tags: ['图库', '自建', '备份'],
     brief: '保留 NAS 里的原有目录，也能让家人按人脸、地点和日期找照片。我们从接入已有图库讲到手机备份和相册共享。',
+    body: '很多人想自建相册，但第一步就卡住了：多年来按年份、旅行和家庭相册整理好的文件夹，接入 Immich 之后是否需要全部推倒重来？答案是不需要。Immich 支持把已有的外部图库原样挂载进来，原有目录结构保持不变，索引与缩略图由它单独维护，你仍然可以在文件系统里按原来的方式找到每一张照片。\n\n接入之后，真正的变化来自检索方式。家庭成员不必记住照片存在哪个文件夹，只要按人脸、地点或日期就能找到想看的画面。手机端可以自动备份新拍的照片和视频，多个成员共享同一个相册时，也能各自浏览和补充内容。\n\n落地前需要明确两件事：一是外部图库里的文件仍需要你自己做好独立备份，相册服务不能替代备份策略；二是先在一小部分照片上试用，确认索引、识别与浏览体验符合预期，再逐步扩大范围。原文给出了外部图库的配置步骤和常见注意事项。',
     note: '从保留已有文件夹开始，一步步了解 Immich 怎样组织手机与 NAS 上的照片。',
-    opinion: '先试外部图库。你可以保留原有目录，家人也能直接按人找照片。',
+    opinion: '试用时，挑一组跨年份的家庭照片，让家人找出某次旅行的合照。能否自己找到，比导入了多少张更能说明相册是否好用。',
+    citations: [
+      { label: 'Immich 官方文档：外部图库', url: 'https://immich.app/docs/features/libraries/' },
+      { label: 'Immich 项目仓库', url: 'https://github.com/immich-app/immich' },
+    ],
   },
   {
+    id: 'zh-infire-open-source',
+    locale: 'zh',
     topic: 'ai', date: '12.11', headline: true, badge: '新项目', source: 'Cloudflare', title: 'Cloudflare 开源推理引擎 Infire',
     url: 'https://blog.cloudflare.com/open-sourcing-infire/', relatedSlug: 'infire',
+    tags: ['推理', '开源', 'GPU'],
     brief: 'Cloudflare 公开了推理引擎的研究实现，展示如何把一段很长的提示词分给多张 GPU 处理。',
+    body: 'Cloudflare 开源了用 Rust 编写的推理引擎 Infire，并公开了对应的研究说明。Infire 关注的是长提示词推理时的资源分配问题：当上下文很长、单张 GPU 显存吃紧时，如何把计算切分到多张 GPU 上协同完成，而不是简单丢弃历史内容。\n\n这次公开的代码属于研究参考实现，适合想了解推理引擎内部调度方式的开发者阅读和复现实验。它并不是一个开箱即用的托管服务，也没有面向普通网站的 Workers 部署模板；尝试运行需要自行准备兼容的 GPU 环境与模型权重。\n\n如果目标只是给网站增加一个 AI 对话框，直接使用现成的 LLM Chat 模板会省事得多。Infire 更值得关心推理性能、显存利用率和长上下文实现的人关注。',
     note: 'Cloudflare 开源了用 Rust 编写的推理引擎 Infire，展示长提示词如何切分到多张 GPU。',
-    opinion: '如果你想看长提示词怎样分给多张 GPU，值得读 Infire 的实现。只想给网站加个对话框，可以直接从 LLM Chat 模板开始。',
+    opinion: '评估 Infire 时，可以固定模型和硬件，分别用短问答、长文档测试首字等待时间。两种场景的差异更能说明它是否适合你的业务。',
+    citations: [
+      { label: 'Cloudflare 官方博客：开源 Infire', url: 'https://blog.cloudflare.com/open-sourcing-infire/' },
+      { label: 'Infire 项目仓库', url: 'https://github.com/cloudflareresearch/infire' },
+    ],
   },
   {
+    id: 'zh-phonon-languages',
+    locale: 'zh',
     topic: 'ai', date: '12.10', headline: true, badge: '大更新', source: 'Gradium', title: 'Phonon 新增 10 种语言，可在本机合成语音',
     url: 'https://huggingface.co/blog/phonon-15-languages', relatedSlug: 'phonon',
+    tags: ['语音', '本地运行', '多语言'],
     brief: '新增日语、韩语等 10 种语言。下载需要的语种后，就能在自己的电脑上把文字转成语音。',
+    body: 'Phonon 发布更新，新增日语、韩语等 10 种语言，现在支持 15 种语言的本地语音合成。它的特点是不依赖专用 GPU，在普通电脑的 CPU 上就能把文字转成语音，适合离线配音、语音提示和隐私敏感的本地场景。\n\n使用方式是按需下载对应语种的模型权重，再在本地运行合成。模型越大、语种越多，占用的磁盘和内存也会相应增加，建议只下载实际会用到的语言。\n\n在把生成的语音用于正式产品之前，建议先试听自己的文案，确认多音字、专有名词和语气是否符合预期。另外，语音引擎代码和模型权重的许可可能不同，能运行代码不代表生成的音频可以直接用于商业项目，需要分别核对许可条款。',
     note: 'Phonon 新增 10 种语言，可在本机 CPU 上合成语音，无需专用 GPU。',
-    opinion: '做产品配音前，先试听自己的文案。语音引擎和模型权重各有许可，能运行代码不一定能把生成的语音用于商业项目。',
+    opinion: '建议拿一段包含品牌名、日期和金额的真实文案做试听，记下需要人工改读音的地方。批量配音时，这些返工最花时间。',
+    citations: [
+      { label: 'Hugging Face 博客：Phonon 支持 15 种语言', url: 'https://huggingface.co/blog/phonon-15-languages' },
+    ],
   },
   {
+    id: 'zh-ollama-mlx-resume',
+    locale: 'zh',
     topic: 'updates', date: '12.05', headline: true, badge: '大更新', source: 'Ollama', title: 'Ollama 更新 MLX 运行时，长对话可以断点续接',
     url: 'https://github.com/ollama/ollama/releases/tag/v0.40.22', relatedSlug: 'ollama',
+    tags: ['模型', '更新', '长上下文'],
     brief: 'MLX 运行时可以把闲置对话保存到磁盘。重启或切换模型后，长提示词不必每次都从头处理。',
+    body: 'Ollama 新版本更新了 Apple Silicon 上的 MLX 运行时，为长对话加入了断点续接能力。此前如果重启应用或切换模型，之前处理过的长提示词往往需要重新计算；现在闲置对话的状态可以保存到磁盘，恢复后直接从上次的进度继续。\n\n这项改进对两类人最有用：经常围绕同一份长文档反复提问的人，以及在多个模型之间来回切换、做对比测试的人。它能减少重复的预填充计算，也能降低等待时间。\n\n如果只是偶尔问一两个短问题，这次更新带来的体感变化不大，可以按自己的节奏升级。升级前仍建议查看版本说明，确认本机环境和已拉取的模型是否兼容。',
     note: 'Ollama 的 MLX 运行时可在重启后接续长对话，减少长提示词重复处理。',
-    opinion: '经常切换模型、反复用同一份长文档提问的人，更容易感受到这个变化。一次性的短问答可以暂时不用管它。',
+    opinion: '可以拿同一份长文档做两次测试，分别记录首次提问和中断后续问的等待时间。后者更能反映这次更新对日常使用的帮助。',
+    citations: [
+      { label: 'Ollama v0.40.22 发布说明', url: 'https://github.com/ollama/ollama/releases/tag/v0.40.22' },
+    ],
   },
   {
+    id: 'zh-osi-governance',
+    locale: 'zh',
     topic: 'community', date: '12.02', headline: true, badge: '生态看点', source: 'OSI', title: '开源促进会董事会工作组公布治理改革进展',
     url: 'https://opensource.org/blog/evolving-how-osi-is-supervised-an-update-from-the-board-governance-wg',
+    tags: ['开源治理', '生态'],
     brief: '治理工作组介绍了开源促进会的监督机制，以及改革工作目前推进到了哪一步。',
+    body: '开源促进会（OSI）的董事会治理工作组发布阶段性说明，介绍组织监督机制的改革进度。文中回顾了当前董事会的监督方式，并梳理了工作组正在推进的调整方向。\n\n对于关心开源组织如何决策的读者，这份说明提供了一个观察样本：一个以推广开源定义和社区协作著称的组织，如何审视自身的治理结构、职责边界和更新机制。\n\n阅读时可以把工作组提出的建议与已经生效的规则分开看，避免把尚在讨论中的方案当作既定政策。原文附有完整说明。',
     note: '开源促进会（OSI）的董事会治理工作组发布阶段性说明，介绍组织监督机制的改革进度。',
-    opinion: '这份说明适合关心开源组织如何决策的读者。读的时候可以把工作组提出的建议和已生效的规则分开看。',
+    opinion: '如果你在维护项目，建议先找两项信息：谁有最终表决权，社区成员可以在哪个阶段提出异议。',
+    citations: [
+      { label: 'OSI 博客：治理工作组进展说明', url: 'https://opensource.org/blog/evolving-how-osi-is-supervised-an-update-from-the-board-governance-wg' },
+    ],
   },
   {
+    id: 'zh-kuma-snmpv3-fix',
+    locale: 'zh',
     topic: 'updates', date: '12.01', headline: false, badge: '', source: 'Uptime Kuma', title: 'Uptime Kuma 修复网络设备监控配置的保存问题',
     url: 'https://github.com/louislam/uptime-kuma/releases/tag/2.5.13', relatedSlug: 'kuma',
+    tags: ['监控', '版本更新', '自建'],
     brief: '使用 SNMPv3 监控网络设备的用户，现在可以正常保存会话和用户名配置。',
+    body: 'Uptime Kuma 2.5.13 修复了一个影响网络设备监控的问题：使用 SNMPv3 时，监控项里的会话和用户名配置无法正常保存。更新后可以重新填写并保存这些参数。\n\nSNMPv3 常用于监控交换机、路由器等网络设备。如果你刚好在用这类监控，升级前建议先查看版本说明，并核对已有的监控项配置是否需要重新补全。\n\n如果只用 HTTP 检查网站是否在线，这次修复和你关系不大，可以按常规节奏更新。',
     note: '2.5.13 修复了 SNMPv3 会话与用户名的保存问题。使用这类监控的站点可以在更新前核对版本说明。',
-    opinion: '如果只用 HTTP 检查网站是否在线，这次修复和你关系不大。用 SNMPv3 监控设备的团队可以优先核对配置。',
+    opinion: '建议先选一台设备做验证。保存 SNMPv3 配置后重新打开监控项，检查用户名和会话参数，再确认下一轮采集能否拿到数据。',
+    citations: [
+      { label: 'Uptime Kuma 2.5.13 发布说明', url: 'https://github.com/louislam/uptime-kuma/releases/tag/2.5.13' },
+    ],
   },
   {
+    id: 'zh-coolify-pihole-dns',
+    locale: 'zh',
     topic: 'updates', date: '11.29', headline: false, badge: '', source: 'Coolify', title: 'Coolify 调整 Pi-hole 服务模板的默认 DNS',
     url: 'https://github.com/coollabsio/coolify/releases/tag/v4.7.10', relatedSlug: 'coolify',
+    tags: ['部署', '模板', '自建'],
     brief: '在自己的服务器上新建 Pi-hole 服务时，记得核对新版模板中的默认 DNS 配置。',
+    body: 'Coolify v4.7.10 调整了 Pi-hole 服务模板的默认 DNS 配置。使用该模板在自有服务器上新建 Pi-hole 服务时，默认上游 DNS 会与之前不同。\n\nPi-hole 本身承担局域网 DNS 过滤，上游 DNS 填什么会直接影响域名解析和过滤效果。如果你所在网络有自建 DNS 或特殊解析需求，创建服务前应先核对模板默认值，避免新建完成后才发现解析不符合预期。\n\n已经运行的 Pi-hole 实例是否受影响，取决于它实际使用的配置，升级 Coolify 不会自动改动旧实例的网络设置。',
     note: 'Coolify 更新了 Pi-hole 服务模板的默认 DNS 配置。准备新建服务时，可先核对模板默认值和自己的网络需求。',
-    opinion: '用模板新建服务前，先对照一下自己网络里的 DNS 配置。老实例是否受影响，要看它实际使用的配置。',
+    opinion: '对已有实例，先记录正在使用的上游 DNS。新建服务时再逐项对照，避免把模板里的默认值当成自己的网络配置。',
+    citations: [
+      { label: 'Coolify v4.7.10 发布说明', url: 'https://github.com/coollabsio/coolify/releases/tag/v4.7.10' },
+    ],
   },
   {
+    id: 'zh-immich-album-fix',
+    locale: 'zh',
     topic: 'updates', date: '11.19', headline: false, badge: '', source: 'Immich', title: 'Immich 修复相册浏览和监控导出问题',
     url: 'https://github.com/immich-app/immich/releases/tag/v3.4.2', relatedSlug: 'immich',
+    tags: ['图库', '版本更新', '备份'],
     brief: '更新涉及幻灯片播放控件、相机信息显示和监控数据导出。',
+    body: 'Immich v3.4.2 是一次以修复为主的更新，涉及相册幻灯片的播放控件、照片相机信息显示，以及监控数据导出等细节问题。\n\n对家庭照片库来说，这类修复通常不会改变使用方式，但会改善日常浏览时的稳定性。升级前仍建议查看官方变更记录，确认是否有需要注意的兼容性说明。\n\n无论使用哪种相册方案，升级前都应分别保存数据库和照片原件。相册服务负责整理和浏览，不能替代独立备份。',
     note: '这次版本修复涉及相册幻灯片的播放控件、相机信息显示等细节。更新前请核对官方变更记录，分别保存数据库和照片原件。',
-    opinion: '有照片存档的家庭可以先试外部图库。保留原有文件夹，家人也能按人物找照片。相册之外仍需独立备份。',
+    opinion: '使用幻灯片展示照片或接入监控导出的用户，可以重点核对播放控件和导出结果。',
+    citations: [
+      { label: 'Immich v3.4.2 发布说明', url: 'https://github.com/immich-app/immich/releases/tag/v3.4.2' },
+    ],
   },
   {
+    id: 'zh-vite-ecosystem-fund',
+    locale: 'zh',
     topic: 'community', date: '11.09', headline: true, badge: '生态看点', source: 'Cloudflare', title: 'Vite 生态基金启动，首批资金面向开源项目与维护者',
     url: 'https://blog.cloudflare.com/launching-vite-ecosystem-fund/',
+    tags: ['开源基金', '生态', '前端'],
     brief: 'Cloudflare 公布首批资助对象和资金用途，涉及 Vite 生态中的开源项目及其维护者。',
+    body: 'Cloudflare 宣布启动 Vite 生态基金，并公布首批资助对象与资金用途。资助面向 Vite 生态中的开源项目及其维护者，用于支持日常维护、工具建设和社区相关工作。\n\n前端工具链看起来成熟稳定，背后仍依赖大量持续维护：问题分诊、版本兼容、文档更新和安全响应都需要投入时间。基金把资源直接投向这些基础工作，也让维护者的贡献更容易被看见。\n\n关注这类公告时，除了资助金额，更值得留意的是哪些维护工作获得了长期支持，以及项目后续如何申请和汇报进展。',
     note: 'Cloudflare 公布 Vite 生态基金首笔资助计划，涉及开源项目及其维护者。原文列出了资助对象和用途。',
-    opinion: '开源工具背后还有日常维护。看这类资助公告时，我们更关注哪些维护工作获得了支持。',
+    opinion: '我们会继续跟踪受资助项目能否缩短问题响应时间、恢复版本发布。这比单看首批资助金额更能说明维护者的处境有没有改善。',
+    citations: [
+      { label: 'Cloudflare 博客：启动 Vite 生态基金', url: 'https://blog.cloudflare.com/launching-vite-ecosystem-fund/' },
+    ],
+  },
+  {
+    id: 'en-immich-library-guide',
+    locale: 'en',
+    topic: 'feature', date: '12.14', headline: true, badge: "Editors' pick", source: 'NiuX Editorial', title: 'Moving old photos to Immich: do you need to reorganize folders?',
+    url: '/en/projects/immich', relatedSlug: 'immich', editorial: true,
+    tags: ['Library', 'Self-hosting', 'Backup'],
+    brief: 'Keep the folders you already have on your NAS and still let family search by face, place and date. We cover external libraries, phone backup and shared albums.',
+    body: 'The first worry for many people setting up a photo library is years of folders organized by year, trip and family event. Immich does not require you to start over. It can mount an existing external library in place, leaving the directory structure untouched while maintaining its own index and thumbnails. Your files remain where you expect them on disk.\n\nWhat changes is how people find photos. Family members no longer need to remember which folder a picture lives in: they can search by face, place or date. Phones can back up new photos and videos automatically, and shared albums let several people browse and contribute.\n\nTwo things are worth settling before you migrate. An external library still needs its own backup plan, because the photo service is not a backup. And it is safer to test with a small subset first, verify indexing and recognition, then expand gradually.',
+    note: 'Start with an external library that keeps existing folders, then explore phone backup and shared albums.',
+    opinion: 'Try an external library first: your folders stay intact and family can search by person.',
+    citations: [
+      { label: 'Immich docs: External libraries', url: 'https://immich.app/docs/features/libraries/' },
+      { label: 'Immich repository', url: 'https://github.com/immich-app/immich' },
+    ],
+  },
+  {
+    id: 'en-infire-open-source',
+    locale: 'en',
+    topic: 'ai', date: '12.11', headline: true, badge: 'New project', source: 'Cloudflare', title: 'Cloudflare open-sources the Infire inference engine',
+    url: 'https://blog.cloudflare.com/open-sourcing-infire/', relatedSlug: 'infire',
+    tags: ['Inference', 'Open source', 'GPU'],
+    brief: 'Cloudflare published a research implementation of an inference engine that splits a very long prompt across multiple GPUs.',
+    body: 'Cloudflare has open-sourced Infire, a Rust inference engine, together with research notes explaining the work. Infire focuses on how long-prompt inference allocates work: when context grows and a single GPU runs short of memory, it splits computation across multiple GPUs instead of simply dropping earlier content.\n\nThe released code is a research reference. It is useful for developers who want to understand scheduling inside an inference engine or reproduce the experiments. It is not a hosted turnkey service and has no Workers deployment template; running it requires a compatible GPU environment and model weights.\n\nIf you only want to add an AI chat box to a site, an existing chat template is much simpler. Infire is mainly relevant to people tracking inference performance, memory use and long-context implementations.',
+    note: 'Cloudflare open-sourced Infire, a Rust inference engine that splits long prompts across multiple GPUs.',
+    opinion: 'Read the Infire implementation if you care how long prompts are split across GPUs. For a simple chat box, start from a chat template.',
+    citations: [
+      { label: 'Cloudflare blog: Open-sourcing Infire', url: 'https://blog.cloudflare.com/open-sourcing-infire/' },
+      { label: 'Infire repository', url: 'https://github.com/cloudflareresearch/infire' },
+    ],
+  },
+  {
+    id: 'en-phonon-languages',
+    locale: 'en',
+    topic: 'ai', date: '12.10', headline: true, badge: 'Major update', source: 'Gradium', title: 'Phonon adds 10 languages for on-device speech synthesis',
+    url: 'https://huggingface.co/blog/phonon-15-languages', relatedSlug: 'phonon',
+    tags: ['Speech', 'On-device', 'Multilingual'],
+    brief: 'Japanese, Korean and eight more languages arrive. Download the voices you need and turn text into speech on your own computer.',
+    body: 'Phonon has added 10 languages, including Japanese and Korean, bringing local speech synthesis to 15 languages. It does not require a dedicated GPU: a regular CPU can turn text into speech locally, which fits offline voiceovers, spoken prompts and privacy-sensitive workflows.\n\nYou download model weights for the languages you need and run synthesis on your machine. More languages and larger models mean more disk and memory use, so it is best to fetch only what you actually plan to use.\n\nBefore shipping generated audio in a product, listen to your own scripts and check names, numbers and tone. Also check licenses separately for the engine code and the model weights: being able to run the code does not automatically make the generated audio usable in commercial work.',
+    note: 'Phonon adds 10 languages and can synthesize speech on a local CPU without a dedicated GPU.',
+    opinion: 'Test your own scripts before shipping voiceovers, and check code and model-weight licenses separately.',
+    citations: [
+      { label: 'Hugging Face blog: Phonon adds 15 languages', url: 'https://huggingface.co/blog/phonon-15-languages' },
+    ],
+  },
+  {
+    id: 'en-ollama-mlx-resume',
+    locale: 'en',
+    topic: 'updates', date: '12.05', headline: true, badge: 'Major update', source: 'Ollama', title: 'Ollama updates MLX runtime to resume long conversations',
+    url: 'https://github.com/ollama/ollama/releases/tag/v0.40.22', relatedSlug: 'ollama',
+    tags: ['Models', 'Update', 'Long context'],
+    brief: 'The MLX runtime can save an idle conversation to disk. After a restart or model switch, long prompts no longer have to be processed from scratch.',
+    body: 'The latest Ollama release updates the MLX runtime on Apple Silicon with resumable long conversations. Previously, restarting the app or switching models could force a long prompt to be processed again; idle conversation state can now be saved to disk and resumed from where it stopped.\n\nThis matters most if you keep asking questions about the same long document or compare models back and forth. It cuts repeated prefill work and waiting time.\n\nFor occasional short questions the difference is small, so upgrade at your own pace. As always, check the release notes and confirm your local environment and pulled models are compatible.',
+    note: 'Ollama\'s MLX runtime can resume long conversations after a restart and reduce repeated prompt processing.',
+    opinion: 'People who switch models or revisit the same long document will feel this most. Short one-off chats can wait.',
+    citations: [
+      { label: 'Ollama v0.40.22 release notes', url: 'https://github.com/ollama/ollama/releases/tag/v0.40.22' },
+    ],
+  },
+  {
+    id: 'en-kuma-snmpv3-fix',
+    locale: 'en',
+    topic: 'updates', date: '12.01', headline: false, badge: '', source: 'Uptime Kuma', title: 'Uptime Kuma fixes saving SNMPv3 monitoring settings',
+    url: 'https://github.com/louislam/uptime-kuma/releases/tag/2.5.13', relatedSlug: 'kuma',
+    tags: ['Monitoring', 'Release', 'Self-hosting'],
+    brief: 'If you monitor network devices with SNMPv3, session and username settings can now be saved normally.',
+    body: 'Uptime Kuma 2.5.13 fixes a bug affecting network device monitors: with SNMPv3, session and username fields could fail to save. After updating, you can enter and save those values again.\n\nSNMPv3 is common for switches and routers. If you rely on it, check the release notes before upgrading and confirm whether existing monitor settings need to be completed again.\n\nIf you only use HTTP checks to see whether a site is online, this fix is unlikely to affect you and you can upgrade on your usual schedule.',
+    note: 'Version 2.5.13 fixes saving SNMPv3 sessions and usernames. Sites using it should check release notes before upgrading.',
+    opinion: 'HTTP-only checks are unaffected. Teams monitoring devices with SNMPv3 should review their configuration.',
+    citations: [
+      { label: 'Uptime Kuma 2.5.13 release notes', url: 'https://github.com/louislam/uptime-kuma/releases/tag/2.5.13' },
+    ],
+  },
+  {
+    id: 'en-vite-ecosystem-fund',
+    locale: 'en',
+    topic: 'community', date: '11.09', headline: true, badge: 'Ecosystem', source: 'Cloudflare', title: 'Vite Ecosystem Fund launches for open source projects and maintainers',
+    url: 'https://blog.cloudflare.com/launching-vite-ecosystem-fund/',
+    tags: ['Funding', 'Ecosystem', 'Frontend'],
+    brief: 'Cloudflare named the first recipients and how the money will be used across Vite ecosystem projects and their maintainers.',
+    body: 'Cloudflare has launched the Vite Ecosystem Fund and announced its first recipients and how the funding will be used. Grants go to open source projects and maintainers in the Vite ecosystem for day-to-day maintenance, tooling and community work.\n\nFront-end tooling can look settled, yet it depends on constant upkeep: triage, compatibility, documentation and security response all take time. Putting money directly into that work also makes maintenance more visible.\n\nWhen reading announcements like this, look beyond the total amount: which maintenance work receives long-term support, and how projects can apply and report progress.',
+    note: 'Cloudflare announced the first Vite Ecosystem Fund grants, listing recipients and intended uses.',
+    opinion: 'Open source tools need ongoing maintenance. We care most about which maintenance work gets supported.',
+    citations: [
+      { label: 'Cloudflare blog: Launching the Vite Ecosystem Fund', url: 'https://blog.cloudflare.com/launching-vite-ecosystem-fund/' },
+    ],
   },
 ];

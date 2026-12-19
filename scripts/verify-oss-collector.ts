@@ -239,6 +239,34 @@ async function main() {
       sqlite.close();
     }
 
+    // Scheduled collection uses public data supplied by Actions, with no server-side token.
+    {
+      const { sqlite, db } = createSqliteD1();
+      sqlite.exec("UPDATE oss_projects SET status='active', display_order=-1 WHERE slug='immich'");
+      const env = { DB: db } as unknown as CloudflareEnv;
+      const root = 'https://api.github.com/repos/immich-app/immich';
+      const ok = (data: unknown) => ({status:200, data});
+      const batch = process.env.NIUX_TEST_PUBLIC_BATCH
+        ? JSON.parse(fs.readFileSync(process.env.NIUX_TEST_PUBLIC_BATCH, 'utf8')).batch
+        : {
+          [root]: ok({full_name:"immich-app/immich", stargazers_count:99, description:'Verified description',updated_at:'2026-12-17T12:00:00Z'}),
+          [root+'/languages']: ok({TypeScript:100}),
+          [root+'/stats/commit_activity']: ok(activityBody(2)),
+          [root+'/releases?per_page=1']: ok([]),
+          [root+'/stargazers/history?per_page=30&page=1']: ok([{week:week(2),total:10}]),
+          [root+'/stargazers/history?per_page=30&page=2']: ok([]),
+        };
+      const result = await collectOssSnapshots(env, NOW, {limit:1,batch});
+      assert.ok(result.ok && result.captured === 1, JSON.stringify(result));
+      const row = sqlite.prepare("SELECT stars, coverage_json FROM oss_snapshots WHERE slug='immich' AND snapshot_date='2027-01-10'").get()!;
+      assert.equal(row.stars,batch[root].data.stargazers_count);
+      assert.equal(JSON.parse(String(row.coverage_json)).repoDescription,batch[root].data.description);
+      const mismatch = {...batch, [root]:ok({full_name:'other/project',stargazers_count:0})};
+      const rejected = await collectOssSnapshots(env, NOW+1, {limit:1,batch:mismatch});
+      assert.equal(rejected.captured,0);
+      assert.equal(sqlite.prepare("SELECT stars FROM oss_snapshots WHERE slug='immich' AND snapshot_date='2027-01-10'").get()?.stars,row.stars);
+      sqlite.close();
+    }
     console.log('All OSS collector tests passed.');
   } finally {
     globalThis.fetch = origFetch;

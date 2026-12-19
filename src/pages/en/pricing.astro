@@ -1,7 +1,8 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PricingView from '../../components/views/PricingView.astro';
-import { PLATFORM_FAQS } from '../../lib/guides';
+import { siteDocs } from '../../lib/server/siteContent';
+const { PLATFORM_FAQS } = await siteDocs(Astro.locals);
 import { buildBreadcrumbJsonLd, buildFaqJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
 

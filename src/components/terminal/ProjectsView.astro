@@ -1,120 +1,204 @@
 ---
-/** v5 项目库：摘要卡 + 环境/类型/排序 + 块状（默认）/列表视图，整卡可点击进详情。 */
+/**
+ * v5 项目库：去重项目索引 + 卡片视图（默认）/ 列表视图 + 环境、类型、排序筛选。
+ * 初始态由 SSR 按 URL 参数渲染；后续切换由 terminalLibrary.ts 基于 #nx-home-data 完成。
+ */
+import { envLabel } from '../../scripts/terminalV5Data';
 import type { OssHomeData } from '../../lib/server/ossStore';
-import { serializeTerminalClientData } from '../../lib/terminalClientData';
-import { buildOssOverview, deriveOssTypes, projectUpdateSummary, typeLabel } from '../../lib/ossOverview';
-import { resolveProjectGallery } from '../../lib/ossArt';
+import { buildTerminalClientData, serializeTerminalClientData } from '../../lib/terminalClientData';
+import { esc, fmtNum, type V5Data, type V5Project } from '../../scripts/terminalV5Data';
+import {libraryShelf,repositoryTotals} from '../../scripts/terminalDiscovery';
 
 interface Props { data: OssHomeData; lang?: 'zh' | 'en'; embedded?: boolean }
 const { data, lang = 'zh', embedded = false } = Astro.props;
 const isEn = lang === 'en';
+const client = buildTerminalClientData(data, lang) as unknown as V5Data;
 const clientData = serializeTerminalClientData(data, lang);
-const overview = buildOssOverview(data.projects, lang);
-const esc = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] || char);
-
+const projects = client.projects;
+const overview = client.overview;
 const params = Astro.url.searchParams;
-const envs = Array.from(new Set(data.projects.flatMap((p) => p.env)));
-const types = ['cloud', 'selfhost', 'ai', 'dev', 'other'];
-const env = envs.includes(params.get('lib_env') || '') ? params.get('lib_env') || '' : '';
-const type = types.includes(params.get('lib_type') || '') ? params.get('lib_type') || '' : '';
-const sortValues = ['commits', 'stars', 'news'];
-const sort = sortValues.includes(params.get('lib_sort') || '') ? params.get('lib_sort') || 'commits' : 'commits';
-const layout = params.get('lib_layout') === 'list' ? 'list' : 'blocks';
-const categoryOf = (p: typeof data.projects[number]) => p.category || 'other';
-const fmt = (value: number) => Number(value || 0).toLocaleString('en-US');
-const newsCount = (slug: string) => data.news.filter((n) => n.relatedSlug === slug).length;
-const sparkHtml = (weeks: number[]) => `<span class="miniSpark" aria-hidden="true">${weeks.map((v) => `<i style="height:${Math.max(6, Math.round((v / Math.max(1, ...weeks)) * 100))}%"></i>`).join('')}</span>`;
-const typesText = (p: typeof data.projects[number]) => typeLabel(categoryOf(p), lang);
-const artOf = (p: typeof data.projects[number]) => resolveProjectGallery(p)[0];
-const thumbHtml = (p: typeof data.projects[number], cls: string, fallback: string) => {
-  const a = artOf(p);
-  return `<span class="nx-thumb ${cls}">${a ? `<img src="${esc(a.src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.hidden=true;this.parentElement.classList.add('is-fallback')">` : ''}<span class="nx-fallback" aria-hidden="true"><b>${esc(fallback)}</b><small>${esc(p.repo)}</small><em>${esc(p.snapshot.language)}</em></span></span>`;
+
+const TYPES = ['cloud', 'selfhost', 'ai', 'dev'];
+const unique = <T,>(list: T[]): T[] => Array.from(new Set(list));
+const ALL_ENVS = ['全部', ...unique(projects.flatMap((p) => p.env))];
+const rawEnv = params.get('env') ?? params.get('lib_env') ?? '';
+const rawType = params.get('type') ?? params.get('lib_type') ?? '';
+const rawSort = params.get('sort') ?? params.get('lib_sort') ?? '';
+const rawLayout = params.get('layout') ?? params.get('lib_layout') ?? '';
+const state = {
+  env: ALL_ENVS.includes(rawEnv) ? rawEnv : '全部',
+  type: TYPES.includes(rawType) ? rawType : '全部',
+  sort: ['commits', 'stars', 'news'].includes(rawSort) ? rawSort : 'commits',
+  view: rawLayout === 'list' ? 'list' : 'blocks',
 };
 
-const list = data.projects
-  .filter((p) => (!env || p.env.includes(env)) && (!type || categoryOf(p) === type))
-  .slice()
-  .sort((a, b) => {
-    if (sort === 'stars') return b.snapshot.stars - a.snapshot.stars;
-    if (sort === 'news') return newsCount(b.slug) - newsCount(a.slug) || b.snapshot.commits - a.snapshot.commits;
-    return b.snapshot.commits - a.snapshot.commits || b.snapshot.stars - a.snapshot.stars;
-  });
+const copy = isEn ? {
+  crumbHome: 'Home',
+  crumbPage: 'Project library',
+  eyebrow: 'PROJECT LIBRARY · DEDUP INDEX · BY ENVIRONMENT',
+  h1: 'Open-source project library',
+  sub: 'Hot open-source self-hosted and deployable projects: one index per project. Blocks show a thumbnail, deployment environment, type, primary language, 52-week activity, linked updates and actions; switch to a compact list anytime.',
+  snapshot: `Snapshot ${String(client.snapshotDate || '').replace(/-/g, '.')}`,
+  embeddedEyebrow: 'PROJECT LIBRARY · DEDUPLICATED',
+  embeddedTitle: 'Project library',
+  embeddedSub: 'Filter by deployment environment, project type and activity; click any project for details.',
+  statsAria: 'Library summary',
+  statProjects: 'Projects',
+  statProjectsUnit: 'deduplicated',
+  statEnvs: 'Environments',
+  statEnvsUnit: 'targets',
+  statCommits: '52-week commits',
+  statCommitsUnit: 'commits',
+  statNews: 'Linked news',
+  statNewsUnit: 'items linked to projects',
+  allEnvs: 'All environments',
+  allTypes: 'All types',
+  sortLabel: 'Sort',
+  sortAria: 'Sort projects',
+  sortCommits: 'By recorded commits',
+  sortStars: 'By Stars',
+  sortNews: 'By linked updates',
+  viewAria: 'Library view switch',
+  viewBlocks: 'Blocks',
+  viewList: 'List',
+  empty: 'No projects match this filter.',
+  openProject: (name: string) => `Open ${name} project details`,
+  previewAlt: (name: string) => `${name} project preview`,
+  projectsCount: (n: number) => `${n} projects`,
+  commitsCount: (n: string) => `${n} commits`,
+  newsCount: (n: number) => `${n} updates`,
+  trend52: '52-week commit trend',
+  stackTitle: 'Language mix',
+  viewDetails: 'View details',
+  domain: 'Domain',
+  geo: 'GEO audit',
+  details: 'Details',
+  save: 'Save',
+  envAria: 'environment',
+  viewLabel: 'NiuX view',
+  needsLabel: 'Before you deploy',
+} : {
+  crumbHome: '首页',
+  crumbPage: '项目库',
+  eyebrow: '项目库 · 去重索引 · 按部署环境',
+  h1: '开源项目库',
+  sub: '按部署环境筛选，比较项目用途和维护情况。',
+  snapshot: `快照 ${String(client.snapshotDate || '').replace(/-/g, '.')}`,
+  embeddedEyebrow: '项目库 · 去重索引 · 收拢在开源头条',
+  embeddedTitle: '开源项目库',
+  embeddedSub: '按部署环境、项目类型与活跃度筛选项目；点击任意项目查看详情。',
+  statsAria: '项目库摘要',
+  statProjects: '收录项目',
+  statProjectsUnit: '个（去重）',
+  statEnvs: '部署环境',
+  statEnvsUnit: '种',
+  statCommits: '52 周累计提交',
+  statCommitsUnit: '次',
+  statNews: '关联开源头条',
+  statNewsUnit: '条已连接到项目',
+  allEnvs: '全部环境',
+  allTypes: '全部类型',
+  sortLabel: '排序',
+  sortAria: '排序方式',
+  sortCommits: '按提交数',
+  sortStars: '按 Stars',
+  sortNews: '按关联头条数',
+  viewAria: '项目库视图切换',
+  viewBlocks: '卡片',
+  viewList: '列表',
+  empty: '当前筛选下暂时没有项目。',
+  openProject: (name: string) => `查看 ${name} 项目详情`,
+  previewAlt: (name: string) => `${name} 项目配图`,
+  projectsCount: (n: number) => `${n} 个项目`,
+  commitsCount: (n: string) => `${n} 次提交`,
+  newsCount: (n: number) => `${n} 条快讯`,
+  trend52: '近 52 周提交趋势',
+  stackTitle: '技术栈语言占比',
+  viewDetails: '查看详情',
+  domain: '配域名',
+  geo: '测 GEO',
+  details: '详情',
+  save: '收藏',
+  envAria: '部署环境',
+  viewLabel: 'NiuX 观点',
+  needsLabel: '部署前置',
+};
 
-const blockHtml = list.map((p) => {
-  const upd = esc(projectUpdateSummary(p, data.news));
-  const meta = `<span class="libTagV5">${esc(typesText(p))}</span>${p.env.map((e) => `<span class="libEnvTagV5">${esc(e)}</span>`).join('')}<span>${esc(p.snapshot.language)}</span>`;
-  const langs = `<span class="langBar">${p.snapshot.langs.map((l) => `<i style="width:${l.pct}%"></i>`).join('')}</span>`;
-  return `<article class="libBlockV5" data-nx-detail="${esc(p.slug)}" data-env="${esc(p.env.join('|'))}" data-types="${esc(categoryOf(p))}" tabindex="0" aria-label="${isEn ? 'Open project' : '查看项目'} ${esc(p.name)}">
-    ${artOf(p) ? thumbHtml(p, 'libBlockThumbV5', p.name) : ''}
-    <div class="libBlockBodyV5">
-      <div class="libBlockTopV5"><h3><button type="button" data-nx-detail="${esc(p.slug)}">${esc(p.name)}</button></h3><span class="libStarsV5">★ ${esc(p.starsText)}</span></div>
-      <div class="libBlockMetaV5">${meta}</div>
-      <p>${esc(p.desc)}</p><p class="libViewV5">${esc(p.view)}</p>
-      <p class="libUpdateV5" title="${upd}">${upd}</p>
-      <div class="libBlockVizV5">${sparkHtml(p.snapshot.weeks)}<b>${fmt(p.snapshot.commits)}</b>${langs}<span>${newsCount(p.slug)} ${isEn ? 'items' : '条快讯'}</span></div>
-      <div class="libActionsV5">
-        <button type="button" class="nx-act" data-nx-detail="${esc(p.slug)}">${isEn ? 'Details' : '查看详情'}</button>
-        <button type="button" class="nx-act" data-nx-to-domain="${esc(p.slug)}">${isEn ? 'Domain' : '配域名'}</button>
-        <button type="button" class="nx-act" data-nx-to-geo="${esc(p.slug)}">GEO</button>
-        <button type="button" class="nx-act" data-nx-save="${esc(p.slug)}" aria-pressed="false" aria-label="${isEn ? 'Save' : '收藏'} ${esc(p.name)}">☆</button>
-      </div>
-    </div>
-  </article>`;
+const repos = repositoryTotals(projects);
+const newsCount = (slug:string)=> client.news.filter(n=>n.relatedSlug===slug).length;
+const typeLabel = (key: string) => overview.trends[key]?.label || key;
+
+const filteredList = () => projects.filter((p) =>
+  (state.env === '全部' || p.env.includes(state.env)) && (state.type === '全部' || p.types.includes(state.type)));
+const sortList = (list: V5Project[]) => list.slice().sort((a, b) => {
+  if (state.sort === 'stars') return b.stars - a.stars;
+  if (state.sort === 'news') return newsCount(b.slug) - newsCount(a.slug) || b.commits - a.commits;
+  return b.commits - a.commits || b.stars - a.stars;
+});
+const list = sortList(filteredList());
+
+const stats = [
+  { label: copy.statProjects, value: String(projects.length), unit: copy.statProjectsUnit },
+  { label: copy.statEnvs, value: String(unique(projects.flatMap((p) => p.env)).length), unit: copy.statEnvsUnit },
+  { label: isEn?'Repository commits':'仓库提交合计', value: fmtNum(repos.commits), unit: repos.count+(isEn?' repos':' 个仓库去重') },
+  { label: copy.statNews, value: String(client.news.filter((n) => n.relatedSlug).length), unit: copy.statNewsUnit },
+];
+const statsHtml = stats.map((s) => `<div class="libStat"><small>${esc(s.label)}</small><b>${esc(s.value)}</b><span>${esc(s.unit)}</span></div>`).join('');
+
+const envsHtml = ALL_ENVS.map((env) => {
+  const count = env === '全部' ? projects.length : projects.filter((p) => p.env.includes(env)).length;
+  return `<button type="button" class="libEnvChip" data-env-chip="${esc(env)}" aria-pressed="${state.env === env}">${env === '全部' ? copy.allEnvs : esc(envLabel(env, lang))}<span>${count}</span></button>`;
 }).join('');
+const typeOptionsHtml = [`<option value="全部">${copy.allTypes}</option>`, ...TYPES.map((k) => `<option value="${k}"${state.type === k ? ' selected' : ''}>${esc(typeLabel(k))}</option>`)].join('');
+const viewTabsHtml = `<button type="button" data-view="blocks" aria-pressed="${state.view === 'blocks'}">${copy.viewBlocks}</button><button type="button" data-view="list" aria-pressed="${state.view === 'list'}">${copy.viewList}</button>`;
 
-const envNames = Array.from(new Set(list.flatMap((p) => p.env)));
-const grouped = envNames.map((name) => ({ name, projects: list.filter((p) => p.env.includes(name)) })).filter((g) => g.projects.length);
-const listHtml = grouped.map((group) => `<section class="libGroupV5" aria-label="${esc(group.name)}">
-  <header><b>${esc(group.name)}</b><span>${group.projects.length} ${isEn ? 'projects' : '个项目'} · ${fmt(group.projects.reduce((sum, p) => sum + p.snapshot.commits, 0))} ${isEn ? 'commits' : '次提交'}</span></header>
-  ${group.projects.map((p) => `<article class="libRowV5" data-nx-detail="${esc(p.slug)}" data-env="${esc(p.env.join('|'))}" tabindex="0" aria-label="${isEn ? 'Open project' : '查看项目'} ${esc(p.name)}">
-    ${thumbHtml(p, 'libThumbV5', p.name.slice(0, 1))}
-    <div><b>${esc(p.name)}</b><small>${esc(typesText(p))} · ${esc(p.snapshot.language)} · ${newsCount(p.slug)} ${isEn ? 'items' : '条快讯'} · ${esc(projectUpdateSummary(p, data.news))}</small></div>
-    ${sparkHtml(p.snapshot.weeks)}<span class="libStarsV5">★ ${esc(p.starsText)}</span>
-  </article>`).join('')}
-</section>`).join('');
-const shelfHtml = layout === 'blocks' ? `<div class="libBlocksV5">${blockHtml}</div>` : `<div class="libListV5">${listHtml}</div>`;
+const shelfHtml = libraryShelf(client, list, state.view);
 ---
 
 <div class:list={['v5-projects', embedded && 'libEmbeddedV5']} data-v5-projects data-nx-lang={lang}>
   {!embedded && (
     <>
-      <nav class="crumbs" aria-label="Breadcrumb"><a href={isEn ? '/en' : '/'}>{isEn ? 'Home' : '首页'}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{isEn ? 'Project library' : '项目库'}</span></nav>
-      <header class="pageHeadV5">
+      <nav class="crumbs" aria-label="Breadcrumb"><a href={isEn ? '/en' : '/'}>{copy.crumbHome}</a><span class="crumbSep" aria-hidden="true">/</span><span aria-current="page">{copy.crumbPage}</span></nav>
+      <header class="pageHead pageHeadV5">
         <div>
-          <p class="eyebrow">{isEn ? 'DEDUP INDEX · BY DEPLOYMENT ENVIRONMENT' : '项目库 · 去重索引 · 按部署环境'}</p>
-          <h1>{isEn ? 'Open-source project library' : '开源项目库'}</h1>
-          <p>{isEn ? 'One index per project. Compare real repository activity, deployment targets, language mix and the latest update.' : '每个项目只保留一条索引：看缩略图、部署环境、类型、主语言、52 周活跃、关联快讯数与最新更新总结。'}</p>
+          <p class="eyebrow">{copy.eyebrow}</p>
+          <h1>{copy.h1}</h1>
+          <p class="pageSub">{copy.sub}</p>
         </div>
-        <time datetime={data.snapshotDate}>{data.snapshotDate}</time>
+        <time datetime={client.snapshotDate}>{copy.snapshot}</time>
       </header>
     </>
   )}
   {embedded && (
-    <header class="pageHeadV5 libEmbeddedHeadV5">
+    <header class="pageHead pageHeadV5 libEmbeddedHeadV5">
       <div>
-        <p class="eyebrow">{isEn ? 'PROJECT LIBRARY · DEDUPLICATED' : '项目库 · 去重索引 · 收拢在开源头条'}</p>
-        <h2 id="libraryTitle">{isEn ? 'Project library' : '开源项目库'}</h2>
-        <p>{isEn ? 'Filter by deployment environment, project type and activity; click any project for details.' : '按部署环境、项目类型与活跃度筛选项目；点击任意项目查看详情。'}</p>
+        <p class="eyebrow">{copy.embeddedEyebrow}</p>
+        <h2 id="libraryTitle">{copy.embeddedTitle}</h2>
+        <p class="pageSub">{copy.embeddedSub}</p>
       </div>
     </header>
   )}
 
-  <section class="libStatsV5" aria-label={isEn ? 'Library summary' : '项目库摘要'}>
-    <div><small>{isEn ? 'Projects' : '收录项目'}</small><b>{data.projects.length}</b><span>{isEn ? 'deduplicated' : '个（去重）'}</span></div>
-    <div><small>{isEn ? 'Environments' : '部署环境'}</small><b>{envs.length}</b><span>{isEn ? 'targets' : '种'}</span></div>
-    <div><small>{isEn ? '52-week commits' : '52 周累计提交'}</small><b>{fmt(overview.eco.totalCommits)}</b><span>{isEn ? 'commits' : '次'}</span></div>
-    <div><small>{isEn ? 'Linked news' : '关联开源头条'}</small><b>{data.news.filter((n) => n.relatedSlug).length}</b><span>{isEn ? 'connected items' : '条已连接到项目'}</span></div>
-  </section>
+  <section id="libStats" class="libStats" aria-label={copy.statsAria} set:html={statsHtml}></section>
 
-  <div class="libToolbarV5">
-    <div class="libChipsV5" role="group" aria-label={isEn ? 'Filter by environment' : '按部署环境筛选'} set:html={`<button type="button" data-v5-lib-env="" aria-pressed="${env ? 'false' : 'true'}">${isEn ? 'All' : '全部环境'}<span>${data.projects.length}</span></button>${envs.map((e) => `<button type="button" data-v5-lib-env="${esc(e)}" aria-pressed="${env === e ? 'true' : 'false'}">${esc(e)}<span>${data.projects.filter((p) => p.env.includes(e)).length}</span></button>`).join('')}`} />
-    <div class="libToolbarRightV5">
-      <select id="v5LibType" aria-label={isEn ? 'Filter by type' : '按项目类型筛选'}><option value="">{isEn ? 'All types' : '全部类型'}</option>{types.map((t) => (<option value={t} selected={t === type}>{typeLabel(t as 'cloud' | 'selfhost' | 'ai' | 'dev' | 'other', lang)}</option>))}</select>
-      <label class="sorter"><span>{isEn ? 'Sort' : '排序'}</span><select id="v5LibSort" aria-label={isEn ? 'Sort projects' : '项目排序'}><option value="commits" selected={sort === 'commits'}>{isEn ? '52-week commits' : '按 52 周提交'}</option><option value="stars" selected={sort === 'stars'}>Stars</option><option value="news" selected={sort === 'news'}>{isEn ? 'Linked news' : '按关联快讯数'}</option></select></label>
-      <div class="viewTabsV5" role="group" aria-label={isEn ? 'View switch' : '视图切换'} set:html={`<button type="button" data-v5-view="blocks" aria-pressed="${layout === 'blocks' ? 'true' : 'false'}">${isEn ? 'Blocks' : '块状'}</button><button type="button" data-v5-view="list" aria-pressed="${layout === 'list' ? 'true' : 'false'}">${isEn ? 'List' : '列表'}</button>`} />
+  <div class="libToolbar">
+    <div id="libEnvs" class="libEnvs" role="group" aria-label={isEn ? 'Filter by environment' : '按部署环境筛选'} set:html={envsHtml}></div>
+    <div class="libToolbarRight">
+      <select id="libType" class="libTypeSel" aria-label={isEn ? 'Filter by project type' : '按项目类型筛选'} set:html={typeOptionsHtml}></select>
+      <label class="sorter">
+        <svg class="nx-ico" aria-hidden="true"><use href="#nx-filter"></use></svg>
+        <span>{copy.sortLabel}</span>
+        <select id="libSort" aria-label={copy.sortAria}>
+          <option value="commits" selected={state.sort === 'commits'}>{copy.sortCommits}</option>
+          <option value="stars" selected={state.sort === 'stars'}>{copy.sortStars}</option>
+          <option value="news" selected={state.sort === 'news'}>{copy.sortNews}</option>
+        </select>
+      </label>
+      <div class="viewTabs" id="libView" role="group" aria-label={copy.viewAria} set:html={viewTabsHtml}></div>
     </div>
   </div>
 
-  <div id="v5LibraryShelf" set:html={shelfHtml}></div>
-  {!embedded && <script type="application/json" id="nx-home-data" set:html={clientData} />}
+  <div id="libShelf" class="projectVariants" set:html={shelfHtml}></div>
+  <p id="libEmpty" class="emptyHint" hidden={list.length > 0}>{copy.empty}</p>
+  {!embedded && <script type="application/json" id="nx-home-data" set:html={clientData}></script>}
 </div>

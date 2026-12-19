@@ -91,7 +91,7 @@ function makeChanges(count: number) {
       clocks: { publishedAt: '2026-12-14T00:00:00.000Z' },
       citations: [{ label: 'Source', url: 'https://source.example/story' }],
       conflict: { status: 'none' },
-      extensions: {},
+      extensions: index === 0 ? { language: 'en-US' } : {},
     };
     return {
       changeId,
@@ -265,6 +265,8 @@ test('Feed-GEO server regression on a local D1-compatible SQLite runtime', async
       assert.equal(initial.sync.hasMore, null);
       const [first, overlap] = await Promise.all([syncFeedChanges(env, 2), syncFeedChanges(env, 2)]);
       assert.deepEqual(first, overlap);
+      assert.equal(sqlite.prepare("SELECT locale FROM band_feed_inbox WHERE delivery_id='delivery-1'").get()?.locale, 'en');
+      assert.equal(sqlite.prepare("SELECT locale FROM band_feed_inbox WHERE delivery_id='delivery-2'").get()?.locale, 'zh');
       assert.deepEqual(
         { received: first.received, pages: first.pages, hasMore: first.hasMore },
         { received: 20, pages: 2, hasMore: true }

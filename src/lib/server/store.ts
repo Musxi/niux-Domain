@@ -1065,8 +1065,33 @@ export const ServerStore = {
     ]);
 
     const activeZones = zones.filter((z) => z.allowRegistration);
-    const activeSuffixes = activeZones.map((z) => `.${z.fullAddress}`);
-    const { label, suffix } = splitDomainWithSuffix(rawInput, preferredSuffix, activeSuffixes);
+    const activeSuffixes = activeZones.map((z) => `.${z.fullAddress.trim().toLowerCase().replace(/^\.+/, '')}`);
+    const normalizedPreferred = preferredSuffix
+      ? `.${preferredSuffix.trim().toLowerCase().replace(/^\.+/, '')}`
+      : '';
+    const lowerInput = rawInput.trim().toLowerCase();
+    if (!activeSuffixes.length || (normalizedPreferred && !activeSuffixes.includes(normalizedPreferred))) {
+      const reason = activeSuffixes.length ? '该域名后缀暂未开放注册' : '当前暂未开放域名注册';
+      const fullAddress = normalizedPreferred && lowerInput.endsWith(normalizedPreferred)
+        ? lowerInput
+        : `${lowerInput.replace(/\.+$/, '')}${normalizedPreferred}`;
+      return {
+        available: false,
+        reason,
+        label: normalizedPreferred && lowerInput.endsWith(normalizedPreferred)
+          ? lowerInput.slice(0, -normalizedPreferred.length)
+          : lowerInput,
+        suffix: normalizedPreferred,
+        fullAddress,
+        approvalPolicy: config.security.registrationApprovalMode === 'manual' ? 'manual' : 'auto',
+        zonePolicy: 'inherit',
+        zoneDescription: '',
+        registrationQuota: 0,
+        domain: null,
+        alternatives: [],
+      };
+    }
+    const { label, suffix } = splitDomainWithSuffix(rawInput, normalizedPreferred || undefined, activeSuffixes);
     const fullAddress = `${label}${suffix}`;
     const labelCheck = ServerValidators.validateSubdomainLabel(label, config.security.reservedPrefixes);
     const { effectiveMode, zonePolicy, matchedZone } = resolveEffectiveApprovalPolicy(
@@ -1074,6 +1099,21 @@ export const ServerStore = {
       config,
       zones
     );
+    if (!matchedZone || !activeSuffixes.includes(suffix) || !matchedZone.allowRegistration) {
+      return {
+        available: false,
+        reason: '该域名后缀暂未开放注册',
+        label,
+        suffix,
+        fullAddress,
+        approvalPolicy: effectiveMode,
+        zonePolicy,
+        zoneDescription: matchedZone?.description || '',
+        registrationQuota: 0,
+        domain: null,
+        alternatives: [],
+      };
+    }
 
     const alternatives = labelCheck.valid
       ? activeZones
@@ -1139,7 +1179,9 @@ export const ServerStore = {
       rootDomain: suffix.replace(/^\./, ''),
       zonePrefix: label,
       fullAddress,
-      description: `${fullAddress} 可免费即时开通并配置 Cloudflare 边缘 DNS。`,
+      description: effectiveMode === 'manual'
+        ? `${fullAddress} 提交申请后需人工审核，审核通过后开通并配置边缘 DNS。`
+        : `${fullAddress} 可免费开通并配置边缘 DNS。`,
       salePrice: matchedZone?.salePrice || 0,
       price: matchedZone?.salePrice || 0,
       currency: 'USD',
@@ -1299,8 +1341,22 @@ export const ServerStore = {
       this.getDomains(env),
     ]);
 
-    const activeSuffixes = zones.filter((z) => z.allowRegistration).map((z) => `.${z.fullAddress}`);
-    const { label, suffix } = splitDomainWithSuffix(input.domainName, input.preferredSuffix, activeSuffixes);
+    const activeSuffixes = zones
+      .filter((z) => z.allowRegistration)
+      .map((z) => `.${z.fullAddress.trim().toLowerCase().replace(/^\.+/, '')}`);
+    if (!activeSuffixes.length) {
+      throw new Error('当前暂未开放域名注册');
+    }
+    const normalizedPreferred = input.preferredSuffix
+      ? `.${input.preferredSuffix.trim().toLowerCase().replace(/^\.+/, '')}`
+      : '';
+    if (normalizedPreferred && !activeSuffixes.includes(normalizedPreferred)) {
+      throw new Error('该域名后缀暂未开放注册');
+    }
+    const { label, suffix } = splitDomainWithSuffix(input.domainName, normalizedPreferred || undefined, activeSuffixes);
+    if (!activeSuffixes.includes(suffix)) {
+      throw new Error('该域名后缀暂未开放注册');
+    }
     const fullAddress = `${label}${suffix}`;
     const isAdmin = user.role === 'admin';
 
@@ -1310,6 +1366,20 @@ export const ServerStore = {
     }
 
     const { effectiveMode, matchedZone } = resolveEffectiveApprovalPolicy(fullAddress, config, zones);
+    if (!matchedZone || !matchedZone.allowRegistration) {
+      throw new Error('该域名后缀暂未开放注册');
+    }
+    const quota = Number(matchedZone.registrationQuota || 0);
+    if (quota > 0) {
+      const registrations = await this.getRegistrations(env);
+      const used = registrations.filter((registration) => {
+        const ownerZone = resolveEffectiveApprovalPolicy(registration.domainName, config, zones).matchedZone;
+        return ownerZone?.id === matchedZone.id || ownerZone?.fullAddress === matchedZone.fullAddress;
+      }).length;
+      if (used >= quota) {
+        throw new Error(`该后缀注册配额已满（最多 ${quota} 个域名），请选择其他后缀。`);
+      }
+    }
     const { provider, requiresManualReview, brandMatches } = await this._validateAndScreenDnsInput(
       env,
       config,

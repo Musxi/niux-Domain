@@ -1,7 +1,8 @@
 ---
 import type { Language } from '../../types';
 import type { GuideArticle } from '../../lib/guides';
-import { GUIDES_DATA } from '../../lib/guides';
+import { siteDocs } from '../../lib/server/siteContent';
+const { GUIDES_DATA } = await siteDocs(Astro.locals);
 import { localizedPath } from '../../lib/i18n';
 
 interface Props {

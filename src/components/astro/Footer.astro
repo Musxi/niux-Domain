@@ -107,8 +107,8 @@ const siteName = config.branding.siteName || 'NiuX';
     <div class="mt-10 flex flex-col gap-3 border-t border-border pt-6 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between">
       <p>{config.branding.copyright}</p>
       <div class="flex items-center gap-4">
-        <a href="mailto:musxi.y@gmail.com" class="hover:text-text-main transition">
-          {lang === 'zh' ? '联系我们' : 'Contact'}
+        <a href={localizedPath('/help', lang)} class="hover:text-text-main transition">
+          {lang === 'zh' ? '帮助中心' : 'Help Center'}
         </a>
         <a href={localizedPath('/report', lang)} class="inline-flex items-center gap-1 hover:text-error transition">
           <span class="material-symbols-outlined text-[14px]" aria-hidden="true">flag</span>

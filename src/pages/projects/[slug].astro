@@ -2,17 +2,16 @@
 import TerminalLayout from '../../layouts/TerminalLayout.astro';
 import ProjectDetailView from '../../components/terminal/ProjectDetailView.astro';
 import { ServerStore } from '../../lib/server/store';
-import { getOssHomeData, getOssProject } from '../../lib/server/ossStore';
+import { getOssHomeData } from '../../lib/server/ossStore';
 
 const lang = 'zh';
 const { slug } = Astro.params;
-const [config, oss, project] = await Promise.all([
+const [config, oss] = await Promise.all([
   ServerStore.getConfig(Astro.locals.env),
-  getOssHomeData(Astro.locals.env),
-  getOssProject(Astro.locals.env, slug || ''),
+  getOssHomeData(Astro.locals.env, lang),
 ]);
+const project = oss.projects.find(p => p.slug === slug);
 if (!project) return Astro.redirect('/');
-const relatedNews = oss.news.filter((n) => n.relatedSlug === project.slug);
 const sourceNote = `数据快照 · ${project.snapshotDate}${project.source === 'seed' ? ' · 种子快照' : ''}`;
 ---
 
@@ -26,5 +25,5 @@ const sourceNote = `数据快照 · ${project.snapshotDate}${project.source === 
   sourceNote={sourceNote}
   ogType="article"
 >
-  <ProjectDetailView project={project} relatedNews={relatedNews} data={oss} lang={lang} />
+  <ProjectDetailView project={project} data={oss} lang={lang} />
 </TerminalLayout>

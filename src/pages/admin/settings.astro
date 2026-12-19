@@ -1,4 +1,6 @@
 ---
+import { getOssHomeData } from '../../lib/server/ossStore';
+import { pickSlugs } from '../../lib/homeRecommendations';
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import BandIntegrationsPanel from '../../components/admin/BandIntegrationsPanel.astro';
 import Alert from '../../components/ui/Alert.astro';
@@ -14,7 +16,7 @@ import {
 import { safeJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
 
-const [config, regs, dnsData, inquiries, auditLogs, rawBandAuth, rawBandFeed] = await Promise.all([
+const [config, regs, dnsData, inquiries, auditLogs, rawBandAuth, rawBandFeed, catalog] = await Promise.all([
   ServerStore.getConfig(Astro.locals.env),
   ServerStore.getRegistrations(Astro.locals.env),
   ServerStore.getGlobalDnsRecords(Astro.locals.env),
@@ -22,8 +24,10 @@ const [config, regs, dnsData, inquiries, auditLogs, rawBandAuth, rawBandFeed] = 
   ServerStore.getAuditLogs(Astro.locals.env, 80),
   getBandAuthSettings(Astro.locals.env, Astro.locals.origin),
   getBandFeedSettings(Astro.locals.env),
+  getOssHomeData(Astro.locals.env),
 ]);
 
+const selectedPicks = pickSlugs(config.branding.homePicks ?? catalog.automaticPicks);
 const bandAuth = toPublicBandAuthConfig(rawBandAuth);
 const bandFeed = toPublicBandFeedConfig(rawBandFeed, Astro.locals.env, Astro.locals.origin);
 
@@ -391,6 +395,22 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
     <!-- Tab 2: Branding & CMS -->
     <section data-spanel="cms" class="hidden">
       <div id="settings-cms-panel" class="rounded-xl border border-border bg-surface p-6 space-y-5 text-xs">
+        <fieldset class="space-y-2">
+          <legend>首页项目推荐</legend>
+          <p>自动内容版本 {catalog.edition?.revision ?? '尚未同步'}</p>
+          <label><input id="cms-auto-picks" type="checkbox" checked={!config.branding.homePicks} /> 跟随自动推荐（更改下方推荐位将切换为手动）</label>
+          <p class="text-text-muted">首个有效项目为主推荐，其余按顺序展示。空位和重复项会跳过，报道自动取项目最新关联内容。</p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            {[0,1,2,3].map(i => <label>推荐位 {i+1}
+              <select data-home-pick class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main">
+                <option value="">不展示</option>
+                {selectedPicks[i] && !catalog.projects.some(p => p.slug === selectedPicks[i]) &&
+                  <option selected value={selectedPicks[i]}>{selectedPicks[i]}（暂不可用）</option>}
+                {catalog.projects.map(p => <option value={p.slug} selected={selectedPicks[i] === p.slug}>{p.name}</option>)}
+              </select>
+            </label>)}
+          </div>
+        </fieldset>
         <Alert id="cms-form-error" variant="error" title="配置保存失败" hidden />
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -430,13 +450,13 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border pt-4">
           <div class="space-y-3">
-            <div class="font-semibold text-text-main">中文首屏文案 (ZH)</div>
-            <input id="cms-zh-title" value={config.content.zh.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+            <div class="font-semibold text-text-main">中文首屏文案 (ZH) · 留空跟随自动更新</div>
+            <input placeholder={catalog.edition?.heroTitle || "发现值得部署的开源项目"} id="cms-zh-title" value={config.content.zh.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
             <textarea id="cms-zh-sub" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main">{config.content.zh.heroSubtitle}</textarea>
           </div>
           <div class="space-y-3">
-            <div class="font-semibold text-text-main">英文首屏文案 (EN)</div>
-            <input id="cms-en-title" value={config.content.en.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
+            <div class="font-semibold text-text-main">英文首屏文案 (EN) · 留空跟随自动更新</div>
+            <input placeholder="Discover open source projects to deploy" id="cms-en-title" value={config.content.en.heroTitle} class="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-text-main" />
             <textarea id="cms-en-sub" rows="2" class="w-full rounded-lg border border-border bg-background p-3 text-sm text-text-main">{config.content.en.heroSubtitle}</textarea>
           </div>
         </div>
@@ -1076,6 +1096,10 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
   });
 
   // Save CMS Config
+  const autoPicks = document.querySelector<HTMLInputElement>('#cms-auto-picks')!;
+  document.querySelectorAll('[data-home-pick]').forEach(el => el.addEventListener('change', () => {
+    autoPicks.checked = false;
+  }));
   const saveCmsBtn = document.getElementById('save-cms-btn') as HTMLButtonElement | null;
   saveCmsBtn?.addEventListener('click', async () => {
     hideInlineAlert('cms-form-error');
@@ -1088,6 +1112,7 @@ const cacheNoticeText = '后端策略约 30 秒内生效，公开价格页边缘
         body: JSON.stringify({
           branding: {
             ...currentConfig.branding,
+            homePicks: autoPicks.checked ? null : Array.from(document.querySelectorAll<HTMLSelectElement>('[data-home-pick]'), el => el.value),
             siteName: (document.getElementById('cms-sitename') as HTMLInputElement).value,
             defaultTheme: (document.getElementById('cms-theme') as HTMLSelectElement).value,
             copyright: (document.getElementById('cms-copyright') as HTMLInputElement).value,
