@@ -17,7 +17,7 @@ import { safeJsonLd } from '../../lib/seo';
 import { ServerStore } from '../../lib/server/store';
 
 const [config, regs, dnsData, inquiries, auditLogs, rawBandAuth, rawBandFeed, catalog] = await Promise.all([
-  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getConfig(Astro.locals.env, { fresh: true }),
   ServerStore.getRegistrations(Astro.locals.env),
   ServerStore.getGlobalDnsRecords(Astro.locals.env),
   ServerStore.getInquiries(Astro.locals.env),

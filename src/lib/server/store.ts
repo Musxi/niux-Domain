@@ -361,10 +361,10 @@ export const ServerStore = {
   },
 
   // --- System Config ---
-  async getConfig(env: CloudflareEnv): Promise<SystemConfig> {
+  async getConfig(env: CloudflareEnv, options: { fresh?: boolean } = {}): Promise<SystemConfig> {
     if (env.DB) {
       const now = Date.now();
-      if (configMemo && now - configMemo.at < CONFIG_MEMO_TTL_MS) {
+      if (!options.fresh && configMemo && now - configMemo.at < CONFIG_MEMO_TTL_MS) {
         return structuredClone(configMemo.value);
       }
       try {
@@ -421,7 +421,7 @@ export const ServerStore = {
     operator = 'admin'
   ): Promise<{ config: SystemConfig; switchedLifecycleAffectedCount?: number }> {
     const clean = sanitizeSystemConfig(incoming);
-    const current = await this.getConfig(env);
+    const current = await this.getConfig(env, { fresh: true });
 
     const nextPlans = clean.plans
       ? {

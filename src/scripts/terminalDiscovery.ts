@@ -19,7 +19,7 @@ export function homePicks(data: V5Data, configured?: string[], title = '', subti
     const n = relatedNewsFor(data,x.slug).sort((a,b)=>(b.isoDate||b.date).localeCompare(a.isoDate||a.date))[0];
     return n ? `<button class="storyLink" data-news-id="${esc(n.id)}"><strong>${en?'Read':'读头条'}</strong>${esc(n.title)}</button>` : '';
   };
-  const view = en?'NiuX view':'NiuX 观点';
+  const viewLabel = (project: V5Project) => project.autoAdvice ? (en ? 'Deployment tip' : '部署提示') : (en ? 'NiuX view' : 'NiuX 观点');
   const shot = p.gallery[0];
   const gallery = shot ? `<div class="pick-gallery"><button id="bigShot" data-nx-lightbox="${esc(shot.src)}" data-nx-name="${esc(p.name)}"><img src="${esc(shot.src)}" alt="${esc(p.name)}"></button>
     <div class="pick-strip">${p.gallery.map((a,i)=>`<button data-pic="${esc(a.src)}" aria-label="${esc(p.name)} ${i+1}" aria-pressed="${i===0}"><img src="${esc(a.src)}" alt=""></button>`).join('')}</div></div>` : `<img class="coverArt" src="${esc(cover(p))}" alt="${esc(p.name)}">`;
@@ -27,14 +27,14 @@ export function homePicks(data: V5Data, configured?: string[], title = '', subti
   return heading + `<article class="mainpick">${gallery}
     <div class="pick-pitch"><div class="pline"><strong>${en?'Featured':'本期推荐'}</strong>${tags(p)}${save(p)}</div>
     <h2><button data-nx-detail="${esc(p.slug)}">${esc(p.name)}</button> <small>${esc(p.release?.tag || '')}</small></h2>
-    <h3>${esc(p.desc)}</h3><p>${esc(p.lead)}</p><p class="perspective"><strong>${p.autoAdvice ? (en ? 'Deployment tip' : '部署提示') : view}</strong>　${esc(p.view)}</p>
+    <h3>${esc(p.desc)}</h3><p>${esc(p.lead)}</p><p class="perspective"><strong>${viewLabel(p)}</strong>　${esc(p.view)}</p>
     <div class="pline"><button class="pick-go" data-nx-detail="${esc(p.slug)}">${en?'View project':'查看项目'} →</button>
     <button data-nx-detail="${esc(p.slug)}" data-install>${en?'Deployment':'部署方式'}</button>${locate(p)}</div>${story(p)}</div>
     <div class="pick-facts"><div class="pick-nums">${[['Stars',fmtStars(p.stars)],['Forks',fmtNum(p.forks)],[en?'Commits':'提交',fmtNum(p.commits)],[en?'Active weeks':'活跃周',p.weeks.length ? p.activeWeeks+'/'+p.weeks.length : '—']].map(([k,v])=>`<div><b>${v}</b>${k}</div>`).join('')}</div>
     ${spark(p.weeks,'pick-weeks')}<small>${p.weeks.length}${en?' weeks':' 周提交'}</small><small>${esc(p.language)} · ${esc(p.license)}</small></div></article>
     ${others.length ? `<div class="phead"><h2>${en?'Worth trying':'值得一试'}</h2><a href="${lib}">${en?'Project library':'浏览项目库'} →</a></div>
     <div class="triplet">${others.map(x=>`<article class="pickcard" data-nx-detail="${esc(x.slug)}" tabindex="0"><img class="coverArt" src="${esc(cover(x))}" alt="${esc(x.name)}">
-    <div class="pick-read"><div class="pline"><h3>${esc(x.name)}</h3>${save(x)}</div><b>${esc(x.desc)}</b><p><strong>${p.autoAdvice ? (en ? 'Deployment tip' : '部署提示') : view}</strong>　${esc(x.view)}</p>
+    <div class="pick-read"><div class="pline"><h3>${esc(x.name)}</h3>${save(x)}</div><b>${esc(x.desc)}</b><p><strong>${viewLabel(x)}</strong>　${esc(x.view)}</p>
     <div>${tags(x)}${locate(x)}</div><small class="pickMeta">★ ${fmtStars(x.stars)} · ${x.weeks.length}${en?' weeks':' 周'} ${fmtNum(x.commits)} ${en?'commits':'次提交'}</small>${story(x)}</div></article>`).join('')}</div>` : ''}
     <div class="phead"><h2>${en?'Browse by deployment environment':'按部署环境发现'}</h2><a href="${lib}">${en?'All projects':'全部项目'} →</a></div>
     <div class="pick-paths">${envs.map(e=>`<a href="${lib}?env=${encodeURIComponent(e)}">${esc(envLabel(e, data.lang))}　<strong>${projects.filter(x=>x.env.includes(e)).length}</strong></a>`).join('')}</div>`;

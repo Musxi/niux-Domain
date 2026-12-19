@@ -1915,6 +1915,8 @@ test('project library layouts share project content, links, and real screenshot 
   assert.ok(!page.includes('部署指南') && page.includes('data-nx-checklist'));
   assert.ok(!projectBody(data, {...sample, weeks: []}).includes('/0 周'));
   assert.ok(!homePicks(data, []).includes('mainpick'));
+  const mixed = homePicks({ ...data, projects: [data.projects[0], { ...data.projects[1], autoAdvice: true, view: '自动建议' }] }, data.projects.slice(0, 2).map(p => p.slug));
+  assert.match(mixed, /NiuX 观点[\s\S]*部署提示<\/strong>　自动建议/);
   const single = homePicks(data, ['missing', sample.slug, sample.slug]);
   assert.ok(single.includes('data-nx-detail="kitesurf"') && !single.includes('pickcard'));
   const en = buildTerminalClientData(await getOssHomeData({ ALLOW_OSS_DEMO: 'true' }, 'en'), 'en') as unknown as typeof data;

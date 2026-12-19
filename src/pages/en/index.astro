@@ -9,7 +9,7 @@ import { getOssHomeData } from '../../lib/server/ossStore';
 
 const lang = 'en';
 const [config, oss, zones] = await Promise.all([
-  ServerStore.getConfig(Astro.locals.env),
+  ServerStore.getConfig(Astro.locals.env, { fresh: true }),
   getOssHomeData(Astro.locals.env, lang),
   ServerStore.getZones(Astro.locals.env),
 ]);
