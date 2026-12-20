@@ -276,9 +276,23 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: node scripts/sync-site-content.mjs
 
+  news-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.probe.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: probe
+        env:
+          NIUX_SITE_URL: ${{ secrets.NIUX_SITE_URL }}
+        run: node scripts/news/capability.mjs
+
   translate:
-    needs: maintain
-    if: ${{ !cancelled() && vars.NIUX_NEWS_TRANSLATION != 'false' }}
+    needs: [maintain, news-api]
+    if: ${{ !cancelled() && needs.news-api.outputs.ready == 'true' && vars.NIUX_NEWS_TRANSLATION != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -317,8 +331,8 @@ jobs:
         run: node scripts/news/exchange.mjs publish
 
   audit:
-    needs: [maintain, translate]
-    if: ${{ !cancelled() }}
+    needs: [maintain, translate, news-api]
+    if: ${{ !cancelled() && needs.news-api.outputs.ready == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:

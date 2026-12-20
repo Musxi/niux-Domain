@@ -44,8 +44,7 @@ const unique = <T,>(list: T[]): T[] => Array.from(new Set(list));
 export function initialNewsTab(items: readonly NewsFilterItem[], requested: string | null): NewsTab {
   const curated = items.filter(item => item.headline).length;
   if (!curated || requested === 'updates') return 'updates';
-  if (requested === 'headlines' || curated === items.length) return 'headlines';
-  return curated >= 3 && items.some(n => n.headline && n.kind !== 'release') ? 'headlines' : 'updates';
+  return 'headlines';
 }
 
 export function defaultNewsFilterState(): NewsFilterState {

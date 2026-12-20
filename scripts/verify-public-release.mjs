@@ -44,7 +44,7 @@ async function read(path, type = 'json', expected = 200) {
     if (path.endsWith('/news') && page.news.length) {
       const feed = body.match(/<div\b[^>]*id="v5FeedList"[^>]*>\s*<article\b[^>]*class="(hlItem|feedItem)\b/);
       const curated = page.news.filter(item => item.headline).length;
-      const expected = curated === page.news.length || (curated >= 3 && page.news.some(n => n.headline && n.kind !== 'release')) ? 'hlItem' : 'feedItem';
+      const expected = curated > 0 ? 'hlItem' : 'feedItem';
       check(path + ' first article', feed?.[1] === expected, {expected, actual: feed?.[1] ?? 'empty'});
     }
     return page;

@@ -287,10 +287,11 @@ function newsViewFromRow(row: NewsRow, payload: FeedDelivery, projects: OssProje
   const origin = originOf(n.title, n.body || n.summary, n.tags, asString(payload.url), n.citations);
   const editorial = row.headline === 1;
   const clean = (value: string) => /^(?:Article URL:|Comments URL:|Comments$|点击查看原文|Read more\b)/i.test(value) ? '' : value;
-  const brief = clean(n.summary);
-  const body = clean(n.body);
-  const lang = textLocale(n.title, brief || body, ext?.language || ext?.locale);
+  const lang = textLocale(n.title, '', ext?.language || ext?.locale);
   if (!lang) return;
+  const localized = (text: string) => textLocale(text, '') === lang ? text : '';
+  const brief = localized(clean(n.summary));
+  const body = localized(clean(n.body));
   const date = new Date(n.publishedAt || row.published_at || '');
   if (!Number.isFinite(date.valueOf()) || date.valueOf() > Date.now() + 3600000) return;
   const published = shanghaiDate(date.valueOf());
@@ -303,7 +304,7 @@ function newsViewFromRow(row: NewsRow, payload: FeedDelivery, projects: OssProje
     relatedSlug: asString(payload.relatedSlug) || undefined,
     tags: raw ? n.tags.filter(x => !n.citations.some(c => c.label === x)) : n.tags,
     brief: brief || (raw ? body.slice(0,240) : ''), body: body || undefined,
-    note: asString(row.note), opinion: asString(row.opinion),
+    note: localized(asString(row.note)), opinion: localized(asString(row.opinion)),
     citations: raw || origin.article ? origin.selected : n.citations,
     editorial, badge: asString(row.badge), source_kind: 'd1',
   }, projects, raw);
@@ -344,8 +345,9 @@ export async function translationCandidates(env: CloudflareEnv) {
   return {site, candidates: selectCandidates(rows, projects)};
 }
 
-async function readNewsFromD1(db: D1Database, site: string, id?: string) {
-  const [rows, translations] = await Promise.all([newsRows(db,site,id), readTranslations(db,site)]);
+async function readNewsFromD1(env: CloudflareEnv, site: string, id?: string) {
+  const db = env.DB!;
+  const [rows, translations] = await Promise.all([newsRows(db,site,id), env.NIUX_NEWS_TRANSLATION_READ === 'false' ? new Map() : readTranslations(db,site)]);
   return {rows, translations};
 }
 
@@ -357,7 +359,7 @@ export async function getOssNewsDetail(env: CloudflareEnv, id: string, lang: Oss
       return releaseStories(data.projects,lang).find(n => n.id === id) ?? null;
     }
     const [feed, projects] = await Promise.all([
-      readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site, id)),
+      readFeedReferenceSite(env).then(site => readNewsFromD1(env, site, id)),
       readProjectsFromD1(env.DB),
     ]);
     const [candidate] = selectCandidates(feed.rows, projects);
@@ -393,7 +395,7 @@ export async function getOssHomeData(env: CloudflareEnv, lang: OssNewsLocale = '
   if (env.DB) {
     const [catalog, headlines, stars] = await Promise.allSettled([
       readProjectsFromD1(env.DB),
-      readFeedReferenceSite(env).then(site => readNewsFromD1(env.DB!, site)),
+      readFeedReferenceSite(env).then(site => readNewsFromD1(env, site)),
       readStarWeeksFromD1(env.DB),
     ]);
     if (catalog.status === 'fulfilled') { d1Projects = catalog.value; projectsSource = 'd1'; }

@@ -17,7 +17,7 @@ test('content audit rejects empty SSR, broken associations, stale Feed, unexpect
   assert.ok(errors({news:news.map(n => ({...n,kind:'release'}))}).includes('no recent Feed stories'));
   assert.ok(errors({news:news.map(n => ({...n,isoDate:'2026-12-16'}))}).includes('no recent Feed stories'));
   assert.ok(errors({news:news.map(n => ({...n,relatedSlug:'unknown'}))}).includes('missing linked project'));
-  assert.ok(errors({news:news.map(n => ({...n,title:'Title',brief:''}))}).includes('language mismatch'));
+  assert.ok(errors({news:news.map(n => ({...n,title:'Title',brief:'中文摘要'}))}).includes('language mismatch'));
   assert.ok(errors({projects:[{...data.projects[0],snapshotDate:'2026-12-15'}]}).includes('stale project snapshots'));
 });
 

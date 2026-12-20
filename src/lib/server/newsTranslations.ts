@@ -62,10 +62,13 @@ export function validTranslation(candidate: NewsCandidate, result: Translation) 
   const input = translationInput(candidate);
   if (input.seq !== result.seq || input.id !== result.id || input.target !== result.target) return false;
   const text = result.title + ' ' + result.brief;
-  if (textLocale(result.title,result.brief) !== result.target ||
+  if (textLocale(result.title,'') !== result.target ||
+      (result.brief && textLocale(result.brief,'') !== result.target) ||
       /https?:\/\/|<[^>]+>|(.)\1{6}|(.{4,40})\2{3}/iu.test(text)) return false;
   if (result.target === 'zh' && !/\p{Script=Han}/u.test(result.title) && result.title !== input.title) return false;
   if (result.title === input.title && (!result.brief || result.brief === input.brief)) return false;
+  const numbers = (s:string) => (s.match(/\d+(?:\.\d+)*/g) || []).sort().join('|');
+  if (numbers(input.title) !== numbers(result.title) || numbers(input.brief) !== numbers(result.brief)) return false;
   if (input.preserve.some(token => !result.title.includes(token))) return false;
   if (Boolean(result.brief) !== Boolean(input.brief)) return false;
   if (result.target === 'en' && /\p{Script=Han}/u.test(text)) return false;

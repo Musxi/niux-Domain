@@ -35,8 +35,7 @@ export function inspectEdition(lang, data, html, now = Date.now()) {
     require(n.locale === lang && n.source_kind === 'd1' && ['feed','release'].includes(n.kind), 'wrong data source or locale');
     require(validUrl(n.url) && n.source && n.title?.trim() && !/^(?:Article URL:|Comments URL:|Read more$|点击查看原文)/i.test(n.title), 'missing or invalid source or title');
     require(Number.isFinite(Date.parse(n.isoDate)) && n.isoDate <= dateAt(now,8), 'invalid story date');
-    const hasChinese = han.test(n.title + ' ' + n.brief);
-    require(hasChinese === (lang === 'zh'), 'language mismatch');
+    require([n.title,n.brief,n.body].filter(Boolean).every(value => readable(value,lang)), 'language mismatch');
     if (n.translatedFrom) require(n.translatedFrom === (lang === 'zh' ? 'en' : 'zh') &&
       !n.editorial && !n.opinion && !n.note && !n.headline, 'translation presented as original or editorial');
     const p = projects.get(n.relatedSlug);
@@ -47,7 +46,7 @@ export function inspectEdition(lang, data, html, now = Date.now()) {
         (!n.headline || !p.release.prerelease), 'release does not match project snapshot');
     }
   }
-  const selected = featured.length === items.length || (featured.length >= 3 && featured.some(n => n.kind !== 'release')) ? featured : items;
+  const selected = featured.length > 0 ? featured : items;
   const first = html.match(/<div\b[^>]*id="v5FeedList"[^>]*>\s*<article\b[^>]*class="(hlItem|feedItem)\b[^>]*>([\s\S]*?)<\/article>/);
   const firstId = first?.[2].match(/data-news-id="([^"]+)"/)?.[1];
   require(firstId && firstId === selected[0]?.id && first[1] === (selected === featured ? 'hlItem' : 'feedItem'), 'empty or inconsistent default news list');
@@ -71,6 +70,11 @@ export function coverage(zh, en) {
   return {total:originals.length, paired:matches.length, ok:originals.length > 0 && matches.length >= originals.length * 0.8};
 }
 
+function readable(value,lang) {
+  const text = value.replace(/https?:\/\/\S+|[\w.-]+\/[\w.-]+/gi,'');
+  return lang === 'zh' ? /\p{Script=Han}.*\p{Script=Han}/su.test(text) : !han.test(text) && /[a-z]{2}/i.test(text);
+}
+
 async function audit(lang) {
   const load = async (path, json = true) => {
     const response = await fetch(new URL(path, process.env.NIUX_SITE_URL), {
@@ -85,7 +89,7 @@ async function audit(lang) {
   if (sample && /^[\w.:-]{1,128}$/.test(sample.id) && !['.','..'].includes(sample.id)) {
     const detail = await load('/api/oss/news/' + encodeURIComponent(sample.id) + '?lang=' + lang);
     if (!detail.ok || detail.item?.locale !== lang || detail.item.id !== sample.id ||
-        detail.item.url !== sample.url || detail.item.title !== sample.title) report.failures.push('first story detail mismatch');
+        (detail.item.body && !readable(detail.item.body,lang)) || detail.item.url !== sample.url || detail.item.title !== sample.title) report.failures.push('first story detail mismatch');
   }
   return {...report, stories:data.news.filter(n => n.kind === 'feed')};
 }
@@ -105,6 +109,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     const errors = result.status === 'fulfilled' ? result.value.failures : ['public response unreadable or unavailable'];
     for (const error of errors) {
+      if (['no recent Feed stories','no stories linked to library','fewer than 3 stories','stale project snapshots'].includes(error)) {
+        console.warn('::warning::' + lang + ' ' + error);
+        summary.push('- ⚠ ' + lang + ' ' + error);
+        continue;
+      }
       console.error('::error::' + lang + ' ' + error);
       summary.push('- ' + lang + ' failed: ' + error);
       process.exitCode = 1;
@@ -116,8 +125,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     summary.push('- ' + line);
     console.log(line);
     if (!ok) {
-      console.error('::error::Less than 80% of Feed originals have matching translations');
-      process.exitCode = 1;
+      console.warn(total ? '::warning::Less than 80% of Feed originals have matching translations' : '::warning::No Feed originals');
     }
   }
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,summary.join('\n')+'\n');

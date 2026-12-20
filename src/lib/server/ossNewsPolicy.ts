@@ -13,13 +13,16 @@ const safeUrl = (input?: string) => {
   return u.href;
 };
 
-export function textLocale(title: string, excerpt: string, hint?: unknown): Lang | undefined {
-  const sample = (title + ' ' + excerpt.slice(0, 240)).replace(/https?:\/\/\S+/gi, '');
+export function textLocale(title: string, _excerpt: string, hint?: unknown): Lang | undefined {
+  const sample = title.replace(/https?:\/\/\S+|\b[\w.-]+\/[\w.-]+|\bv?\d+(?:\.\d+)*\b/gi, ' ').trim();
   const declared = typeof hint === 'string' ? hint.trim().toLowerCase().split(/[-_]/)[0] : '';
   if (declared && !['zh','en','und'].includes(declared)) return;
   // Locale metadata is a hint. A mixed cluster may have inherited another item's locale.
   if (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]/u.test(sample)) return;
-  if (/\p{Script=Han}/u.test(sample)) return 'zh';
+  const han = sample.match(/\p{Script=Han}/gu)?.length ?? 0;
+  const words = sample.match(/[a-z]{2,}/gi)?.length ?? 0;
+  if (han) return han >= 2 && words <= han * 2 ? 'zh' : undefined;
+  if (words < 2) return;
   if (!/[a-z]{2}/i.test(sample)) return;
   if (declared !== 'en' && (/[¿¡ßñçœ]/i.test(sample) ||
       /\b(?:der|die|das|für|und|avec|une|pour|des|les|est|sur|los|las|para|una|del|uma|com|que|gli|della)\b/i.test(sample.replace(/[\w.-]+\/[\w.-]+/g,'')))) return;
@@ -82,7 +85,7 @@ export function qualifyNews(item: OssNewsView, projects: ProjectRef[], passthrou
   if (passthrough && repoPattern.test(item.title) && item.title.toLowerCase() !== repo.toLowerCase()) return;
   const en = item.locale === 'en';
   const important = isOss && /首次开源|新项目|重大更新|基金会|治理|\b(?:first release|new project|major release|open[- ]sources|foundation|governance)\b/i.test(item.title);
-  const headline = Boolean(item.editorial || (important && item.url && (item.brief || item.body)));
+  const headline = Boolean(item.editorial || (important && item.url && (item.body || item.brief || '').trim().length >= (en ? 160 : 60)));
   const badge = item.editorial ? item.badge || (en ? 'Editor’s pick' : '编辑精选')
     : headline ? en ? 'Open source' : '开源动态' : '';
   return {...item, relatedSlug: project?.slug, headline, badge};
@@ -102,11 +105,11 @@ export function releaseStories(projects: OssProjectView[], lang: Lang, now = Dat
     if (id.length > 128) continue;
     const url = 'https://github.com/' + p.repo + '/releases/tag/' + r.tag;
     const preview = r.prerelease || /(?:^|[.-])(?:alpha|beta|rc|preview|canary|dev|nightly)\d*/i.test(r.tag);
-    const headline = age <= 7 && !preview;
-    const badge = headline ? en ? 'Release' : '版本发布' : '';
+    const headline = false;
+    const badge = '';
     const title = en ? p.name + ' ' + r.tag + (preview ? ' preview' : ' released')
       : p.name + ' 发布' + (preview ? '预览版 ' : ' ') + r.tag;
-    const brief = p.desc || p.headline;
+    const brief = en ? 'See the release notes for changes and upgrade instructions.' : '具体变更和升级说明请查阅原始发布记录。';
     const body = en
       ? 'On ' + r.date + ', ' + p.repo + ' published ' + r.tag + ' on GitHub. ' +
         (preview ? 'This is a pre-release. ' : '') + 'See the release notes for changes and upgrade instructions.'

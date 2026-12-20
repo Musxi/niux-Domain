@@ -571,7 +571,7 @@ test('raw news needs source evidence and project matching cannot borrow cluster 
   assert.equal(qualifyNews(item,[],true),undefined);
   assert.equal(qualifyNews(item,[],false),undefined);
   assert.equal(qualifyNews({...item,title:'Open source hosting fees were refunded'},[],true)?.headline,false);
-  assert.equal(qualifyNews({...item,title:'Open source foundation governance', brief:'Full report'},[],true)?.headline,true);
+  assert.equal(qualifyNews({...item,title:'Open source foundation governance', brief:'Full report',body:''},[],true)?.headline,false);
   assert.equal(qualifyNews({...item,editorial:true},[],true)?.headline,true);
   const project = {slug:'immich',repo:'immich-app/immich',repoUrl:links[0].url,name:'Immich'};
   const linked = {...item,title:'immich-app/immich',url:links[0].url};
@@ -588,6 +588,10 @@ test('raw news needs source evidence and project matching cannot borrow cluster 
   assert.equal(textLocale('Das neue Open Source Projekt','','de-DE'),undefined);
   assert.equal(textLocale('Nouveau projet pour les développeurs',''),undefined);
   assert.equal(textLocale('日本語のニュース',''),undefined);
+  assert.equal(textLocale('Open source news','中文摘要','zh'),'en');
+  assert.equal(textLocale('org/repo','中文摘要'),undefined);
+  assert.equal(textLocale('GitHub 开源项目发布 v2.0',''),'zh');
+  assert.equal(textLocale('Open source news 中',''),undefined);
   assert.equal(textLocale('2026.1.5',''),undefined);
 });
 
@@ -614,7 +618,7 @@ test('release stories are recent, verified, standalone and bilingual, with previ
   const today = Date.parse('2026-05-04');
   const [zh] = releaseStories([p],'zh',today);
   const [en] = releaseStories([p],'en',today);
-  assert.equal(zh.headline,true);
+  assert.equal(zh.headline,false);
   assert.equal(zh.id,en.id);
   assert.equal(zh.url,en.url);
   assert.notEqual(zh.title,en.title);
@@ -1509,6 +1513,10 @@ test('live translation endpoint scopes by site and revision, preserves originals
     assert.equal((await (await send({plan:true})).json() as any).items.length,0);
     const localized = await getOssNewsDetail(env,id,'zh');
     assert.equal(localized?.translatedFrom,'en');
+    const paused = {...env,NIUX_NEWS_TRANSLATION_READ:'false'};
+    assert.equal(await getOssNewsDetail(paused,id,'zh'),null);
+    assert.equal((await getOssNewsDetail(paused,id,'en'))?.title,title);
+    assert.equal(validTranslation(candidates[0],{...result,brief:'Original summary'}),false);
     assert.equal(localized?.originalTitle,title);
     assert.equal(localized?.title,result.title);
     assert.equal(localized?.body,undefined);

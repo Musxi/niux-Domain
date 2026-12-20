@@ -5,6 +5,7 @@ export const GET: APIRoute = () => {
   return new Response(
     JSON.stringify({
       ok: true,
+      newsContract: 1,
       version: DISPLAY_VERSION,
       timestamp: Date.now(),
     }),
