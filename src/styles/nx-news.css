@@ -168,3 +168,15 @@
 @media (prefers-reduced-motion: reduce) {
   .feedThumb img, .filterChip, .feedThumb, .filterToggle, .filterCaret, .filterActiveChip { transition: none; }
 }
+
+.newsSide .sidePanel summary {font-weight:700;cursor:pointer}
+.newsSide .sidePanel[open] summary {margin-bottom:14px}
+.newsSide .sidePanel small {font:11px var(--mono);color:var(--muted)}
+.ecoBoard summary small {float:right;padding-top:4px}
+.ecoBars rect:focus,.ecoBars rect:hover {fill:var(--ink);opacity:1}
+.ecoLangRow span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ecoIndexRow {display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:9px 0;font-size:13px}
+.ecoIndexRow button {background:none;border:none;color:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.ecoIndexRow button:hover,.ecoIndexRow button+button,.ecoIndex a {color:var(--accent)}
+.ecoIndexRow button+button {white-space:nowrap;font-size:12px}
+.ecoIndex a {display:block;font-size:13px;margin-top:10px}

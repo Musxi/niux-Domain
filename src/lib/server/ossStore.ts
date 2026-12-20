@@ -27,6 +27,7 @@ export interface OssProjectView extends OssProject {
   repoDescription?: string;
   starsText: string;
   source: DataSource;
+  activityDate?: string;
   snapshotDate: string;
 }
 
@@ -158,6 +159,7 @@ async function readProjectsFromD1(db: D1Database): Promise<OssProjectView[]> {
     const gallery = parseJson<string[]>(row.gallery_json, []);
     const name = row.display_name || row.name;
     return {
+      activityDate: coverage.activityFrom || snapshotDate,
       verifiedRelease: standalone && coverage.releases === 'ok',
       repoDescription: standalone ? [coverage.repoDescription, ...parseJson<string[]>(coverage.features, [])]
         .filter(Boolean).join(' · ') : undefined,
@@ -328,12 +330,19 @@ async function newsRows(db: D1Database, site: string, id?: string) {
   return result.results;
 }
 
-function selectCandidates(rows: NewsRow[], projects: OssProjectView[]): NewsCandidate[] {
+type Exclusions = { language:number; source:number; other:number };
+function selectCandidates(rows: NewsRow[], projects: OssProjectView[], excluded?:Exclusions): NewsCandidate[] {
   const results: NewsCandidate[] = [];
   for (const row of rows) {
     const payload = parseJson<FeedDelivery | null>(row.delivery_json, null);
     const item = payload && newsViewFromRow(row, payload, projects);
     if (item) results.push({item, seq: row.change_seq});
+    else if (excluded && payload) {
+      const n = normalizeDelivery(payload);
+      if (!textLocale(n.title,'',payload.extensions?.language || payload.extensions?.locale)) excluded.language++;
+      else if (!originOf(n.title,n.body || n.summary,n.tags,asString(payload.url),n.citations).url) excluded.source++;
+      else excluded.other++;
+    } else if (excluded) excluded.other++;
   }
   return results;
 }
@@ -342,7 +351,8 @@ export async function translationCandidates(env: CloudflareEnv) {
   if (!env.DB) throw new Error('D1 unavailable');
   const site = await readFeedReferenceSite(env);
   const [rows, projects] = await Promise.all([newsRows(env.DB, site), readProjectsFromD1(env.DB)]);
-  return {site, candidates: selectCandidates(rows, projects)};
+  const excluded = {language:0,source:0,other:0};
+  return {site, candidates: selectCandidates(rows, projects, excluded), received:rows.length,excluded};
 }
 
 async function readNewsFromD1(env: CloudflareEnv, site: string, id?: string) {

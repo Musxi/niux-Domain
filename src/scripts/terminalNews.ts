@@ -15,6 +15,9 @@ function initNews(): void {
   const page = maybePage;
   const isEn = data.lang === 'en';
   const overview = data.overview;
+  if (window.innerWidth <= 1040) {
+    page.querySelectorAll<HTMLDetailsElement>('.newsSide details').forEach(el=>el.open=false);
+  }
   const params = new URLSearchParams(window.location.search);
   const state: NewsFilterState & { limit: number; libEnv: string } = {
     tab: initialNewsTab(data.news, params.get('tab')),
@@ -274,13 +277,12 @@ function initNews(): void {
     const list = filterNewsItems(sortedNews, data.projects, state);
     const side = page.querySelector<HTMLElement>('.newsSide');
     if (side) {
-      const open = side.querySelector('details')?.open ?? window.innerWidth > 1040;
-      const html = relatedPanel(data,list,state.project);
+      const expanded = new Map(Array.from(side.querySelectorAll('details'), el=>[el.className, el.open]));
+      const html = relatedPanel(data,list,state.project,state);
       side.hidden = !html;
       side.parentElement?.classList.toggle('noRelated',!html);
       side.innerHTML = html;
-      const details = side.querySelector('details');
-      if (details) details.open = open;
+      for (const el of side.querySelectorAll('details')) el.open = expanded.get(el.className) ?? window.innerWidth > 1040;
     }
     const visible = list.slice(0, state.limit);
     const summary = $('feedSummary');

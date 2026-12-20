@@ -243,7 +243,7 @@ const activeFilterCount = activeEntries.length + (state.project ? 1 : 0);
 const activeChipsHtml = activeEntries.map(({ key, label, value }) => `<button type="button" class="filterActiveChip" data-clear-filter="${key}" aria-label="${esc(copy.removeFilter(label))}"><span class="filterActiveKey">${esc(label)}</span>${esc(value)}<span class="filterActiveX" aria-hidden="true">✕</span></button>`).join('');
 const filterExpanded = activeEntries.length > 0;
 
-const panel = relatedPanel(client,filtered,state.project);
+const panel = relatedPanel(client,filtered,state.project,state);
 ---
 
 <div class="v5-news" data-v5-news-page data-nx-lang={lang}>

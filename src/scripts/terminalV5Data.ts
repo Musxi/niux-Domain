@@ -75,7 +75,7 @@ export interface V5News {
 export interface V5Overview {
   trends: Record<string, { key: string; label: string; count: number; weeks: number[]; commits: number }>;
   ranking: Array<{ slug: string; name: string; commits: number; stars: number; language: string }>;
-  eco: { weekly: number[]; langs: V5LangShare[]; envs: Array<{ name: string; count: number }>; totalCommits: number };
+  eco: { weekly: number[]; langs: V5LangShare[]; envs: Array<{ name: string; count: number }>; totalCommits: number; repositories:number; validWeeks:number; validLanguages:number; weekEnd:string };
 }
 
 export interface V5Data {
@@ -216,11 +216,14 @@ export function typeLabelOf(data: Pick<V5Data, 'overview'>, key: string): string
   return data.overview.trends[key]?.label || key;
 }
 
-export function ecoBarsSvg(weekly: number[], lang = 'zh'): string {
+export function ecoBarsSvg(weekly: number[], lang = 'zh', cutoff = ''): string {
   const w = 400, h = 84, n = Math.max(1, weekly.length), max = Math.max(1, ...weekly), gap = 2, bw = (w - gap * (n - 1)) / n;
   const bars = weekly.map((v, i) => {
+    const end = new Date(cutoff);
+    const week = Number.isFinite(end.getTime()) ? new Date(end.getTime() - (end.getUTCDay() + 7 * (n-1-i)) * 86400000).toISOString().slice(0,10) : String(i+1);
+    const label = week + ' · ' + v + (lang === 'en' ? ' commits' : ' 次提交');
     const bh = Math.max(2, (Number(v || 0) / max) * (h - 8));
-    return `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="var(--accent)" opacity="${i >= n - 13 ? '.92' : '.42'}"/>`;
+    return `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="var(--accent)" opacity="${i >= n - 13 ? '.92' : '.42'}" tabindex="0" aria-label="${label}"><title>${label}</title></rect>`;
   }).join('');
   const label = lang === 'en' ? '52-week commit bars' : '全库 52 周提交柱图';
   return `<svg class="ecoBars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${label}">${bars}</svg>`;

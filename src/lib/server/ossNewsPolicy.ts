@@ -111,10 +111,8 @@ export function releaseStories(projects: OssProjectView[], lang: Lang, now = Dat
       : p.name + ' 发布' + (preview ? '预览版 ' : ' ') + r.tag;
     const brief = en ? 'See the release notes for changes and upgrade instructions.' : '具体变更和升级说明请查阅原始发布记录。';
     const body = en
-      ? 'On ' + r.date + ', ' + p.repo + ' published ' + r.tag + ' on GitHub. ' +
-        (preview ? 'This is a pre-release. ' : '') + 'See the release notes for changes and upgrade instructions.'
-      : p.repo + ' 于 ' + r.date + ' 在 GitHub 发布了 ' + r.tag + '。' +
-        (preview ? '这是预发布版本。' : '') + '具体变更和升级说明请查阅原始发布记录。';
+      ? 'On ' + r.date + ', ' + p.repo + ' published ' + r.tag + ' on GitHub.' + (preview ? ' This is a pre-release.' : '')
+      : p.repo + ' 于 ' + r.date + ' 在 GitHub 发布了 ' + r.tag + '。' + (preview ? '这是预发布版本。' : '');
     out.push({id, locale: lang, year: r.date.slice(0,4), date: r.date.slice(5).replace('-','.'),
       publishedAt: r.date, topic: 'updates', source: 'GitHub Releases', source_kind:'d1', kind:'release',
       title, url, relatedSlug: p.slug, tags: [en ? 'Release' : '版本发布'], brief, body, note:'', opinion:'',

@@ -344,7 +344,7 @@ export async function collectOssSnapshots(
     let peak = 0;
     if (activity.ok && Array.isArray(activity.data)) {
       const sliced = activity.data.slice(-52).map((week) => Math.max(0, Number(week?.total) || 0));
-      weeks = Array.from({ length: 52 }, (_, index) => sliced[index] ?? 0);
+      weeks = sliced;
       commits = weeks.reduce((sum, value) => sum + value, 0);
       activeWeeks = weeks.filter((value) => value > 0).length;
       peak = weeks.length ? Math.max(...weeks) : 0;

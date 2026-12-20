@@ -1,5 +1,5 @@
 import { pickSlugs } from '../lib/homeRecommendations';
-import { envLabel, libraryHref, esc, fmtNum, fmtStars, icon, newsProjectHref, projectUpdateOf, relatedNewsFor, resolveArt, spark, type V5Data, type V5Project, type V5News } from './terminalV5Data';
+import { ecoBarsSvg, envLabel, libraryHref, esc, fmtNum, fmtStars, icon, newsProjectHref, projectUpdateOf, relatedNewsFor, resolveArt, spark, type V5Data, type V5Project, type V5News } from './terminalV5Data';
 
 function cover(p: V5Project) {
   return ['kuma', 'coolify', 'ollama'].includes(p.slug) && !p.gallery.length ? '/images/'+p.slug+'.svg' : resolveArt(p).src;
@@ -82,13 +82,36 @@ export function libraryShelf(data: V5Data, items: V5Project[], layout: string) {
   return items.length ? `<div class="${layout==='list'?'libRows':'libBlocks'}">${items.map(projectItemHtml).join('')}</div>` : '';
 }
 
-export function relatedPanel(data: V5Data, rows: V5News[], selected: string) {
+export function relatedPanel(data: V5Data, rows: V5News[], selected: string, filters = {env:'',type:'',lang:''}) {
+  const eco = data.overview.eco;
   const en = data.lang === 'en';
   const counts = new Map<string,number>();
   for (const n of rows) if(n.relatedSlug) counts.set(n.relatedSlug,(counts.get(n.relatedSlug)||0)+1);
-  const items = [...counts].sort((a,b)=>b[1]-a[1]).flatMap(([slug,count])=>{
-    const p = data.projects.find(x=>x.slug===slug);
-    return p ? [`<section><div><button data-nx-detail="${esc(slug)}">${esc(p.name)} ↗</button>${selected?`<button data-clear-project>${en?'Clear':'移除筛选'} ×</button>`:`<button data-only="${esc(slug)}">${count} ${en?(count===1?'story':'stories'):'条'} ›</button>`}</div><p>${esc(p.desc)}</p></section>`] : [];
-  });
-  return items.length ? `<details class="linked" open><summary>${en?'Related projects':'相关项目'} · ${items.length}</summary>${items.join('')}<a href="${en?'/en':''}/projects${counts.size===1?'?project='+encodeURIComponent([...counts.keys()][0]):''}">${en?'Project library':'浏览项目库'} →</a></details>` : '';
+  const projects = data.projects.filter(p => (!filters.env || p.env.includes(filters.env)) &&
+    (!filters.type || p.types.includes(filters.type)) && (!filters.lang || p.language === filters.lang))
+    .sort((a,b)=>(counts.get(b.slug)||0)-(counts.get(a.slug)||0));
+  const params = new URLSearchParams();
+  if (filters.env) params.set('env', filters.env);
+  if (filters.type) params.set('type', filters.type);
+  if (selected) params.set('project', selected);
+  const index = projects.map(p=>{
+    const count = counts.get(p.slug);
+    const action = p.slug === selected ? `<button data-clear-project>${en?'Clear':'清除'} ×</button>`
+      : count ? `<button data-only="${esc(p.slug)}">${count} ${en?(count===1?'story':'stories'):'条报道'} ›</button>` : '';
+    return `<div class="ecoIndexRow"><button data-nx-detail="${esc(p.slug)}">${esc(p.name)} ↗</button>${action || `<small>${esc(p.language)}</small>`}</div>`;
+  }).join('');
+  const list = `<details class="sidePanel ecoIndex" open><summary>${en?'Project index':'项目库索引'} · ${projects.length}</summary>
+    ${index || (en?'No matching projects':'没有匹配的项目')}
+    <a href="${en?'/en':''}/projects${params.size?'?'+esc(params.toString()):''}">${en?'Project library':'浏览项目库'} →</a></details>`;
+  const metrics = `<details class="sidePanel ecoBoard" open>
+    <summary>${en?'Open source activity':'开源生态'} <small>${en?'Library':'全库'} · ${esc(data.snapshotDate)}</small></summary>
+    ${eco.weekly.length ? `<div class="ecoTotal"><b>${fmtNum(eco.totalCommits)}</b><span>${en?'commits · 52 weeks':'次提交 · 近 52 周'}</span></div>
+      ${ecoBarsSvg(eco.weekly,data.lang,eco.weekEnd)}
+      <small>${en?'Repositories':'覆盖仓库'} ${eco.validWeeks} / ${eco.repositories}</small>` : ''}
+    ${eco.langs.length ? `<section class="ecoSub"><h3>${en?'Average language mix':'仓库平均语言构成'} · ${eco.validLanguages}</h3>
+      <div class="ecoLangs">${eco.langs.map(l=>`<div class="ecoLangRow"><span>${esc(l.name)}</span><div class="ecoLangBar"><i style="width:${l.pct}%"></i></div><b>${l.pct}%</b></div>`).join('')}</div></section>` : ''}
+    ${eco.envs.length ? `<section class="ecoSub"><h3>${en?'Projects by environment':'部署环境 · 项目数'}</h3>
+      <div class="ecoEnvRow">${eco.envs.map(e=>`<span>${esc(envLabel(e.name,data.lang))} <b>${e.count}</b></span>`).join('')}</div></section>` : ''}
+    </details>`;
+  return selected ? list + metrics : metrics + list;
 }

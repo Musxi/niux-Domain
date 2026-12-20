@@ -22,6 +22,9 @@ const TYPE_DEFS: TypeDef[] = [
 ];
 
 interface OverviewProject {
+  repo?: string;
+  snapshotDate?: string;
+  activityDate?: string;
   slug: string;
   name: string;
   category?: string;
@@ -64,6 +67,10 @@ export interface OssOverview {
     langs: Array<{ name: string; pct: number }>;
     envs: Array<{ name: string; count: number }>;
     totalCommits: number;
+    repositories: number;
+    validWeeks: number;
+    validLanguages: number;
+    weekEnd: string;
   };
 }
 
@@ -102,23 +109,45 @@ export function buildOssOverview(projects: OverviewProject[], lang: TerminalLang
     b.snapshot.commits - a.snapshot.commits || b.snapshot.stars - a.snapshot.stars,
   ).slice(0, 5).map((p) => ({ slug: p.slug, name: p.name, commits: p.snapshot.commits, stars: p.snapshot.stars, language: p.snapshot.language }));
 
-  const langMap = new Map<string, number>();
-  for (const project of projects) {
-    for (const item of project.snapshot.langs) {
-      if (item.name === '其他') continue;
-      langMap.set(item.name, (langMap.get(item.name) || 0) + item.pct);
-    }
+  // A shared repository contributes one snapshot. Keep the freshest snapshot for each.
+  const unique = new Map<string, OverviewProject>();
+  for (const p of projects) {
+    const key = p.repo?.toLowerCase() || p.slug;
+    if (!unique.has(key) || (unique.get(key)?.snapshotDate || '') < (p.snapshotDate || '')) unique.set(key,p);
   }
-  const langTotal = Array.from(langMap.values()).reduce((a, b) => a + b, 0) || 1;
-  const langs = Array.from(langMap, ([name, pct]) => ({ name, pct: Math.round((pct / langTotal) * 100) }))
-    .sort((a, b) => b.pct - a.pct).slice(0, 5);
-
-  const envMap = new Map<string, number>();
-  for (const project of projects) for (const env of project.env) envMap.set(env, (envMap.get(env) || 0) + 1);
-  const envs = Array.from(envMap, ([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-
-  const totalCommits = projects.reduce((sum, project) => sum + project.snapshot.commits, 0);
-  return { trends, ranking, eco: { weekly: allWeeks, langs, envs, totalCommits } };
+  const repos = [...unique.values()];
+  const cutoff = repos.map(p=>p.activityDate || p.snapshotDate || '').sort().at(-1) || '';
+  const weekOf = (date: string) => Math.floor((Date.parse(date) + 4 * 86400000) / 604800000);
+  const complete = repos.filter(p => p.snapshot.weeks.length === 52 &&
+    p.snapshot.weeks.every(v=>Number.isSafeInteger(v) && v>=0) &&
+    (!cutoff || weekOf(p.activityDate || p.snapshotDate || '') === weekOf(cutoff)));
+  const weekly = complete.length ? sumWeeks(complete) : [];
+  const langMap = new Map<string,number>();
+  let validLanguages = 0;
+  const other = lang === 'en' ? 'Other' : '其他';
+  for (const {snapshot} of repos) {
+    const rows = snapshot.langs.filter(x => x.name && Number.isFinite(x.pct) && x.pct > 0);
+    const total = rows.reduce((sum,x)=>sum+x.pct,0);
+    if (!total) continue;
+    validLanguages++;
+    for (const row of rows) {
+      const name = ['其他','Other'].includes(row.name) ? other : row.name;
+      langMap.set(name,(langMap.get(name) || 0) + row.pct / Math.max(100,total));
+    }
+    if (total < 100) langMap.set(other,(langMap.get(other)||0) + 1-total/100);
+  }
+  const langs = [...langMap].filter(([k])=>k!==other).sort((a,b)=>b[1]-a[1]).slice(0,5)
+    .map(([name,value])=>({name,pct:Math.round(value*1000/validLanguages)/10}));
+  const rest = Math.round((100-langs.reduce((sum,x)=>sum+x.pct,0))*10)/10;
+  if (validLanguages && rest>0) langs.push({name:other,pct:rest});
+  const envMap = new Map<string,number>();
+  for (const project of new Map(projects.map(p=>[p.slug,p])).values()) {
+    for (const env of new Set(project.env)) envMap.set(env,(envMap.get(env)||0)+1);
+  }
+  const envs = Array.from(envMap,([name,count])=>({name,count})).sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name));
+  const totalCommits = weekly.reduce((sum,v)=>sum+v,0);
+  return { trends, ranking, eco: { weekly, langs, envs, totalCommits, repositories:repos.length,
+    validWeeks:complete.length, validLanguages, weekEnd:cutoff } };
 }
 
 export type ProjectUpdateKind = 'update' | 'version' | 'snapshot';

@@ -383,6 +383,7 @@ function deliveryRow(item: Delivery, preview: boolean) {
 }
 
 interface Overview {
+  news?: {excluded:{language:number;source:number;other:number};received:number;filtered:number;zh:number;en:number;translated:number;pending:number;invalid:number;paused:boolean} | null;
   counts: Record<string, number>;
   ack: Record<string, number>;
   sync: SyncState;
@@ -426,6 +427,8 @@ export function initOverview(root: HTMLElement) {
   let canRetry = false;
 
   async function loadOverview() {
+    const publication = root.querySelector<HTMLElement>('[data-news-overview]');
+    if (publication) publication.textContent = '正在核对稿件…';
     notice.textContent = '读取中…';
     for (const count of [...counts, ...ackCounts]) count.textContent = '—';
     canRetry = false;
@@ -437,6 +440,10 @@ export function initOverview(root: HTMLElement) {
     failure.textContent = '';
     try {
       const data = await get<Overview>('/api/admin/intelligence/overview');
+      const n = data.news;
+      if (publication) publication.textContent = n
+        ? `已收 ${n.received} · 筛除 ${n.filtered}（语种不明 ${n.excluded.language}、来源不明 ${n.excluded.source}、开源关联或格式等其他原因 ${n.excluded.other}） · 中文原稿 ${n.zh} · 英文原稿 ${n.en} · 有效译稿 ${n.translated} · 待译 ${n.pending} · 校验失败 ${n.invalid}${n.paused?' · 已暂停展示译文':''}`
+        : '暂时无法读取稿件统计';
       const values = counts.map(el => data.counts?.[el.dataset.count!]);
       if (!values.every(isCount)) throw new Error(disconnected);
       counts.forEach((el, index) => el.textContent = values[index].toLocaleString('zh-CN'));

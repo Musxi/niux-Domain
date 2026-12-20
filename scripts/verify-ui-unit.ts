@@ -1727,7 +1727,12 @@ test('v5 overview recomputes trends and eco board from supplied projects', () =>
   const overview = buildOssOverview(projects);
   assert.equal(overview.trends.all.count, 2);
   assert.equal(overview.trends.all.weeks[0], 10);
-  assert.equal(overview.eco.totalCommits, 40);
+  assert.equal(overview.eco.totalCommits, 10);
+  const shared = buildOssOverview([...projects,{...projects[0],slug:'template',repo:'a',env:['VPS','VPS','算力']}]);
+  assert.equal(shared.eco.totalCommits,10);
+  assert.equal(shared.eco.validWeeks,2);
+  assert.equal(shared.eco.envs[0].count,3);
+  assert.equal(buildOssOverview([{...projects[0],snapshot:{...projects[0].snapshot,weeks:[]}}]).eco.weekly.length,0);
   assert.equal(overview.ranking[0].slug, 'b');
   assert.equal(overview.eco.envs[0].name, 'VPS');
 });
@@ -1921,7 +1926,7 @@ test('project library layouts share project content, links, and real screenshot 
   }
   assert.equal(repositoryTotals([...data.projects,...data.projects]).count,new Set(data.projects.map(p=>p.repo)).size);
   assert.ok(homePicks(data).includes('data-news-id'));
-  assert.equal(relatedPanel(data,[],''),'');
+  assert.match(relatedPanel(data,[],''),/项目库索引/);
   const { projectBody } = await import('../src/scripts/terminalDetail.ts');
   const sample = data.projects.find(p => p.slug === 'kitesurf')!;
   const page = projectBody(data, sample);

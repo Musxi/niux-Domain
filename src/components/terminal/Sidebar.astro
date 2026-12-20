@@ -37,6 +37,7 @@ const isEn = lang === 'en';
 const pathname = Astro.url.pathname;
 const homeHref = isEn ? '/en' : '/';
 const newsHref = isEn ? '/en/news' : '/news';
+const projectsHref = isEn ? '/en/projects' : '/projects';
 const geoHref = isEn ? '/en/geo-studio' : '/geo-studio';
 const domainsHref = `${homeHref}#domains`;
 const dashboardHref = '/dashboard';
@@ -45,6 +46,7 @@ const adminHref = '/admin';
 const publicNav: NavItem[] = [
   { id: 'home', href: homeHref, label: isEn ? 'Home' : '首页', symbol: 'nx-home' },
   { id: 'news', href: newsHref, label: isEn ? 'Open Source News' : '开源头条', symbol: 'nx-news' },
+  { id: 'projects', href: projectsHref, label: isEn ? 'Projects' : '项目库', symbol: 'nx-dashboard' },
   { id: 'domain', href: domainsHref, label: isEn ? 'Developer Domains' : '开发者域名', symbol: 'nx-globe' },
   { id: 'geo', href: geoHref, label: isEn ? 'GEO Audit & Optimization' : 'GEO 检测与优化', symbol: 'nx-spark' },
 ];
@@ -74,6 +76,7 @@ const isActive = (item: NavItem): boolean => {
   if (active) return false;
   if (item.id === 'home') return pathname === homeHref;
   if (item.id === 'news') return pathname === newsHref;
+  if (item.id === 'projects') return pathname === projectsHref || pathname.startsWith(projectsHref + '/');
   if (item.id === 'geo') return pathname.startsWith(geoHref);
   return false;
 };
